@@ -3,206 +3,534 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23080313'/%3E%3Cpath d='M32 10l6.5 14.5L54 27l-11 11 2.5 16L32 46l-13.5 8L21 38 10 27l15.5-2.5z' fill='%23d1ff17' stroke='%23ff2994' stroke-width='3'/%3E%3C/svg%3E">
-<title>Find This! ★ Jev Nightmix — *typesafe logo finder</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
+<title>Find This! — 60 fps Director's Cut · *typesafe logo finder (jev-1.14.0)</title>
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
-<meta name="description" content="it find typesafe logo fast — 60 fps Jev 1.14.0 Nightmix Director's Cut with 5 beat-cued evidence pauses, two-copy tie-break, Shared-State Packing Law (~71x cheaper, ~14x faster), and clean exit-2 abstention.">
+<meta name="description" content="it find typesafe logo fast — Find This! 60 fps Director's Cut interactive film for jev-1.14.0 with 5 beat-cued evidence pauses, two-copy tie-break, shared-state packing (6.0x fewer tokens vs hybrid, 33.3x cheaper vs pure), and clean exit-2 abstention.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
-<meta property="og:title" content="Find This! ★ Jev Nightmix — *typesafe logo finder">
-<meta property="og:description" content="it find typesafe logo fast — Watch Jev 1.14.0 break a 2.20 px classical-CV tie with English, pack state once (1 call, 361.1 ms / 391.5 ms med, 955 tok, $0.000040), and abstain cleanly on absent boards.">
+<meta property="og:title" content="Find This! — 60 fps Director's Cut · *typesafe logo finder">
+<meta property="og:description" content="Watch jev-1.14.0 clear 47/48 Blind Round 2 boards (0 FA), veto absent decoys (6/8 -> 0.11, exit 2), and shortlist + verify in 1 call (361.1 ms, 955 tok, $0.000040).">
 <meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
-<meta property="og:image:alt" content="Find This! Jev Nightmix — 60 fps beat-synced Director's Cut with interactive evidence pauses">
+<meta property="og:image:alt" content="Find This! Interactive Film — 60 fps beat-synced Director's Cut with interactive jev-1.14.0 evidence pauses">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Find This! ★ Jev Nightmix — *typesafe logo finder">
-<meta name="twitter:description" content="it find typesafe logo fast — 60 fps Director's Cut with 5 clickable Jev 1.14.0 receipts, live two-copy tie-break, and offline replay.">
+<meta name="twitter:title" content="Find This! — 60 fps Director's Cut · *typesafe logo finder">
+<meta name="twitter:description" content="60 fps Director's Cut with 5 clickable jev-1.14.0 receipts, live two-copy tie-break, and offline replay.">
 <meta name="twitter:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
 <style>
-*{box-sizing:border-box}
-:root{color-scheme:dark;--pink:#ff2994;--lime:#d1ff17;--ice:#3efaff;--ink:#080313;--card:rgba(14,7,30,.86);--border:#e05bed4d}
-html,body{overflow-x:hidden}
-body{margin:0;background:radial-gradient(ellipse at 24% 45%,#21095099,transparent 56%),linear-gradient(145deg,#080419 15%,#190322 85%);color:#fff9ff;font-family:Arial,Helvetica,sans-serif;min-height:100svh}
-body:before{content:"";position:fixed;inset:0;pointer-events:none;background-image:radial-gradient(#f5cfff38 1px,transparent 1.5px);background-size:19px 19px;mask-image:linear-gradient(110deg,black,transparent 90%)}
-.topbar{position:relative;z-index:2;max-width:1280px;margin:0 auto;padding:10px 24px 0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px}
-.brand-tag{font:900 12px/1.2 'Cascadia Mono',Consolas,monospace;letter-spacing:.07em;color:var(--lime);display:inline-flex;align-items:center;gap:8px}
-.brand-tag b{color:var(--ice)}
-.suite-nav{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
-.suite-pill{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:999px;border:1px solid #d591ed59;background:rgba(8,3,19,.82);color:#f3e8ff;text-decoration:none;font:700 12px/1.2 'Cascadia Mono',Consolas,monospace;white-space:nowrap}
-.suite-pill:hover{border-color:var(--ice);color:#fff}
-.suite-pill.active{border-color:var(--ice);background:rgba(62,250,255,.14);color:var(--ice)}
-.suite-pill.cta{border-color:var(--lime);background:rgba(209,255,23,.14);color:var(--lime)}
-.suite-pill.cta:hover{background:var(--lime);color:var(--ink)}
-main{position:relative;isolation:isolate;max-width:1280px;margin:0 auto;padding:12px 24px 20px;display:flex;align-items:flex-start;justify-content:center;gap:clamp(22px,3.6vw,58px)}
-.stage-col{flex:0 0 auto;width:min(56svh,40vw);display:flex;flex-direction:column;gap:10px}
-.stage{position:relative;width:100%;background:#090315;aspect-ratio:4/5}
-.stage:after{content:"";position:absolute;inset:8px -8px -8px 8px;z-index:-1;background:repeating-conic-gradient(var(--pink) 0 25%,#07000e 0 50%) 0 0/24px 24px}
-video{display:block;width:100%;height:100%;object-fit:contain;outline:1px solid #ff7adb66;cursor:pointer}
-.player-bar{position:relative;z-index:1;display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--card);border:1px solid var(--border);font:700 11.5px/1.2 'Cascadia Mono',Consolas,monospace;color:#e8dff6}
-.player-bar input[type=range]{flex:1 1 auto;min-width:0;accent-color:var(--ice);cursor:pointer;height:18px;margin:0}
-.player-bar .clock{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--lime)}
-.player-bar button{min-height:28px;padding:0 8px;font-size:11.5px;border-color:#d591ed59}
-.media-bar{position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 9px;padding:8px 10px;background:var(--card);border:1px solid var(--border);font:700 11.5px/1.35 'Cascadia Mono',Consolas,monospace;color:#e8dff6}
-.media-bar span{color:var(--lime)}
-.media-bar a{color:var(--ice);text-underline-offset:3px}
-aside{position:relative;flex:1 1 auto;max-width:560px;min-width:0}
-h1{margin:4px 0 6px;letter-spacing:-.07em;font:italic 1000 clamp(38px,4.2vw,64px)/.88 'Arial Black',Arial,sans-serif;transform:rotate(-2deg);text-shadow:4px 4px var(--ink),6px 6px var(--pink)}
-h1 b{color:var(--ice)}
-h1 i{font-size:.62em;color:var(--lime);display:inline-block;transform:translate(8px,-10px) rotate(14deg)}
-small,button,nav a,.time,.btn-link{font:900 13px/1.25 'Cascadia Mono',Consolas,monospace}
-header{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:900}
-small{letter-spacing:.085em;color:var(--lime)}
-.time{font-size:12px;color:#e8dff6}
-.lead{font-size:14.5px;line-height:1.34;margin:0 0 8px;color:#fff3fd;text-wrap:pretty}
-.lead code,.pillars code,.ledger code,#info code{font-family:'Cascadia Mono',Consolas,monospace;font-size:.9em;color:var(--ice);background:rgba(62,250,255,.1);padding:1px 4px;border-radius:3px}
-.pillars{display:grid;gap:5px;margin:0 0 9px}
-.pillar{background:var(--card);border:1px solid var(--border);border-left:3px solid var(--ice);padding:6px 9px;font-size:12px;line-height:1.32;color:#f5ebff}
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  color-scheme:dark;
+  --bg:#05060a;
+  --panel:#090b12;
+  --panel-alt:#0d101b;
+  --chrome:#131728;
+  --pink:#ff1e8a;
+  --cyan:#00f0ff;
+  --lime:#d6ff2a;
+  --yellow:#ffe600;
+  --white:#ffffff;
+  --text:#f2f6ff;
+  --muted:#9aa7c4;
+  --line:#2b334f;
+  --mono:'JetBrains Mono','Cascadia Mono',ui-monospace,SFMono-Regular,Consolas,monospace;
+  --sans:'Space Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,Arial,sans-serif;
+}
+html,body{margin:0;padding:0;overflow-x:hidden;background:var(--bg);color:var(--text);font-family:var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body{
+  min-height:100svh;
+  background-color:var(--bg);
+  background-image:
+    radial-gradient(ellipse 55% 40% at 14% 0%, rgba(255,30,138,.15), transparent 62%),
+    radial-gradient(ellipse 50% 42% at 88% 8%, rgba(0,240,255,.11), transparent 60%),
+    radial-gradient(rgba(255,255,255,.075) 1px, transparent 1px);
+  background-size:100% 100%, 100% 100%, 20px 20px;
+}
+a{color:var(--cyan);text-decoration:none}
+a:hover{text-decoration:underline}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--white);outline-offset:2px}
+code{font-family:var(--mono);font-size:.88em;color:var(--cyan);background:#0c1324;border:1px solid #243456;padding:1px 4px}
+.nowrap{white-space:nowrap}
+
+/* Top OS Navigation Bar */
+.topbar-wrap{
+  position:relative;z-index:3;
+  background:rgba(8,10,18,.95);
+  border-bottom:1px solid var(--line);
+}
+.topbar-wrap::after{
+  content:"";display:block;height:2px;
+  background:linear-gradient(90deg,var(--cyan) 0%,var(--pink) 46%,var(--yellow) 76%,var(--lime) 100%);
+}
+.topbar{
+  max-width:1300px;margin:0 auto;padding:8px 20px;
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;
+}
+.brand-tag{
+  display:inline-flex;align-items:center;gap:8px;
+  font:800 12px/1.2 var(--mono);letter-spacing:.05em;color:var(--white);
+}
+.brand-sq{
+  display:inline-grid;place-items:center;width:18px;height:18px;
+  background:var(--pink);border:1px solid var(--white);color:#05060a;font-size:11px;font-weight:900;flex:0 0 auto;
+}
+.brand-tag .ver{
+  color:var(--lime);border:1px solid rgba(214,255,42,.5);background:rgba(214,255,42,.09);
+  padding:2px 6px;font-size:11px;white-space:nowrap;
+}
+.suite-nav{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.suite-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:4px 8px;border:1px solid var(--line);background:var(--panel);
+  color:#e4ecff;text-decoration:none;font:700 11px/1.2 var(--mono);white-space:nowrap;
+  transition:border-color .12s,background .12s,color .12s;
+}
+.suite-pill:hover{border-color:var(--cyan);color:var(--white);text-decoration:none;background:#10172b}
+.suite-pill.active{
+  border-color:var(--white);background:var(--pink);color:var(--white);
+  box-shadow:2px 2px 0 var(--cyan);
+}
+.suite-pill.cta{border-color:var(--lime);background:rgba(214,255,42,.11);color:var(--lime)}
+.suite-pill.cta:hover{background:var(--lime);color:#05060a}
+
+/* Main Cascading '07 OS Window Shell */
+.shell-outer{
+  position:relative;max-width:1300px;margin:14px auto 14px;padding:0 20px;
+}
+.os-cascade{
+  position:relative;isolation:isolate;
+}
+.os-cascade::before,
+.os-cascade::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+}
+.os-cascade::before{
+  transform:translate(10px,-8px);z-index:-2;
+  background:#070811;border:1px solid rgba(0,240,255,.32);
+}
+.os-cascade::after{
+  transform:translate(5px,-4px);z-index:-1;
+  background:#0a0a16;border:1px solid rgba(255,30,138,.55);
+}
+.os-window{
+  position:relative;
+  background:var(--panel);
+  border:1px solid var(--white);
+  box-shadow:0 18px 46px rgba(0,0,0,.65);
+  overflow:hidden;
+}
+/* 4px Scene Pink/White Checkerboard Side Rails */
+.os-window::before,
+.os-window::after{
+  content:"";position:absolute;top:34px;bottom:0;width:8px;z-index:2;pointer-events:none;
+  background:repeating-conic-gradient(var(--pink) 0% 25%, var(--white) 0% 50%) 0 0/8px 8px;
+  opacity:.92;
+}
+.os-window::before{left:0;border-right:1px solid var(--bg)}
+.os-window::after{right:0;border-left:1px solid var(--bg)}
+
+.win-titlebar{
+  position:relative;z-index:3;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:6px 12px;min-height:34px;
+  background:
+    repeating-linear-gradient(-45deg,rgba(255,30,138,.28) 0 6px,rgba(12,15,28,.88) 6px 12px),
+    linear-gradient(90deg,#2a0922 0%,#0b0f1e 65%,#0a1924 100%);
+  border-bottom:1px solid var(--white);
+}
+.win-titlebar::after{
+  content:"";position:absolute;left:0;right:0;bottom:-3px;height:2px;
+  background:linear-gradient(90deg,var(--pink) 0%,var(--yellow) 45%,var(--lime) 72%,var(--cyan) 100%);
+}
+.win-title{
+  display:inline-flex;align-items:center;gap:8px;min-width:0;
+  font:800 11.5px/1.2 var(--mono);letter-spacing:.07em;color:var(--white);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.win-dot{
+  width:11px;height:11px;background:var(--pink);border:1.5px solid var(--white);flex:0 0 auto;
+}
+.win-title .dim{color:#c9d6f4;font-weight:600}
+.win-ctls{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto}
+.win-ctls span{
+  display:inline-grid;place-items:center;width:19px;height:19px;
+  border:1px solid var(--white);background:#070912;color:var(--white);
+  font:800 11px/1 var(--mono);user-select:none;
+}
+.win-ctls span.x{background:var(--pink);color:var(--white)}
+
+/* Main 2-Column Content Inside OS Window */
+main{
+  position:relative;z-index:1;
+  padding:15px 24px 16px;
+  display:grid;
+  grid-template-columns:minmax(290px,400px) minmax(0,1fr);
+  gap:20px 24px;
+  align-items:start;
+}
+
+/* Left Column: Video Stage + Clean Custom Player Deck BELOW Video */
+.stage-col{display:flex;flex-direction:column;gap:9px;min-width:0}
+.stage{
+  position:relative;width:100%;aspect-ratio:4/5;
+  background:#040509;border:1px solid var(--white);
+  box-shadow:5px 5px 0 var(--pink);
+}
+video{
+  display:block;width:100%;height:100%;object-fit:contain;cursor:pointer;background:#040509;
+}
+
+/* Custom Player Bar BELOW Video (Captions 100% Unobstructed) */
+.deck-box{
+  background:#070912;border:1px solid var(--line);
+  box-shadow:3px 3px 0 #000;
+}
+.deck-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:4px 9px;background:#101526;border-bottom:1px solid var(--line);
+  font:700 10px/1.2 var(--mono);letter-spacing:.07em;color:var(--muted);text-transform:uppercase;
+}
+.deck-head b{color:var(--lime)}
+.deck-head .rate{color:var(--cyan)}
+.player-bar{
+  display:flex;align-items:center;gap:8px;padding:7px 9px;
+  font:700 11.5px/1.2 var(--mono);color:var(--text);
+}
+.player-bar button{
+  min-height:28px;min-width:30px;padding:0 8px;
+  background:#0b0f1d;border:1px solid var(--line);color:var(--white);
+  font:800 12px/1 var(--mono);cursor:pointer;display:inline-grid;place-items:center;
+}
+.player-bar button:hover{border-color:var(--cyan);color:var(--cyan)}
+.player-bar #pplay{border-color:var(--lime);color:var(--lime)}
+.player-bar #pplay:hover{background:var(--lime);color:#05060a}
+.player-bar input[type=range]{
+  flex:1 1 auto;min-width:0;height:18px;margin:0;cursor:pointer;
+  accent-color:var(--pink);
+}
+.player-bar .clock{
+  white-space:nowrap;font-variant-numeric:tabular-nums;
+  color:var(--lime);background:#04060c;border:1px solid #1e2845;padding:4px 7px;font-size:11px;
+}
+
+.media-bar{
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;
+  padding:7px 10px;background:#070912;border:1px solid var(--line);
+  font:700 11px/1.35 var(--mono);color:var(--muted);
+}
+.media-bar span{color:var(--pink);letter-spacing:.05em}
+.media-bar a{color:var(--cyan);text-underline-offset:3px}
+.media-bar a:hover{color:var(--white)}
+
+/* Right Column: '07 Scene × Glitched Header, Pillars, Controls & Pause Bank */
+aside{min-width:0;display:flex;flex-direction:column}
+.meta-row{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;
+  font:800 11px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+}
+.eyebrow{color:var(--pink);display:inline-flex;align-items:center;gap:6px}
+.eyebrow .spark{color:var(--cyan)}
+.bpm-tag{
+  color:var(--lime);border:1px solid rgba(214,255,42,.42);background:rgba(214,255,42,.08);
+  padding:2px 7px;font-size:10.5px;white-space:nowrap;
+}
+h1{
+  margin:4px 0 5px;
+  font:900 clamp(30px,3.8vw,50px)/.95 var(--sans);
+  letter-spacing:-.04em;color:var(--white);
+  text-shadow:-2px 0 var(--pink), 2px 0 var(--cyan);
+}
+h1 .sub-cut{
+  display:inline-block;margin-left:8px;vertical-align:middle;
+  font:800 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+  color:#05060a;background:var(--cyan);padding:4px 7px;text-shadow:none;
+}
+h1 .sparkle{
+  display:inline-block;margin-left:6px;font-size:.55em;vertical-align:super;
+  color:var(--cyan);text-shadow:0 0 10px rgba(0,240,255,.7);
+}
+.lead{
+  margin:0 0 9px;font-size:13.5px;line-height:1.4;color:#dbe4f7;
+}
+.lead strong{color:var(--white)}
+
+/* 3 Tight Pillars */
+.pillars{display:grid;gap:5px;margin:0 0 10px}
+.pillar{
+  background:#070a13;border:1px solid var(--line);border-left:3px solid var(--cyan);
+  padding:6px 10px;font-size:11.8px;line-height:1.36;color:#d6e0f5;
+}
 .pillar.p-lime{border-left-color:var(--lime)}
 .pillar.p-pink{border-left-color:var(--pink)}
-.pillar-k{display:block;font:900 10.5px/1.2 'Cascadia Mono',Consolas,monospace;letter-spacing:.06em;color:var(--lime);margin-bottom:2px}
-.pillar.p-pink .pillar-k{color:var(--pink)}
-.pillar a{color:var(--ice);font-weight:700;text-underline-offset:2px}
-.pillar a.cta-inline{color:var(--lime)}
-button,.btn-link{cursor:pointer;color:#fff;background:var(--ink);border:1px solid #d591ed78;min-height:38px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
-button:hover,button:focus-visible,a:focus-visible{outline:2px solid white;outline-offset:2px}
-nav.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-nav.controls button,nav.controls .btn-link{padding:0 12px;font-size:13px}
-#go{background:var(--lime);border:0;color:var(--ink)}
-#half[aria-pressed=true]{color:var(--lime);border-color:var(--lime)}
-.btn-ice{border-color:var(--ice);color:var(--ice);background:rgba(62,250,255,.09)}
-.btn-code{margin-left:auto}
-hr{border:0;border-top:1px solid #e05bed69;margin:9px 0}
-#bank{display:grid;gap:5px;margin-top:6px}
-#bank button{display:flex;align-items:center;gap:10px;text-align:left;padding:6px 10px;min-height:33px;font-size:12.5px}
-#bank button:before{content:attr(data-n);color:var(--ice)}
-#bank button:after{content:"✦";color:var(--pink);margin-left:auto}
-#bank button[aria-pressed=true]{color:var(--ink);background:var(--ice)}
-#bank button[aria-pressed=true]:before,#bank button[aria-pressed=true]:after{color:var(--ink)}
-#info{display:block;min-height:48px;margin-top:8px;font-size:13px;line-height:1.35;color:#e5d7ee}
-#info strong{color:var(--lime)}
-#info a{color:var(--ice);font-weight:700;text-underline-offset:2px}
-.ledger{position:relative;z-index:1;max-width:1280px;margin:0 auto;padding:8px 24px 28px}
-.ledger-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.l-card{background:var(--card);border:1px solid var(--border);padding:12px 13px;font-size:12.5px;line-height:1.42;color:#efe5fa}
-.l-card h2{margin:0 0 6px;font:900 12px/1.25 'Cascadia Mono',Consolas,monospace;letter-spacing:.05em;color:var(--ice);text-transform:uppercase}
-.l-card p{margin:0 0 7px}
-.l-card p:last-child{margin-bottom:0}
-.l-card strong{color:var(--lime)}
-.l-card a{color:var(--ice);text-underline-offset:2px}
-.site-footer{margin-top:14px;padding-top:12px;border-top:1px solid #e05bed4d;display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;font:700 12px/1.4 'Cascadia Mono',Consolas,monospace;color:#cbbbe0}
-.site-footer a{color:var(--ice);text-underline-offset:2px}
-@media(max-width:1060px){
-.ledger-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pillar-k{
+  display:block;font:800 10.5px/1.2 var(--mono);letter-spacing:.06em;
+  color:var(--cyan);margin-bottom:2px;text-transform:uppercase;
 }
-@media(max-width:860px){
-.topbar{padding:10px 16px 0}
-main{flex-direction:column;align-items:center;gap:14px;padding:12px 16px 18px}
-.stage-col{width:min(76vw,340px)}
-aside{width:min(92vw,540px);max-width:100%}
-h1{font-size:clamp(34px,9vw,48px);margin:8px 0 8px;transform:rotate(-1.5deg)}
-h1 i{transform:translate(6px,-4px)}
-.btn-code{margin-left:0}
-.ledger{padding:6px 16px 24px}
+.pillar.p-lime .pillar-k{color:var(--lime)}
+.pillar.p-pink .pillar-k{color:var(--pink)}
+.pillar strong{color:var(--white)}
+.pillar a{color:var(--cyan);font-weight:700;text-underline-offset:2px}
+.pillar a.cta-inline{color:var(--lime)}
+
+/* Primary Controls */
+nav.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctrl-btn,.btn-link{
+  cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:35px;padding:0 13px;
+  font:800 12px/1 var(--mono);letter-spacing:.04em;text-decoration:none;
+  background:#0a0e1b;color:var(--white);border:1px solid var(--line);
+  transition:border-color .12s,background .12s,color .12s,transform .08s;
+}
+.ctrl-btn:hover,.btn-link:hover{border-color:var(--white);text-decoration:none}
+.ctrl-btn:active,.btn-link:active{transform:translateY(1px)}
+#go{
+  background:var(--lime);color:#05060a;border-color:var(--lime);
+  box-shadow:3px 3px 0 var(--pink);
+}
+#go:hover{background:#e7ff75}
+#half[aria-pressed=true]{background:rgba(0,240,255,.15);border-color:var(--cyan);color:var(--cyan)}
+.btn-ice{border-color:var(--cyan);color:var(--cyan);background:rgba(0,240,255,.08)}
+.btn-ice:hover{background:var(--cyan);color:#05060a}
+.btn-code{margin-left:auto;border-color:var(--pink);color:var(--white);background:rgba(255,30,138,.12)}
+.btn-code:hover{background:var(--pink);color:var(--white)}
+
+/* '07 Checker Divider Rail */
+.glitch-rail{
+  position:relative;height:14px;margin:10px 0 7px;
+  display:flex;align-items:center;gap:8px;
+}
+.glitch-rail::before,
+.glitch-rail::after{
+  content:"";flex:1 1 auto;height:2px;
+}
+.glitch-rail::before{background:linear-gradient(90deg,var(--cyan),var(--pink))}
+.glitch-rail::after{background:linear-gradient(90deg,var(--lime),var(--cyan))}
+.rail-badge{
+  display:inline-flex;align-items:center;gap:6px;
+  font:800 10px/1 var(--mono);letter-spacing:.08em;color:var(--muted);white-space:nowrap;
+}
+.rail-check{
+  display:inline-block;width:24px;height:8px;border:1px solid var(--white);
+  background:repeating-conic-gradient(var(--pink) 0% 25%,var(--white) 0% 50%) 0 0/8px 8px;
+}
+
+/* Evidence Pause Bank (01-05) */
+#bank{display:grid;gap:5px;margin-top:4px}
+#bank button{
+  display:flex;align-items:center;gap:10px;width:100%;text-align:left;
+  padding:6px 10px;min-height:33px;cursor:pointer;
+  background:#070a14;border:1px solid var(--line);color:var(--text);
+  font:700 11.8px/1.25 var(--mono);
+  transition:border-color .12s,background .12s,color .12s;
+}
+#bank button:hover{border-color:var(--cyan);background:#0d1427}
+#bank button::before{
+  content:attr(data-n);
+  color:var(--cyan);background:#0b1929;border:1px solid rgba(0,240,255,.4);
+  padding:2px 5px;font-size:10.5px;flex:0 0 auto;
+}
+#bank button::after{content:"✦";color:var(--pink);margin-left:auto;flex:0 0 auto}
+#bank button[aria-pressed=true]{
+  background:var(--pink);border-color:var(--white);color:var(--white);
+  box-shadow:3px 3px 0 var(--cyan);
+}
+#bank button[aria-pressed=true]::before{background:#05060a;color:var(--lime);border-color:var(--white)}
+#bank button[aria-pressed=true]::after{color:var(--lime)}
+
+#info{
+  display:block;min-height:50px;margin-top:8px;padding:8px 11px;
+  background:#060811;border:1px solid var(--line);border-left:3px solid var(--pink);
+  font-size:12.2px;line-height:1.4;color:#dce5f9;
+}
+#info strong{color:var(--lime)}
+#info a{color:var(--cyan);font-weight:700;text-underline-offset:2px}
+
+/* Lower Route Provenance & Receipts Section */
+.ledger{position:relative;z-index:1;max-width:1300px;margin:0 auto;padding:6px 20px 28px}
+.ledger-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.l-card{
+  background:var(--panel);border:1px solid var(--line);
+  box-shadow:4px 4px 0 #000;display:flex;flex-direction:column;min-width:0;
+}
+.l-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  padding:6px 10px;background:var(--chrome);border-bottom:1px solid var(--line);
+}
+.l-card h2{
+  margin:0;font:800 11px/1.2 var(--mono);letter-spacing:.05em;color:var(--cyan);text-transform:uppercase;
+}
+.l-ctl{display:inline-flex;gap:3px;flex:0 0 auto}
+.l-ctl b{
+  display:inline-grid;place-items:center;width:14px;height:14px;
+  border:1px solid #56638b;background:#070912;font:700 9px/1 var(--mono);color:var(--muted);
+}
+.l-ctl b.x{background:var(--pink);border-color:var(--white);color:var(--white)}
+.l-body{padding:10px 11px;font-size:12px;line-height:1.44;color:#d6e0f5}
+.l-body p{margin:0 0 7px}
+.l-body p:last-child{margin-bottom:0}
+.l-body strong{color:var(--lime)}
+.l-body a{color:var(--cyan);text-underline-offset:2px}
+
+.site-footer{
+  margin-top:16px;padding-top:12px;border-top:1px solid var(--line);
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;
+  font:700 11.5px/1.4 var(--mono);color:var(--muted);
+}
+.site-footer a{color:var(--cyan);text-underline-offset:2px}
+
+@media(max-width:1080px){
+  .ledger-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:900px){
+  .topbar{padding:9px 14px}
+  .shell-outer{padding:0 12px;margin-top:12px}
+  .os-cascade::before,.os-cascade::after{display:none}
+  .os-window::before,.os-window::after{width:4px;background-size:4px 4px}
+  main{grid-template-columns:1fr;padding:14px 14px 16px;gap:16px}
+  .stage-col{max-width:360px;width:100%;margin:0 auto}
+  .btn-code{margin-left:0}
+  .ledger{padding:6px 12px 24px}
 }
 @media(max-width:560px){
-.ledger-grid{grid-template-columns:1fr}
-nav.controls button,nav.controls .btn-link{padding:0 10px;font-size:12.5px;min-height:38px}
-#bank button{font-size:12px;gap:8px;padding:7px 9px}
+  .ledger-grid{grid-template-columns:1fr}
+  .suite-pill{padding:5px 8px;font-size:11px}
+  .ctrl-btn,.btn-link{padding:0 10px;font-size:11.5px}
+  #bank button{font-size:11.5px;gap:8px;padding:7px 8px}
+  h1 .sub-cut{display:inline-block;margin:6px 0 0 0}
 }
 </style>
 </head>
 <body>
+<div class="topbar-wrap">
 <nav class="topbar" aria-label="Portfolio Navigation">
-<span class="brand-tag">★ <b>*typesafe logo finder</b> · jev-1.14.0</span>
-<div class="suite-nav">
-<a class="suite-pill" href="./index.html">Showcase</a>
-<a class="suite-pill active" href="./nightmix.html" aria-current="page">Nightmix Cut</a>
-<a class="suite-pill cta" href="./intent.html">Two-Copy Live Demo →</a>
-<a class="suite-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
-<a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" rel="noopener noreferrer" target="_blank">GitHub Repo (main) ↗</a>
-<a class="suite-pill" href="https://docs.typesafe.ai" rel="noopener noreferrer" target="_blank">TypeSafe Docs ↗</a>
-</div>
+  <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver nowrap">jev-1.14.0</span></span>
+  <div class="suite-nav">
+    <a class="suite-pill cta" href="./index.html">Interactive Showcase</a>
+    <a class="suite-pill active" href="./nightmix.html" aria-current="page">60 fps Director's Cut</a>
+    <a class="suite-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
+    <a class="suite-pill" href="./intent.html">Spatial --where Demo</a>
+    <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" rel="noopener noreferrer" target="_blank">GitHub Repo (main) ↗</a>
+    <a class="suite-pill" href="https://docs.typesafe.ai" rel="noopener noreferrer" target="_blank">TypeSafe Docs ↗</a>
+  </div>
 </nav>
-<main>
-<div class="stage-col">
-<div class="stage"><video playsinline preload="metadata" poster="./nightmix-cover.jpg" aria-label="Find This! A music video showing a visual search with Jev, with rapid cuts and flashes."></video></div>
-<div class="player-bar" aria-label="Video playback controls">
-<button type="button" id="pplay" title="Play or pause">▶</button>
-<input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek video timeline">
-<span class="clock" id="clock">0:00 / 0:35</span>
-<button type="button" id="mute" aria-pressed="false" title="Mute or unmute audio">🔊</button>
 </div>
-<div class="media-bar">
-<span>60 FPS MASTERS (nightmix-film-v1):</span>
-<a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" rel="noopener noreferrer" target="_blank">35.5s MP4</a>
-<a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix-15s.mp4" rel="noopener noreferrer" target="_blank">15s Cut</a>
-<a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Replay.html" rel="noopener noreferrer" target="_blank">Offline Player</a>
-<a href="./nightmix-cover.jpg" target="_blank">Cover JPG</a>
+
+<div class="shell-outer">
+<div class="os-cascade">
+<div class="os-window">
+  <div class="win-titlebar">
+    <span class="win-title"><span class="win-dot" aria-hidden="true"></span> replay.py <span class="dim">// 60 FPS INTERACTIVE FILM · jev-1.14.0 · LOCK [1176, 599, 21, 30]</span></span>
+    <span class="win-ctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
+  </div>
+
+  <main>
+    <div class="stage-col">
+      <div class="stage"><video playsinline preload="metadata" poster="./nightmix-cover.jpg" aria-label="Find This! Interactive 60 fps film showing a visual search with jev-1.14.0, with rapid cuts and flashes."></video></div>
+      <div class="deck-box">
+        <div class="deck-head"><span>● <b>LIVE RECEIPT DECK</b> // PLAYBACK</span><span class="rate">60 FPS · 162.4 BPM</span></div>
+        <div class="player-bar" aria-label="Video playback controls">
+          <button type="button" id="pplay" title="Play or pause">▶</button>
+          <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek video timeline">
+          <span class="clock" id="clock">0:00 / 0:35</span>
+          <button type="button" id="mute" aria-pressed="false" title="Mute or unmute audio">🔊</button>
+        </div>
+      </div>
+      <div class="media-bar">
+        <span>60 FPS MASTERS:</span>
+        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" rel="noopener noreferrer" target="_blank">35.5s MP4</a>
+        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix-15s.mp4" rel="noopener noreferrer" target="_blank">15s Cut</a>
+        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Replay.html" rel="noopener noreferrer" target="_blank">Offline Player</a>
+        <a href="./nightmix-cover.jpg" target="_blank">Cover JPG</a>
+      </div>
+    </div>
+
+    <aside>
+      <div class="meta-row">
+        <span class="eyebrow"><span class="spark" aria-hidden="true">✦</span> JEV 1.14.0 // DIRECTOR'S CUT</span>
+        <span class="bpm-tag nowrap">162.4 BPM · 96 BEATS</span>
+      </div>
+      <h1>FIND <b>THIS!</b><span class="sparkle" aria-hidden="true">✦</span><span class="sub-cut">60 FPS DIRECTOR'S CUT</span></h1>
+      <p class="lead">One 21×30 px logo in 1,486 proposals. Static CV cutoffs collapse on topological near-misses (<strong>26/48</strong>); <strong><span class="nowrap">jev-1.14.0</span></strong> clears <strong>47/48</strong> with <strong>0</strong> false alarms, vetoes absent decoys (<code>exit 2</code>), and verifies in 1 call (<code>$0.000040</code>).</p>
+
+      <div class="pillars" aria-label="Why Jev makes this search work">
+        <div class="pillar p-lime">
+          <span class="pillar-k">01 · PERCEPTUAL RESCUE &amp; ZERO-HALLUCINATION ABSTENTION</span>
+          Frozen Round 2 (<code>e34a049</code>): <strong>47/48</strong> Jev (<strong>+21</strong> over <code>26/48</code> wide NCC, <strong>0</strong> FA). Absent board (<code>absent.json</code>): <strong>6/8</strong> forced decoy votes overruled by <code>noul 0.11 → exit 2</code>. Causal mask (<code>pure.json</code>): <strong>show 0.85 → hide 0.04</strong>. <a class="cta-inline" href="./challenge.html">Inspect Round 1 (32/48) →</a>
+        </div>
+        <div class="pillar">
+          <span class="pillar-k">02 · SHORTLIST + SHARED-STATE 1-REQUEST PACKING ($0 OUTPUT)</span>
+          <code>--mode auto</code> pairs OpenCV Lowe-ratio pair selection with 1-call shared-<code>state</code> verification: <strong>1 call · 361.1 ms</strong> (<code>391.5 ms</code> med) · <strong>955 tok · $0.000040</strong> — <strong>6.0×</strong> fewer tok vs 4-grid <code>hybrid</code> and <strong>33.3×</strong> cheaper (<strong>2.8×</strong> faster med) vs 13-call <code>pure</code>. Shared-<code>state</code> packing scales multi-crop fan-out in <code>--mode rank</code> (<code>(T−1)V_ref &lt; T(Q−1)V_p</code>).
+        </div>
+        <div class="pillar p-pink">
+          <span class="pillar-k">03 · HONEST ABLATIONS, OFFLINE REPLAY &amp; GENERAL --where</span>
+          Full-pool <code>48/48</code> geometry ablation reported openly beside Jev <strong>47/48</strong> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" rel="noopener noreferrer" target="_blank">Replay the one miss (frozen Round 2 solver e34a049) ↗</a> · Natural-language visual-context &amp; spatial <code>--where</code> in <code>ranking.py</code> (<a href="./intent.html">spatial --where demo</a>).
+        </div>
+      </div>
+
+      <nav class="controls">
+        <button type="button" class="ctrl-btn" id="go">▶ PLAY</button>
+        <button type="button" class="ctrl-btn" id="half" aria-pressed="false">½ SPEED</button>
+        <a class="btn-link btn-ice" href="./index.html">LIVE SHOWCASE →</a>
+        <a class="btn-link btn-code" href="https://github.com/josh-p-dev/jev_logo_finder" rel="noopener noreferrer" target="_blank">CODE (main) ↗</a>
+      </nav>
+
+      <div class="glitch-rail" aria-hidden="true">
+        <span class="rail-badge"><span class="rail-check"></span> PAUSE ON RECORDED RECEIPT (01–05) <span class="rail-check"></span></span>
+      </div>
+
+      <div id="bank">
+        <button type="button" data-n="01" data-cue="26.27">12 crops in 1 call · --mode rank (366.4 ms)</button>
+        <button type="button" data-n="02" data-cue="46.5">“Only the left copy” · 0.58 vs 0.05 (--where)</button>
+        <button type="button" data-n="03" data-cue="50.5">“In the right half of the board” · 0.03 vs 0.84</button>
+        <button type="button" data-n="04" data-cue="78.1">Frozen Round 2: +21 boards (47/48 Jev vs 26/48 wide)</button>
+        <button type="button" data-n="05" data-cue="86.5">The 1 miss: rank #5 · 1.4 px (clean exit 2)</button>
+      </div>
+
+      <output id="info" aria-live="polite">Recorded with <strong><span class="nowrap">jev-1.14.0</span></strong>. Plays offline. Contains rapid cuts, flashes and music — click <strong>01–05</strong> to jump to an exact receipt frame.</output>
+    </aside>
+  </main>
 </div>
 </div>
-<aside>
-<header><small>JEV ♡ NIGHTMIX · jev-1.14.0</small><span class="time">162.4 BPM / 96 BEATS</span></header>
-<h1>FIND <b>THIS!</b><i>★</i></h1>
-<p class="lead">One 21×30 px logo in 1,486 icons. Classical CV stalls on pixel ties; <strong>jev-1.14.0</strong> packs the reference once in <code>state</code> to break ties with English and refuse decoys with <code>exit 2</code>.</p>
-<div class="pillars" aria-label="Why Jev makes this search work">
-<div class="pillar p-lime">
-<span class="pillar-k">01 · TWO-COPY TIE-BREAK (WHERE CV FAILS)</span>
-Identical <strong>2.20 px</strong> stroke error &amp; <strong>0.81 / 0.81</strong> match broken in 1 call via English (<code>0.58/0.05</code> left vs <code>0.03/0.84</code> right, <code>--mode rank --where</code>). <a class="cta-inline" href="./intent.html">Try live two-copy toggle →</a>
 </div>
-<div class="pillar">
-<span class="pillar-k">02 · SHARED-STATE PACKING LAW (STATE ONCE, $0 OUTPUT)</span>
-<code>--mode auto</code> 2-crop probe: <strong>1 call · 361.1 ms</strong> (<code>391.5 ms</code> med) · <strong>955 tok · $0.000040</strong> — <strong>~71× cheaper &amp; ~14× faster</strong> than an analytic 13-wave / 24-call sequential baseline (<code>~67.9k</code> tok, <code>~5.1 s</code>). Concurrent state-sharing wins whenever <code>(T−1)V_ref &lt; T(Q−1)V_p</code>.
-</div>
-<div class="pillar p-pink">
-<span class="pillar-k">03 · FIRST-CLASS ABSTENTION &amp; RADICAL HONESTY</span>
-<code>no match</code> (<code>exit 2</code>), <code>0.11</code> decoy veto (<code>absent.json</code>), <code>show 0.85 → hide 0.04</code> (<code>--mode pure</code>), zero-key offline replay. Round 2 (frozen solver <code>e34a049</code>): <strong>47/48</strong> Jev (<strong>+21</strong> over frozen <code>wide</code>, <strong>0</strong> false alarms; <strong>48/48</strong> full-pool geometry ablation) · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" rel="noopener noreferrer" target="_blank">Replay the one miss (frozen Round 2 solver e34a049) ↗</a>
-</div>
-</div>
-<nav class="controls">
-<button type="button" id="go">▶ PLAY</button>
-<button type="button" id="half" aria-pressed="false">½ SPEED</button>
-<a class="btn-link btn-ice" href="./intent.html">2-COPY DEMO →</a>
-<a class="btn-link btn-code" href="https://github.com/josh-p-dev/jev_logo_finder" rel="noopener noreferrer" target="_blank">CODE (main) ↗</a>
-</nav>
-<hr>
-<small>PAUSE ON A RECORDED RECEIPT (SEEK TO EXACT FRAME)</small>
-<div id="bank">
-<button type="button" data-n="01" data-cue="26.27">12 crops in 1 call · --mode rank (366.4 ms)</button>
-<button type="button" data-n="02" data-cue="46.5">“Only the left copy” · 0.58 vs 0.05 (--where)</button>
-<button type="button" data-n="03" data-cue="50.5">“In the right half of the board” · 0.03 vs 0.84</button>
-<button type="button" data-n="04" data-cue="78.1">Frozen Round 2: +21 boards (47/48 Jev vs 26/48 wide)</button>
-<button type="button" data-n="05" data-cue="86.5">The 1 miss: rank #5 · 1.4 px (clean exit 2)</button>
-</div>
-<output id="info" aria-live="polite">Recorded with <strong>jev-1.14.0</strong>. Plays offline. Contains rapid cuts, flashes and music — click <strong>01–05</strong> to jump to a receipt.</output>
-</aside>
-</main>
+
 <section class="ledger" aria-label="Route Provenance and Receipts">
-<div class="ledger-grid">
-<article class="l-card">
-<h2>--mode auto vs --mode rank</h2>
-<p><strong>auto (example/auto.json):</strong> <code>1,486 → 2</code> crops, <strong>1 call / 1 wave</strong>, <strong>361.1 ms</strong> (<code>391.5 ms</code> 4-trial med, <code>38.9 ms</code> local), <strong>955 in-tok ($0.000040)</strong>, <code>noul 0.78 vs 0.02</code>, <code>IoU 1.000</code>.</p>
-<p><strong>rank (example/rank.json):</strong> <code>1,486 → 12</code> crops, <strong>1 call</strong>, <strong>366.4 ms</strong> (<code>125.7 ms</code> local), <strong>3,385 in-tok (~$0.000142)</strong>, rank <code>#1</code> (<code>0.77</code>), stroke error <strong>2.20 px</strong> (≤ 4 px). <em>(Current <code>main fast_cv.py</code> yields <code>1,479</code> proposals at <code>10.7 ms</code> with exact <code>[1176, 599, 21, 30]</code> parity.)</em></p>
-</article>
-<article class="l-card">
-<h2>Two-Copy Intent &amp; Packing Law</h2>
-<p>Images in <code>state</code> bill once across all <code>Q</code> questions (<code>V_ref = 256</code> tok @ 280×280, $0 output); <code>instructions</code>/<code>criteria</code> expand per ref. Thus <code>--mode auto</code> is <strong>83% (6.0×) cheaper</strong> than 4-grid <code>hybrid</code>, <strong>33.3×</strong> cheaper than <code>pure</code>, and <strong>~71× cheaper / ~14× faster</strong> than an analytic 13-wave / 24-call sequential baseline (<code>~67.9k</code> tok, <code>~5.1 s</code>).</p>
-<p><strong>3342×941 doubled board:</strong> <code>ranking.py</code> maps centers to 4 coarse quadrants (broad prompts); shared-state <code>noul</code> shifts slightly (<code>0.81/0.81</code> in <code>left.json</code> → <code>0.83/0.85</code> in <code>right.json</code>) while geometry stays pinned at <code>2.20 px</code>. <a href="./intent.html">Live toggle</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" rel="noopener noreferrer" target="_blank">Same-pixels.html (frozen Round 2 solver e34a049)</a></p>
-</article>
-<article class="l-card">
-<h2>Abstention &amp; Deletion Check</h2>
-<p><strong>--mode hybrid (run.json):</strong> 415.0 ms (<code>521.7 ms</code> med), 4 parallel calls, 5,720 tok ($0.000240), 8/8 votes, <code>noul 0.93</code>. <strong>Absent (absent.json):</strong> 472.6 ms, 6/8 decoy votes vetoed by median <strong>noul 0.11 ≤ 0.50</strong> → <code>no match (exit 2)</code>.</p>
-<p><strong>--mode pure (pure.json):</strong> <code>1,083.6 ms</code> med (<code>2,633.3 ms</code> run), 13 reqs / 2 waves, 31,819 tok ($0.001336), causal mask <strong>show 0.85 → hide 0.04</strong>.</p>
-</article>
-<article class="l-card">
-<h2>Round 1 Offline vs Round 2 (e34a049)</h2>
-<p><strong>Round 1 offline (48e785b, 0 Jev calls):</strong> <code>32/48</code> local (24 Orchard, 8 Radial, 90/96 hits, 14 FA) vs <code>29/48</code> wide (12 Orchard, 17 Radial, 76/96 hits, 2 FA); <code>96/96</code> in pool → <a href="./challenge.html">Inspect in challenge.html</a>.</p>
-<p><strong>Frozen Round 2 (e34a049, 144 queries, 487,440 tok, ~$0.02047):</strong> <code>26/48</code> wide · <code>31/48</code> local top-3 · <strong>47/48 Jev top-3</strong> (+21 vs wide, 95/96 hits, 48/48 rej) · <code>48/48</code> deliberate full-pool geometry ablation. <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" rel="noopener noreferrer" target="_blank">Replay the one miss (frozen Round 2 solver e34a049)</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" rel="noopener noreferrer" target="_blank">144-query ZIP (frozen Round 2 solver e34a049)</a></p>
-</article>
-</div>
-<footer class="site-footer">
-<span>*typesafe logo finder — it find typesafe logo fast · zero-CDN offline receipts</span>
-<span><a href="./index.html">Showcase</a> · <a href="./intent.html">Two-Copy Live</a> · <a href="./challenge.html">Round 1 Offline (32/48)</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1" rel="noopener noreferrer" target="_blank">nightmix-film-v1</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" rel="noopener noreferrer" target="_blank">blind-exam-v1</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder" rel="noopener noreferrer" target="_blank">GitHub (main)</a></span>
-</footer>
+  <div class="ledger-grid">
+    <article class="l-card">
+      <div class="l-bar"><h2>--mode auto vs --mode rank</h2><span class="l-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
+      <div class="l-body">
+        <p><strong>auto (example/auto.json):</strong> <code>1,486 → 2</code> crops, <strong>1 call / 1 wave</strong>, <strong>361.1 ms</strong> (<code>391.5 ms</code> 4-trial med, <code>38.9 ms</code> local), <strong>955 in-tok ($0.000040)</strong>, <code>noul 0.78 vs 0.02</code>, <code>IoU 1.000</code>.</p>
+        <p><strong>rank (example/rank.json):</strong> <code>1,486 → 12</code> crops, <strong>1 call</strong>, <strong>366.4 ms</strong> (<code>125.7 ms</code> local), <strong>3,385 in-tok (~$0.000142)</strong>, rank <code>#1</code> (<code>0.77</code>), stroke error <strong>2.20 px</strong> (≤ 4 px). <em>(Current <code>main fast_cv.py</code> yields <code>1,479</code> proposals with exact <code>[1176, 599, 21, 30]</code> Top-1 parity.)</em></p>
+      </div>
+    </article>
+    <article class="l-card">
+      <div class="l-bar"><h2>Two-Copy Intent &amp; Packing Law</h2><span class="l-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
+      <div class="l-body">
+        <p>Images in <code>state</code> bill once across all <code>Q</code> questions (<code>V_ref = 256</code> tok @ 280×280, $0 output); <code>instructions</code>/<code>criteria</code> expand per ref. Pairing OpenCV Lowe-ratio shortlisting with 1-call shared-<code>state</code> verification makes <code>--mode auto</code> <strong>6.0× (83%) cheaper</strong> in tokens than 4-grid <code>hybrid</code> and <strong>33.3× cheaper / 2.8× faster med</strong> than 13-call <code>pure</code>, while shared-<code>state</code> packing drives multi-crop/multi-question fan-out in <code>--mode rank --where</code> (<code>4,261 → 3,521</code> tok).</p>
+        <p><strong>3342×941 doubled board:</strong> <code>ranking.py</code> scores visual &amp; intent gates in parallel; shared-state <code>noul</code> shifts slightly (<code>0.81/0.81</code> in <code>left.json</code> → <code>0.83/0.85</code> in <code>right.json</code>) while geometry stays pinned at <code>2.20 px</code>. <a href="./intent.html">Live toggle</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" rel="noopener noreferrer" target="_blank">Same-pixels.html (frozen Round 2 solver e34a049)</a></p>
+      </div>
+    </article>
+    <article class="l-card">
+      <div class="l-bar"><h2>Abstention &amp; Deletion Check</h2><span class="l-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
+      <div class="l-body">
+        <p><strong>--mode hybrid (run.json):</strong> 415.0 ms (<code>521.7 ms</code> med), 4 parallel calls, 5,720 tok ($0.000240), 8/8 votes, <code>noul 0.93</code>. <strong>Absent (absent.json):</strong> 472.6 ms, 6/8 decoy votes vetoed by median <strong>noul 0.11 ≤ 0.50</strong> → <code>no match (exit 2)</code>.</p>
+        <p><strong>--mode pure (pure.json):</strong> <code>1,083.6 ms</code> med (<code>2,633.3 ms</code> run), 13 reqs / 2 waves, 31,819 tok ($0.001336), causal mask <strong>show 0.85 → hide 0.04</strong>.</p>
+      </div>
+    </article>
+    <article class="l-card">
+      <div class="l-bar"><h2>Round 1 Offline vs Round 2</h2><span class="l-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
+      <div class="l-body">
+        <p><strong>Round 1 offline (48e785b, 0 Jev calls):</strong> <code>32/48</code> local (24 Orchard, 8 Radial, 90/96 hits, 14 FA) vs <code>29/48</code> wide (12 Orchard, 17 Radial, 76/96 hits, 2 FA); <code>96/96</code> in pool → <a href="./challenge.html">Inspect in challenge.html</a>.</p>
+        <p><strong>Frozen Round 2 (e34a049, 144 queries, 487,440 tok, ~$0.02047):</strong> <code>26/48</code> wide · <code>31/48</code> local top-3 · <strong>47/48 Jev top-3</strong> (+21 vs wide, 95/96 hits, 48/48 rej) · <code>48/48</code> deliberate full-pool geometry ablation. <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" rel="noopener noreferrer" target="_blank">Replay the one miss (frozen Round 2 solver e34a049)</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" rel="noopener noreferrer" target="_blank">144-query ZIP (frozen Round 2 solver e34a049)</a></p>
+      </div>
+    </article>
+  </div>
+
+  <footer class="site-footer">
+    <span>*typesafe logo finder · <span class="nowrap">jev-1.14.0</span> · zero-CDN offline receipts</span>
+    <span><a href="./index.html">Interactive Showcase</a> · <a href="./intent.html">Spatial --where Demo</a> · <a href="./challenge.html">Round 1 Offline (32/48)</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1" rel="noopener noreferrer" target="_blank">60 fps Film Release</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" rel="noopener noreferrer" target="_blank">blind-exam-v1</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder" rel="noopener noreferrer" target="_blank">GitHub (main)</a></span>
+  </footer>
 </section>
+
 <script>
 const v=document.querySelector('video'),go=document.querySelector('#go'),pplay=document.querySelector('#pplay'),seek=document.querySelector('#seek'),clock=document.querySelector('#clock'),mute=document.querySelector('#mute'),half=document.querySelector('#half'),info=document.querySelector('#info'),pads=[...document.querySelectorAll('#bank button')];
 const texts=[
@@ -252,7 +580,7 @@ mute.onclick=()=>{
   mute.textContent=v.muted?'🔇':'🔊';
   mute.setAttribute('aria-pressed',v.muted?'true':'false');
 };
-v.onplay=()=>{go.textContent='Ⅱ PAUSE';pplay.textContent='Ⅱ';deselect();info.innerHTML='Playing <strong>Doktorspiele</strong> · 162.4 BPM Nightmix Cut (click <strong>01–05</strong> to jump to a receipt).'};
+v.onplay=()=>{go.textContent='Ⅱ PAUSE';pplay.textContent='Ⅱ';deselect();info.innerHTML='Playing <strong>Find This! Interactive Film</strong> · 162.4 BPM 60 fps Director\u2019s Cut (click <strong>01–05</strong> to jump to a receipt).'};
 v.onpause=()=>{const l=v.ended?'↺':'▶';go.textContent=v.ended?'↺ REPLAY':'▶ PLAY';pplay.textContent=l;};
 v.onended=()=>{go.textContent='↺ REPLAY';pplay.textContent='↺';};
 half.onclick=()=>{v.playbackRate=v.playbackRate===.5?1:.5;half.setAttribute('aria-pressed',v.playbackRate===.5?'true':'false')};

@@ -10,12 +10,12 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="*typesafe logo finder">
 <meta property="og:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev jev-1.14.0 47/48">
-<meta property="og:description" content="it find typesafe logo fast — Inspect all 48 Round 1 offline baseline boards alongside Round 2 live Jev rank results (47/48 vs 48/48 geometry ablation), two-copy tie-break, and shared-state packing.">
+<meta property="og:description" content="Inspect all 48 Round 1 offline baseline boards alongside Round 2 live Jev rank results (47/48, 0 FA vs 26/48 wide NCC), decoy veto (6/8 -> 0.11), and causal mask deletion (0.85 -> 0.04).">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/challenge.html">
 <meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev jev-1.14.0 47/48">
-<meta name="twitter:description" content="it find typesafe logo fast — Round 1 offline control (32/48) vs Round 2 Jev jev-1.14.0 (47/48), two-copy tie-break, and single-request shared-state packing.">
+<meta name="twitter:description" content="Round 1 offline control (32/48) vs Round 2 Jev jev-1.14.0 (47/48, 0 FA), decoy veto (0.11), and single-request packing.">
 <meta name="twitter:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
 <style>
 :root{--paper:#f6f6f2;--ink:#17211f;--dim:#536361;--rule:#daddd8;--card:#ffffff;--soft:#eef1ec;--blue:#294aca;--blue-bg:#eef2ff;--red:#b83f21;--red-bg:#fdf0ec;--green:#086445;--green-bg:#eaf6f0;--amber:#8a4f00;--amber-bg:#fef6e6}
@@ -46,12 +46,12 @@ code{background:var(--soft);padding:1px 5px;border-radius:4px;border:1px solid v
 .nav-pill.film{background:var(--green-bg);color:var(--green);border-color:rgba(8,100,69,.32)}
 
 /* 10-Second Cold-Judge Hero */
-.hero{background:var(--card);border:1px solid var(--rule);border-radius:16px;padding:22px 24px;margin-bottom:20px}
-.eyebrow{font:650 11.5px/1.3 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--blue);margin-bottom:8px}
-.hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.hero{background:var(--card);border:1px solid var(--rule);border-top:3px solid #ff1e8a;border-radius:10px;padding:16px 20px;margin-bottom:14px}
+.eyebrow{font:700 11px/1.3 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#b81260;margin-bottom:5px}
+.hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .hero-copy{flex:1 1 560px}
-.hero h1{font-size:clamp(28px,3.6vw,44px);line-height:1.08;letter-spacing:-.045em;font-weight:760}
-.hero-lead{font-size:15.5px;color:var(--dim);margin-top:10px;max-width:74ch}
+.hero h1{font-size:clamp(26px,3.2vw,38px);line-height:1.08;letter-spacing:-.04em;font-weight:780}
+.hero-lead{font-size:14.5px;color:var(--dim);margin-top:7px;max-width:74ch}
 .hero-score{display:grid;grid-template-columns:repeat(2,minmax(130px,1fr));gap:10px;flex:0 0 auto;min-width:290px}
 .score-chip{padding:11px 13px;border-radius:11px;border:1px solid var(--rule);background:var(--paper)}
 .score-chip.win{background:var(--green-bg);border-color:rgba(8,100,69,.32)}
@@ -60,16 +60,16 @@ code{background:var(--soft);padding:1px 5px;border-radius:4px;border:1px solid v
 .score-chip.win b{color:var(--green)}
 .score-chip.warn b{color:var(--red)}
 .score-chip span{display:block;font-size:12px;color:var(--dim);margin-top:2px}
-.hero-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}
-.btn-link{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;border-radius:9px;font-size:13.5px;font-weight:640;border:1px solid var(--rule);background:var(--paper);color:var(--ink)}
+.hero-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
+.btn-link{display:inline-flex;align-items:center;gap:5px;padding:7px 11px;border-radius:8px;font-size:12.5px;font-weight:640;border:1px solid var(--rule);background:var(--paper);color:var(--ink);white-space:nowrap}
 .btn-link:hover{border-color:var(--blue);background:var(--blue-bg);text-decoration:none}
 .btn-link.primary{background:var(--blue);border-color:var(--blue);color:#fff}
 .btn-link.primary:hover{background:#1e3bb0}
 .btn-link.emerald{background:var(--green-bg);border-color:rgba(8,100,69,.35);color:var(--green)}
 
 /* Three Cool-Jev Pillars */
-.pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:18px}
-.pillar{background:var(--paper);border:1px solid var(--rule);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.pillar{background:var(--paper);border:1px solid var(--rule);border-radius:8px;padding:10px 13px;display:flex;flex-direction:column;gap:5px;min-width:0}
 .pillar-tag{font:650 11px/1.2 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--blue)}
 .pillar h2{font-size:15.5px;line-height:1.25;letter-spacing:-.02em;font-weight:720}
 .pillar p,.pillar li{font-size:13px;color:var(--dim);line-height:1.45}
@@ -179,10 +179,10 @@ dd{margin:0;text-align:right;color:var(--ink);font:500 13px/1.4 ui-monospace,mon
 
 <nav class="site-nav" aria-label="Portfolio Navigation">
   <div class="site-nav-links">
-    <a class="nav-pill" href="./index.html">Interactive Showcase</a>
-    <a class="nav-pill" href="./nightmix.html">Nightmix Director's Cut</a>
-    <a class="nav-pill cta" href="./intent.html">Two-Copy Intent Demo</a>
-    <a class="nav-pill active" href="./challenge.html" aria-current="page">48-Board Blind Exam</a>
+    <a class="nav-pill cta" href="./index.html">Interactive Showcase</a>
+    <a class="nav-pill" href="./nightmix.html">60 fps Director's Cut</a>
+    <a class="nav-pill active" href="./challenge.html" aria-current="page">Round 1 Offline (32/48)</a>
+    <a class="nav-pill" href="./intent.html">Spatial --where Demo</a>
   </div>
   <div class="site-nav-links">
     <a class="nav-pill film" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1" target="_blank" rel="noopener noreferrer">60 fps Film Release</a>
@@ -192,11 +192,11 @@ dd{margin:0;text-align:right;color:var(--ink);font:500 13px/1.4 ui-monospace,mon
 </nav>
 
 <section class="hero" aria-label="10-second blind exam overview">
-  <div class="eyebrow">Cryptographically Committed Blind Exam · it find typesafe logo fast</div>
+  <div class="eyebrow">Cryptographically Committed Blind Exam · jev-1.14.0</div>
   <div class="hero-top">
     <div class="hero-copy">
       <h1>Classical CV stalls at 32/48. Jev jev-1.14.0 clears 47/48.</h1>
-      <p class="hero-lead">Each board packs two present symbols and one absent control across zero-shortcut topological decoys (144 blind queries). Below is the <strong>Round 1 offline local baseline</strong> (<code>32/48</code> boards, <code>14/48</code> false alarms) side by side with <strong>Round 2 live Jev rank</strong> (<code>47/48</code> boards, <code>0</code> false alarms), plain-English tie-breaking, and single-request shared-state packing.</p>
+      <p class="hero-lead">144 blind queries across zero-shortcut topological decoys (2 present + 1 absent per board). Inspect the <strong>Round 1 offline local baseline</strong> (<code>32/48</code>, <code>14/48</code> false alarms) alongside <strong>Round 2 live Jev rank</strong> (<code>47/48</code>, <code>0</code> false alarms).</p>
     </div>
     <div class="hero-score" aria-label="Round 1 vs Round 2 headline comparison">
       <div class="score-chip warn">
@@ -210,53 +210,40 @@ dd{margin:0;text-align:right;color:var(--ink);font:500 13px/1.4 ui-monospace,mon
     </div>
   </div>
   <div class="hero-actions">
-    <a class="btn-link primary" href="./intent.html">Try Live Two-Copy Tie-Break (0.81 vs 0.81) →</a>
+    <a class="btn-link primary" href="#round1-viewer">Inspect 48 Round 1 Boards ↓</a>
     <a class="btn-link emerald" href="./index.html">Live Traces &amp; Physics Lab</a>
-    <a class="btn-link" href="./nightmix.html">Watch 60 fps Nightmix</a>
-    <a class="btn-link" href="https://github.com/josh-p-dev/jev_logo_finder/tree/main" target="_blank" rel="noopener noreferrer">View Code (main)</a>
+    <a class="btn-link" href="./nightmix.html">Watch 60 fps Director's Cut</a>
     <a class="btn-link" href="#replay-miss">Replay the One Miss ↓</a>
-    <a class="btn-link" href="#round1-viewer">Inspect 48 Round 1 Boards ↓</a>
+    <a class="btn-link" href="https://github.com/josh-p-dev/jev_logo_finder/tree/main" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
+    <a class="btn-link" href="./intent.html">Spatial --where Demo</a>
   </div>
 
   <div class="pillars">
     <article class="pillar">
-      <div class="pillar-tag">1 · Classical CV Failure &amp; Tie-Break</div>
-      <h2>Break identical 2.20 px physical ties in 1 Jev request</h2>
-      <p>On Round 1, <b>96/96</b> true targets sat inside the candidate pool, yet local cutoffs missed up to <b>16/48</b> boards. Worse, place two puzzle copies side by side (<code>3342×941</code>, <code>2,972</code> proposals): both copies have the exact same <b>2.20 px</b> stroke error and tie visually at <b>0.81 / 0.81</b>.</p>
-      <ul>
-        <li><span class="pill-tag">--mode rank --where</span> <b>“only the left copy”</b> (<code>left.json</code>): <b>1 call</b>, <code>386.7 ms</code>, <code>3,521</code> tok — visual <b>0.81 / 0.81</b> tie broken by quadrant eligibility <b>0.58</b> left / <b>0.05</b> right → <code>(1186, 614)</code> (rank #2).</li>
-        <li><b>“in the right half of the board”</b> (<code>right.json</code>): <b>1 call</b>, <code>411.8 ms</code>, <code>3,524</code> tok — visual <code>0.83 / 0.85</code>, eligibility <b>0.03</b> left / <b>0.84</b> right → <code>(2857, 614)</code> (rank #1).</li>
-      </ul>
+      <div class="pillar-tag">1 · Perceptual Rescue &amp; Abstention</div>
+      <h2><code>26/48 → 47/48</code> · 0 false alarms</h2>
+      <p><b>Round 2:</b> Jev cleared <b>47/48</b> (<b>+21</b> vs wide NCC, <b>+16</b> vs local top-3). <b>Decoy veto (<code>absent.json</code>):</b> 6/8 forced decoy votes overruled by <b>noul 0.11 ≤ 0.50</b> (<code>exit 2</code>). <b>Causal mask (<code>pure.json</code>):</b> hiding box drops <b>0.85 → 0.04</b>.</p>
       <div class="pillar-foot">
-        <a href="./intent.html">Open live two-copy toggle →</a>
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Offline HTML (frozen Round 2 solver)</a>
+        <a href="#replay-miss">Replay the one miss (Rank-five.html) ↓</a>
       </div>
     </article>
 
     <article class="pillar">
-      <div class="pillar-tag">2 · Shared-State Packing Law</div>
-      <h2>Reference in <code>state</code> paid once · free output tokens</h2>
-      <p>Putting the reference in shared <code>state</code> bills it once across parallel questions (<code>$0.042/1M</code> input, <b>$0 output</b>), whereas repeating images in <code>instructions</code>/<code>criteria</code> multiplies tokens. Concurrent <code>state</code>-sharing beats packing whenever <b>(T − 1)·V<sub>ref</sub> &lt; T·(Q − 1)·V<sub>p</sub></b> (<code>V<sub>ref</sub>=256</code> tok at <code>280×280</code>).</p>
-      <ul>
-        <li><span class="pill-tag">--mode auto</span> (<code>auto.json</code> / <code>trials.json</code>): <b>361.1 ms</b> (<b>391.5 ms</b> 4-trial med, <code>343.3–568.7 ms</code>), <b>1 call / 1 wave</b>, <b>955 tok</b>, <b>$0.000040</b>, <code>46,855 B</code>, <code>noul 0.78 vs 0.02</code>, exact <code>IoU 1.000</code> — <b>6.0× (83%) cheaper</b> than recorded 4-grid <code>--mode hybrid</code> (<code>5,720</code> tok, <code>$0.000240</code>, <code>415.0 ms</code> / <code>521.7 ms</code> med), <b>33.3× cheaper &amp; 2.8× faster med</b> than <code>--mode pure</code>, and <b>~71× cheaper / ~14× faster</b> vs an analytic <code>13</code>-wave / <code>24</code>-call sequential sweep (<code>~67,900</code> tok / <code>~$0.002851</code>, <code>~5,100 ms</code>).</li>
-        <li><span class="pill-tag">--mode rank</span> (<code>rank.json</code>): <b>366.4 ms</b> (<code>125.7 ms</code> local), <b>1,486 → 12 crops → 1 call</b> (<code>1,486</code> frozen Round 2 vs <code>1,479</code> on <code>main fast_cv.py</code>, identical Top-1 <code>[1176, 599, 21, 30]</code>), <code>3,385</code> tok (<code>~$0.000142</code>), <code>2.20 px</code> stroke error (<code>≤ 4 px</code>), rank #1 (<code>0.77</code>).</li>
-      </ul>
+      <div class="pillar-tag">2 · Shortlist + Shared-State Packing</div>
+      <h2>1 call · <code>361.1 ms</code> · <code>$0.000040</code></h2>
+      <p><code>--mode auto</code> pairs OpenCV Lowe-ratio shortlisting with 1-call shared-<code>state</code> verification (<b>955 tok</b>, <b>6.0×</b> fewer vs <code>hybrid</code>, <b>33.3×</b> cheaper &amp; <b>2.8×</b> faster med vs <code>pure</code>). Shared-<code>state</code> packing <b>(T−1)V<sub>ref</sub> &lt; T(Q−1)V<sub>p</sub></b> scales 12-crop <code>--mode rank</code> (<code>366.4 ms</code>, <code>3,385</code> tok; <code>1,486</code> frozen vs <code>1,479</code> main).</p>
       <div class="pillar-foot">
         <a href="./index.html">Open Packing Law &amp; Live Traces →</a>
       </div>
     </article>
 
     <article class="pillar">
-      <div class="pillar-tag">3 · First-Class Abstention &amp; Honesty</div>
-      <h2><code>no match</code> (<code>exit 2</code>), deletion gates &amp; honest ablations</h2>
-      <p>Forced-choice <code>box</code>/<code>choice</code> always guesses on target-absent boards. Pairing every localization with a companion <code>noul</code> makes clean abstention (<code>box_xywh: null</code>, <b>exit 2</b>) a first-class result, auditable offline with zero API keys via <code>replay.py</code>.</p>
-      <ul>
-        <li><span class="pill-tag">--mode hybrid</span> absent control (<code>absent.json</code>): <code>472.6 ms</code>, <code>1,485</code> proposals — forced votes placed <b>6/8</b> on a decoy, vetoed cleanly by median <b>noul = 0.11 ≤ 0.50</b>.</li>
-        <li><span class="pill-tag">--mode pure</span> causal deletion (<code>pure.json</code> / <code>trials.json</code>): <code>2</code> waves / <code>13</code> reqs, <code>2,633.3 ms</code> (<b>1,083.6 ms</b> med, <code>804.0 ms</code> min), <code>31,819</code> tok (<code>$0.001336</code>), <code>IoU 0.546–0.686</code> — masking the box drops <b>show 0.85 → hide 0.04</b>.</li>
-        <li><b>No inflated numbers:</b> Round 2 Jev rank cleared <b>47/48</b>; the <b>48/48</b> result is explicitly reported as a <b>deliberate full-pool geometry ablation</b>.</li>
-      </ul>
+      <div class="pillar-tag">3 · Honest Ablations &amp; <code>--where</code></div>
+      <h2>Zero inflated claims · offline replay</h2>
+      <p>Full-pool <code>48/48</code> stroke error is reported openly as a deliberate geometry-only ablation alongside Jev's <b>47/48</b> score. Natural-language <code>--where</code> in <code>ranking.py</code> adds single-request visual-context &amp; spatial gating.</p>
       <div class="pillar-foot">
-        <a href="#replay-miss">Replay the one miss (Rank-five.html) ↓</a>
+        <a href="./intent.html">Spatial --where demo →</a>
+        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Offline HTML (frozen Round 2 solver)</a>
       </div>
     </article>
   </div>
@@ -416,10 +403,10 @@ dd{margin:0;text-align:right;color:var(--ink);font:500 13px/1.4 ui-monospace,mon
   <div><b>*typesafe logo finder</b> · <code>jev-1.14.0</code> · <code>TypeSafe-Danger-Zone-Images: true</code> · zero-CDN offline receipts</div>
   <div class="site-foot-links">
     <a href="./index.html">Interactive Showcase</a>
-    <a href="./nightmix.html">Nightmix Film</a>
-    <a href="./intent.html">Two-Copy Intent</a>
+    <a href="./nightmix.html">60 fps Director's Cut</a>
+    <a href="./intent.html">Spatial --where Demo</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
-    <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1" target="_blank" rel="noopener noreferrer">nightmix-film-v1</a>
+    <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1" target="_blank" rel="noopener noreferrer">60 fps Film Release</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" target="_blank" rel="noopener noreferrer">35.5s MP4</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix-15s.mp4" target="_blank" rel="noopener noreferrer">15s MP4</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Replay.html" target="_blank" rel="noopener noreferrer">Film Replay HTML</a>
