@@ -2,7 +2,7 @@
 
 ## Reproduce Round 2
 
-The [Round 2 release](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1) pairs a fresh draw with the solver frozen at [e34a049](https://github.com/josh-p-dev/jev_logo_finder/commit/e34a049fa6829835718b06146d21acb04cec844e). Download [Jev-Round-2.zip](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip) and run these commands inside the extracted `Jev-Round-2` directory with Python 3.12.16. After installation, scoring runs offline. `KEY.json` is the revealed answer sheet.
+The [Round 2 release (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1) pairs a fresh draw with the solver frozen at [e34a049](https://github.com/josh-p-dev/jev_logo_finder/commit/e34a049fa6829835718b06146d21acb04cec844e). Download [Jev-Round-2.zip (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip) and run these commands inside the extracted `Jev-Round-2` directory with Python 3.12.16. After installation, scoring runs offline. `KEY.json` is the revealed answer sheet.
 
 ```sh
 python -m pip install numpy==2.3.5 opencv-python-headless==4.14.0.94 Pillow==13.0.0 requests==2.34.2

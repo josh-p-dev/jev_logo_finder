@@ -19,13 +19,13 @@ A complete board requires both target locations at intersection over union ≥ 0
 
 **What changed?** All four methods saw the same proposals. Jev recovered 19 targets that wide declined and prevented three false alarms. That fixed 21 whole boards with zero regressions. Changing only the order of the three-crop search from local correlation to Jev gained 16 boards. Scoring the full pool by geometry alone did best on these synthetic marks.
 
-**Where did the limit hurt?** In [the missed Orchard query](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html), each of the first three crops had a 10 px stroke error. The correct crop had just 1.4 px and 0.941 overlap. It scored 0.14, tied for fifth. The solver abstained. See line 95 of `jev-rank.jsonl` in the [scoring kit](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1).
+**Where did the limit hurt?** In [the missed Orchard query (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html), each of the first three crops had a 10 px stroke error. The correct crop had just 1.4 px and 0.941 overlap. It scored 0.14, tied for fifth. The solver abstained. See line 95 of `jev-rank.jsonl` in the [Round 2 scoring kit (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1).
 
-**What did it cost?** The 144 requests used 487,440 input tokens, about $0.02047 at the [published price](https://docs.typesafe.ai/models). Median query times were 470 ms for Jev and 132 ms for wide. The two jobs overlapped on one machine. [Full results](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721375647) · [Recompute offline](blind_exam/README.md#reproduce-round-2)
+**What did it cost?** The 144 requests used 487,440 input tokens, about `$0.02047` at the [published price](https://docs.typesafe.ai/models). Median query times were 470 ms for Jev and 132 ms for wide. The two jobs overlapped on one machine. [Full results](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721375647) · [Recompute offline](blind_exam/README.md#reproduce-round-2)
 
 ### After the freeze
 
-Integrating [the faster retrieval engine](https://github.com/josh-p-dev/jev_logo_finder/pull/23) left all 144 wide decisions unchanged in an offline check. The same candidate boxes appeared in the same order on 108 queries. Replaying the saved Jev scores on those 108 reproduced every stroke distance and decision. Of the other 36 queries, 23 reordered the same boxes and 13 changed the set. We skipped all 36. The published live result belongs to [e34a049](https://github.com/josh-p-dev/jev_logo_finder/tree/blind-exam-v2-rc1).
+Integrating [the faster retrieval engine](https://github.com/josh-p-dev/jev_logo_finder/pull/23) left all 144 wide decisions unchanged in an offline check. The same candidate boxes appeared in the same order on 108 queries. Replaying the saved Jev scores on those 108 reproduced every stroke distance and decision. Of the other 36 queries, 23 reordered the same boxes and 13 changed the set. We skipped all 36. The published live result belongs to [e34a049 (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/tree/blind-exam-v2-rc1). On the hero board, `main`'s `fast_cv.py` yields `1,479` proposals vs `1,486` in the frozen solver with exact Top-1 `[1176, 599, 21, 30]` and Top-4 contour parity (`python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --offline`).
 
 ## Round 1 development replay
 
@@ -54,7 +54,7 @@ Four live repetitions per route, rotating the starting route each round. [All 16
 
 Exact means the same box as the [original recorded localization](example/run.json), independently checked by visual inspection. This is a repeatability comparison on a known image. The Jev-only boxes all overlap that box by at least 0.5 IoU, ranging from 0.546 to 0.686. A smaller, relocated variant also produced a Jev-only miss in development.
 
-At [TypeSafe's published price](https://docs.typesafe.ai/models) of $0.042 per million input tokens, the measured pair costs approximately $0.000040 per search. Four grids cost $0.000240. Those estimates concern this input and exclude any other fees. On difficult boards auto can send a pair, a screen, four grids **and** tiles. The total can exceed the baseline.
+At [TypeSafe's published price](https://docs.typesafe.ai/models) of `$0.042` per million input tokens, the measured pair costs approximately `$0.000040` per search. Four grids cost `$0.000240`. Those estimates concern this input and exclude any other fees. On difficult boards auto can send a pair, a screen, four grids **and** tiles. The total can exceed the baseline.
 
 ## Results on other symbols
 

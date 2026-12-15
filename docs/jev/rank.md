@@ -12,11 +12,11 @@
 
 This approximates the symmetric [Hausdorff distance](https://people.eecs.berkeley.edu/~malik/cs294/Huttenlocher93.pdf) on normalized masks. Four pixels is a [Round 1 development tolerance](../../RESEARCH.md#round-1-development-replay), one sixteenth of the canvas width. It is **not** a calibrated probability of presence. A speck of noise can veto a real match. A pair of subtly different symbols can pass together.
 
-**Inspect the cutoff.** Download the [Round 2 miss](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html) and open it locally. In the ranked list, compare crop five with the first three. Its 1.4 px error passes the stroke check, but its rank excludes it. This was the only miss in [144 blind queries](../../RESEARCH.md#blind-round-2). The [offline scorer](../../blind_exam/README.md#reproduce-round-2) also checks the full pool without Jev.
+**Inspect the cutoff.** Download the [Round 2 miss (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html) and open it locally. In the ranked list, compare crop five with the first three. Its 1.4 px error passes the stroke check, but its rank excludes it. This was the only miss in [144 blind queries](../../RESEARCH.md#blind-round-2). The [offline scorer](../../blind_exam/README.md#reproduce-round-2) also checks the full pool without Jev.
 
 ## Ask for a place in plain English
 
-Open the [recorded comparison](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html) offline to switch between the two requests. To run them live from the project root, use the following commands.
+Open the [live two-copy comparison](https://josh-p-dev.github.io/jev_logo_finder/intent.html) in your browser (or build the identical offline HTML locally with `python tools/intent_demo.py`, writing `results/intent.html`) to switch between the two requests. To run them live from the project root, use the following commands.
 
 ```sh
 python -c "import cv2 as cv, numpy as np, imaging; b=imaging.read_image('assets/HZicDELakAAsa1W.jpg'); cv.imwrite('pair.png', np.hstack((b,b)))"
