@@ -1,0 +1,398 @@
+"""Deterministically package a clean, self-contained release zip from tracked git files.
+
+Outputs ``typesafe-logo-finder-v<version>.zip`` (defaulting to
+``.local/day2-swarm/release/`` — never tracked in git) containing ONLY git-tracked
+repository files verified against ``scripts/check_repo_hygiene.py`` and an explicit
+defense-in-depth secret/cache denylist.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+DETERMINISTIC_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
+BUNDLE_NAME_PREFIX = "typesafe-logo-finder"
+DEFAULT_VERSION = "1.0.0"
+
+FORBIDDEN_DIR_NAMES = frozenset(
+    {
+        ".git",
+        ".local",
+        ".venv",
+        "__pycache__",
+        ".ruff_cache",
+        ".pytest_cache",
+        "dist",
+        "build",
+        "results",
+    }
+)
+
+FORBIDDEN_FILE_NAMES = frozenset(
+    {
+        "typesafeapi_key.txt",
+        "id_rsa",
+        "id_ed25519",
+    }
+)
+
+FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".pyc", ".pyo")
+
+FORBIDDEN_EXACT_PATHS = frozenset({"assets/contest_tweet.jpg"})
+
+CORE_REQUIRED_FILES = (
+    "run-windows.bat",
+    "install-and-run.ps1",
+    "install-and-run.sh",
+    "finder.py",
+    "requirements.txt",
+    "pyproject.toml",
+)
+
+_VERSION_LINE_RE = re.compile(
+    r'^\s*version\s*=\s*["\']([0-9A-Za-z._+-]+)["\']\s*$', re.MULTILINE
+)
+
+
+@dataclass(frozen=True)
+class BundleReport:
+    archive_path: Path
+    checksum_path: Path | None
+    version: str
+    file_count: int
+    size_bytes: int
+    sha256: str
+    has_launcher: bool
+    has_tui: bool
+
+
+def _load_hygiene_module(root: Path):
+    hygiene_path = root / "scripts" / "check_repo_hygiene.py"
+    if not hygiene_path.is_file():
+        hygiene_path = Path(__file__).resolve().parent / "check_repo_hygiene.py"
+    spec = importlib.util.spec_from_file_location("_bundle_repo_hygiene", hygiene_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load hygiene checker at {hygiene_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def read_project_version(root: Path) -> str:
+    """Read [project].version from pyproject.toml when available."""
+    pyproject = root / "pyproject.toml"
+    if not pyproject.is_file():
+        return DEFAULT_VERSION
+    raw = pyproject.read_bytes()
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        match = _VERSION_LINE_RE.search(raw.decode("utf-8", errors="replace"))
+        return match.group(1) if match else DEFAULT_VERSION
+    data = tomllib.loads(raw.decode("utf-8"))
+    project = data.get("project")
+    if isinstance(project, dict) and isinstance(project.get("version"), str):
+        version = project["version"].strip()
+        if version:
+            return version
+    return DEFAULT_VERSION
+
+
+def is_forbidden_archive_path(rel: str) -> str | None:
+    """Return a reason string if ``rel`` must never enter a release zip."""
+    if not rel or rel.startswith("/") or "\\" in rel:
+        return f"Non-POSIX or absolute archive path: {rel!r}"
+    posix = PurePosixPath(rel)
+    parts = posix.parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        return f"Unsafe path traversal component in {rel!r}"
+    if rel.lower() in FORBIDDEN_EXACT_PATHS:
+        return f"Explicitly excluded path: {rel}"
+    for part in parts[:-1]:
+        if part.lower() in FORBIDDEN_DIR_NAMES:
+            return f"Forbidden directory '{part}' in {rel}"
+    name = parts[-1]
+    name_lower = name.lower()
+    if name_lower in FORBIDDEN_DIR_NAMES:
+        return f"Forbidden path name '{name}' in {rel}"
+    if name_lower.startswith(".env"):
+        return f"Forbidden environment file: {rel}"
+    if (
+        name_lower in FORBIDDEN_FILE_NAMES
+        or name_lower.endswith(FORBIDDEN_SUFFIXES)
+        or ("api_key" in name_lower and name_lower.endswith(".txt"))
+    ):
+        return f"Forbidden credential or compiled artifact: {rel}"
+    return None
+
+
+def list_git_tracked_files(root: Path) -> list[tuple[str, str]]:
+    """Return sorted ``(posix_path, git_mode)`` pairs from ``git ls-files --stage``."""
+    root = root.resolve()
+    try:
+        top_proc = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"Not a valid git repository: {root}") from exc
+
+    if Path(top_proc.stdout.strip()).resolve() != root:
+        raise ValueError(f"Root must be the git repository top-level: {root}")
+
+    proc = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--stage", "-z"],
+        check=True,
+        capture_output=True,
+    )
+    raw = proc.stdout.decode("utf-8", errors="surrogateescape")
+    entries: dict[str, str] = {}
+    for record in raw.split("\0"):
+        if not record:
+            continue
+        meta, sep, path = record.partition("\t")
+        if not sep or not path:
+            raise ValueError(f"Unexpected git ls-files record: {record!r}")
+        mode = meta.split()[0]
+        if mode == "120000":
+            raise ValueError(f"Tracked symlink is not allowed in release bundle: {path}")
+        if mode == "160000":
+            raise ValueError(f"Tracked gitlink/submodule is not supported: {path}")
+        entries[path] = mode
+    return sorted(entries.items(), key=lambda pair: pair[0])
+
+
+def _validate_launcher_line_endings(root: Path, tracked_set: set[str]) -> None:
+    if "install-and-run.sh" in tracked_set:
+        sh_bytes = (root / "install-and-run.sh").read_bytes()
+        if b"\r" in sh_bytes:
+            raise ValueError("install-and-run.sh must use LF line endings (found CR byte).")
+    if "run-windows.bat" in tracked_set:
+        bat_bytes = (root / "run-windows.bat").read_bytes()
+        if b"\n" not in bat_bytes or b"\n" in bat_bytes.replace(b"\r\n", b""):
+            raise ValueError("run-windows.bat must use CRLF line endings.")
+
+
+def build_release_bundle(
+    root: Path,
+    *,
+    version: str | None = None,
+    out_dir: Path | None = None,
+    output_path: Path | None = None,
+    write_sha256: bool = True,
+    require_launcher: bool = False,
+) -> BundleReport:
+    """Build a deterministic, hygiene-verified release ZIP from git-tracked files."""
+    root = root.resolve()
+    bundle_version = (version or read_project_version(root)).lstrip("v")
+    if not bundle_version or not re.fullmatch(r"[0-9A-Za-z._+-]+", bundle_version):
+        raise ValueError(f"Invalid release version string: {version!r}")
+
+    tracked = list_git_tracked_files(root)
+    if not tracked:
+        raise ValueError(f"No git-tracked files found in {root}")
+
+    # Enforce strict repository hygiene before packing a single byte.
+    hygiene = _load_hygiene_module(root)
+    findings, _ = hygiene.run_checks(root)
+    if findings:
+        details = "\n".join(f.format() for f in findings)
+        raise ValueError(
+            f"Repository hygiene check failed ({len(findings)} issue(s)):\n{details}"
+        )
+
+    # Defense-in-depth denylist check on every tracked path.
+    forbidden_hits: list[str] = []
+    for rel, _mode in tracked:
+        reason = is_forbidden_archive_path(rel)
+        if reason is not None:
+            forbidden_hits.append(reason)
+    if forbidden_hits:
+        raise ValueError(
+            "Refusing to bundle forbidden tracked file(s):\n"
+            + "\n".join(forbidden_hits)
+        )
+
+    tracked_set = {rel for rel, _ in tracked}
+    missing_core = [req for req in CORE_REQUIRED_FILES if req not in tracked_set]
+    if missing_core:
+        raise ValueError(
+            "Missing required core tracked file(s): " + ", ".join(missing_core)
+        )
+
+    has_launcher = "launch.py" in tracked_set
+    has_tui = any(rel.startswith("tui/") for rel in tracked_set)
+    if require_launcher:
+        missing_launcher: list[str] = []
+        if not has_launcher:
+            missing_launcher.append("launch.py")
+        if not has_tui:
+            missing_launcher.append("tui/")
+        if missing_launcher:
+            raise ValueError(
+                "Missing required launcher file(s): " + ", ".join(missing_launcher)
+            )
+
+    _validate_launcher_line_endings(root, tracked_set)
+
+    if output_path is not None:
+        final_zip = output_path.resolve()
+    else:
+        target_dir = (
+            out_dir.resolve()
+            if out_dir is not None
+            else (root / ".local" / "day2-swarm" / "release").resolve()
+        )
+        final_zip = target_dir / f"{BUNDLE_NAME_PREFIX}-v{bundle_version}.zip"
+
+    final_zip.parent.mkdir(parents=True, exist_ok=True)
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".bundle-", suffix=".zip.tmp", dir=str(final_zip.parent)
+    )
+    os.close(fd)
+    tmp_zip = Path(tmp_name)
+
+    try:
+        with zipfile.ZipFile(
+            tmp_zip,
+            mode="w",
+            compression=zipfile.ZIP_DEFLATED,
+            compresslevel=9,
+        ) as zf:
+            for rel, git_mode in tracked:
+                full_path = root / PurePosixPath(rel)
+                if not full_path.is_file() or full_path.is_symlink():
+                    raise ValueError(
+                        f"Tracked file missing or is a symlink on disk: {rel}"
+                    )
+                resolved_file = full_path.resolve()
+                try:
+                    resolved_file.relative_to(root)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Tracked file escapes repository root: {rel}"
+                    ) from exc
+
+                data = full_path.read_bytes()
+                info = zipfile.ZipInfo(filename=rel, date_time=DETERMINISTIC_ZIP_DATE)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3  # Unix permissions preserved on macOS/Linux
+                unix_mode = 0o100755 if (git_mode == "100755" or rel.endswith(".sh")) else 0o100644
+                info.external_attr = unix_mode << 16
+                zf.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+
+        with zipfile.ZipFile(tmp_zip, mode="r") as check_zf:
+            bad_entry = check_zf.testzip()
+            if bad_entry is not None:
+                raise RuntimeError(f"ZIP integrity check failed on entry: {bad_entry}")
+
+        digest = hashlib.sha256(tmp_zip.read_bytes()).hexdigest()
+        size_bytes = tmp_zip.stat().st_size
+        os.replace(tmp_zip, final_zip)
+    except BaseException:
+        if tmp_zip.exists():
+            tmp_zip.unlink()
+        raise
+
+    checksum_path: Path | None = None
+    if write_sha256:
+        checksum_path = final_zip.with_name(final_zip.name + ".sha256")
+        checksum_path.write_text(
+            f"{digest}  {final_zip.name}\n", encoding="utf-8", newline="\n"
+        )
+
+    return BundleReport(
+        archive_path=final_zip,
+        checksum_path=checksum_path,
+        version=bundle_version,
+        file_count=len(tracked),
+        size_bytes=size_bytes,
+        sha256=digest,
+        has_launcher=has_launcher,
+        has_tui=has_tui,
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent,
+        help="Git repository root directory (default: repo root).",
+    )
+    parser.add_argument(
+        "--version",
+        type=str,
+        default=None,
+        help="Release version without leading 'v' (default: pyproject.toml version).",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="Output directory (default: <root>/.local/day2-swarm/release).",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Explicit output zip file path (overrides --out-dir).",
+    )
+    parser.add_argument(
+        "--no-sha256",
+        action="store_true",
+        help="Skip writing the companion .sha256 file.",
+    )
+    parser.add_argument(
+        "--require-launcher",
+        action="store_true",
+        help="Fail if launch.py or tui/ is not yet tracked in git.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        report = build_release_bundle(
+            args.root,
+            version=args.version,
+            out_dir=args.out_dir,
+            output_path=args.output,
+            write_sha256=not args.no_sha256,
+            require_launcher=args.require_launcher,
+        )
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    size_kib = report.size_bytes / 1024.0
+    print(f"OK: built {report.archive_path}")
+    print(
+        f"    version={report.version} files={report.file_count} "
+        f"size={size_kib:.1f} KiB sha256={report.sha256}"
+    )
+    print(f"    launcher={report.has_launcher} tui={report.has_tui}")
+    if report.checksum_path is not None:
+        print(f"    checksum={report.checksum_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
