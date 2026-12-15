@@ -8,15 +8,15 @@ from pathlib import Path
 
 import cv2 as cv
 
+from imaging import read_image
+
 
 def b64(data):
     return base64.b64encode(data).decode("ascii")
 
 
 def picture(path, size=None):
-    pixels = cv.imread(str(path))
-    if pixels is None:
-        raise ValueError(f"Cannot read {path}")
+    pixels = read_image(path)
     if size != list(pixels.shape[1::-1]) and size is not None:
         raise ValueError("Board dimensions do not match the search record")
     # Embed the decoded pixels losslessly, without paths or EXIF metadata.
