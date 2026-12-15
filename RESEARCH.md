@@ -4,6 +4,43 @@ The useful unit of work is a decision. On a board of separated icons, two small 
 
 The experiments below use Jev `jev-1.14.0`. All search routes see the same board and reference. Only the evaluator receives labels.
 
+## Blind Round 2
+
+We [froze the solver](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721296005) before a separate Neon session on the same host drew 16 new groups from the two Round 1 families. The evaluator [committed the manifest and answer hashes](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721319834) before prediction. We [published both log hashes](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721346038) before opening the answers. No location prompts, retries or grid calls.
+
+A complete board requires both target locations at intersection over union ≥ 0.5 and a correct rejection of the absent reference. Each group reuses three references across three boards. The 144 queries share 16 independent draws.
+
+| Method | Orchard / 24 | Radial / 24 | Boards / 48 | Hits / 96 | Correct rejections / 48 | Queries / 144 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wide, frozen correlation cutoff | 10 | 16 | 26 | 76 | 45 | 121 |
+| Local first three + stroke check | 10 | 21 | 31 | 79 | 48 | 127 |
+| **Jev first three + stroke check** | **23** | **24** | **47** | **95** | **48** | **143** |
+| Smallest stroke error across the full pool | 24 | 24 | 48 | 96 | 48 | 144 |
+
+**What changed?** All four methods saw the same proposals. Jev recovered 19 targets that wide declined and prevented three false alarms. That fixed 21 whole boards with zero regressions. Changing only the order of the three-crop search from local correlation to Jev gained 16 boards. Scoring the full pool by geometry alone did best on these synthetic marks.
+
+**Where did the limit hurt?** In [the missed Orchard query](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html), each of the first three crops had a 10 px stroke error. The correct crop had just 1.4 px and 0.941 overlap. It scored 0.14, tied for fifth. The solver abstained. See line 95 of `jev-rank.jsonl` in the [scoring kit](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1).
+
+**What did it cost?** The 144 requests used 487,440 input tokens, about $0.02047 at the [published price](https://docs.typesafe.ai/models). Median query times were 470 ms for Jev and 132 ms for wide. The two jobs overlapped on one machine. [Full results](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721375647) · [Recompute offline](blind_exam/README.md#reproduce-round-2)
+
+### After the freeze
+
+Integrating [the faster retrieval engine](https://github.com/josh-p-dev/jev_logo_finder/pull/23) left all 144 wide decisions unchanged in an offline check. The same candidate boxes appeared in the same order on 108 queries. Replaying the saved Jev scores on those 108 reproduced every stroke distance and decision. Of the other 36 queries, 23 reordered the same boxes and 13 changed the set. We skipped all 36. The published live result belongs to [e34a049](https://github.com/josh-p-dev/jev_logo_finder/tree/blind-exam-v2-rc1).
+
+## Round 1 development replay
+
+On [Round 1](https://github.com/josh-p-dev/jev_logo_finder/issues/16#issuecomment-7720869924), the screen put the correct crop first on 89 of 96 present queries, counting stable order on ties. Only 31 survived the decision rules. We spent 372 grid calls on 93 queries. The new [rank route](docs/jev/rank.md) keeps the crop judgments and replaces those calls with a symmetric stroke check.
+
+| Round 1 method | Evidence | Hits / 96 | Correct rejections / 48 | Complete boards / 48 |
+| --- | --- | ---: | ---: | ---: |
+| Wide, frozen correlation cutoff | Local | 76 | 46 | 29 |
+| Screen 12, original rules | Live | 31 | 47 | 3 |
+| Local first three + stroke check | Development replay | 80 | 48 | 34 |
+| Jev first three + stroke check | Development replay | 94 | 48 | 46 |
+| Smallest stroke error across all twelve | Development replay | 96 | 48 | 48 |
+
+The replay reused the original Noul scores after checking the ordered boxes. We used these cases to choose the rule, then carried both controls into Round 2.
+
 ## One board, four budgets
 
 Four live repetitions per route, rotating the starting route each round. [All 16 measurements](example/trials.json) include the slowest responses. The clock covers retrieval, encoding, inference, retries and decision logic. It excludes Python startup, image decoding and writing results. Latency depends on the network and service load.

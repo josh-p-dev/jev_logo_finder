@@ -1,0 +1,376 @@
+{
+  "mode": "rank",
+  "proposals": 1486,
+  "candidates": [
+    {
+      "source": "contour",
+      "correlation": 0.9801651239395142,
+      "box_xywh": [
+        1176,
+        599,
+        21,
+        30
+      ],
+      "also_top_contour": true,
+      "window_xywh": [
+        1176,
+        599,
+        21,
+        30
+      ],
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.5928983092308044,
+      "box_xywh": [
+        1436,
+        665,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.5913618206977844,
+      "box_xywh": [
+        787,
+        587,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.5810272097587585,
+      "box_xywh": [
+        382,
+        923,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.576848030090332,
+      "box_xywh": [
+        63,
+        164,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.5758494138717651,
+      "box_xywh": [
+        749,
+        516,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.8531873822212219,
+      "box_xywh": [
+        336,
+        851,
+        22,
+        26
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.8271291255950928,
+      "box_xywh": [
+        458,
+        864,
+        23,
+        26
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.8234494924545288,
+      "box_xywh": [
+        285,
+        184,
+        24,
+        25
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.8231038451194763,
+      "box_xywh": [
+        6,
+        556,
+        20,
+        23
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.8151232004165649,
+      "box_xywh": [
+        7,
+        481,
+        23,
+        25
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.814131498336792,
+      "box_xywh": [
+        813,
+        57,
+        23,
+        25
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0
+    }
+  ],
+  "local_ms": 125.7,
+  "status": "found",
+  "box_xywh": [
+    1176,
+    599,
+    21,
+    30
+  ],
+  "max_distance": 4.0,
+  "shortlist_size": 3,
+  "screen": [
+    {
+      "source": "contour",
+      "correlation": 0.9801651239395142,
+      "box_xywh": [
+        1176,
+        599,
+        21,
+        30
+      ],
+      "also_top_contour": true,
+      "window_xywh": [
+        1176,
+        599,
+        21,
+        30
+      ],
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.77,
+      "stroke_distance": 2.196899890899658,
+      "rank": 1
+    },
+    {
+      "correlation": 0.5928983092308044,
+      "box_xywh": [
+        1436,
+        665,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.06,
+      "stroke_distance": 6.590699672698975,
+      "rank": 2
+    },
+    {
+      "correlation": 0.5913618206977844,
+      "box_xywh": [
+        787,
+        587,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.02,
+      "stroke_distance": 8.590700149536133,
+      "rank": 5
+    },
+    {
+      "correlation": 0.5810272097587585,
+      "box_xywh": [
+        382,
+        923,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.04,
+      "stroke_distance": 6.0,
+      "rank": 4
+    },
+    {
+      "correlation": 0.576848030090332,
+      "box_xywh": [
+        63,
+        164,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.01,
+      "stroke_distance": 10.596899032592773,
+      "rank": 9
+    },
+    {
+      "correlation": 0.5758494138717651,
+      "box_xywh": [
+        749,
+        516,
+        8,
+        12
+      ],
+      "source": "window",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.05,
+      "stroke_distance": 8.0,
+      "rank": 3
+    },
+    {
+      "correlation": 0.8531873822212219,
+      "box_xywh": [
+        336,
+        851,
+        22,
+        26
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.02,
+      "stroke_distance": 6.590699672698975,
+      "rank": 6
+    },
+    {
+      "correlation": 0.8271291255950928,
+      "box_xywh": [
+        458,
+        864,
+        23,
+        26
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.01,
+      "stroke_distance": 10.790699005126953,
+      "rank": 10
+    },
+    {
+      "correlation": 0.8234494924545288,
+      "box_xywh": [
+        285,
+        184,
+        24,
+        25
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.02,
+      "stroke_distance": 9.1968994140625,
+      "rank": 7
+    },
+    {
+      "correlation": 0.8231038451194763,
+      "box_xywh": [
+        6,
+        556,
+        20,
+        23
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.01,
+      "stroke_distance": 8.399999618530273,
+      "rank": 11
+    },
+    {
+      "correlation": 0.8151232004165649,
+      "box_xywh": [
+        7,
+        481,
+        23,
+        25
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.01,
+      "stroke_distance": 10.0,
+      "rank": 12
+    },
+    {
+      "correlation": 0.814131498336792,
+      "box_xywh": [
+        813,
+        57,
+        23,
+        25
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.02,
+      "stroke_distance": 9.0,
+      "rank": 8
+    }
+  ],
+  "decision": "verified_rank",
+  "selected_rank": 1,
+  "model": "jev-1.14.0",
+  "metrics": {
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 185411,
+    "input_tokens": 3385,
+    "waves": 1
+  },
+  "requested_mode": "rank",
+  "size_wh": [
+    1671,
+    941
+  ],
+  "search_ms": 366.4,
+  "center_xy": [
+    1186,
+    614
+  ]
+}

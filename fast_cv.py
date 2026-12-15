@@ -1030,8 +1030,8 @@ def tile(patch: np.ndarray) -> np.ndarray:
     return cv.normalize(fit(patch, 280, 28), None, 255, 0, cv.NORM_INF)
 
 
-def make_tiles(layers: list[np.ndarray], items: list[dict]) -> list[np.ndarray]:
-    """Build normalized 280x280 Jev candidate tiles with canonical de-rotation."""
+def patches_for(layers: list[np.ndarray], items: list[dict]) -> list[np.ndarray]:
+    """Use the same canonical orientation for model inputs and stroke checks."""
     out: list[np.ndarray] = []
     for c in items:
         patch = crop(layers[c.get("layer", 0)], c["box_xywh"])
@@ -1040,8 +1040,12 @@ def make_tiles(layers: list[np.ndarray], items: list[dict]) -> list[np.ndarray]:
             patch = canonicalize_patch(patch, float(angle))
         elif c.get("turns_ccw", 0):
             patch = np.rot90(patch, -int(c["turns_ccw"]))
-        out.append(tile(patch))
+        out.append(patch)
     return out
+
+
+def make_tiles(layers: list[np.ndarray], items: list[dict]) -> list[np.ndarray]:
+    return [tile(patch) for patch in patches_for(layers, items)]
 
 
 def ink_layers(image: np.ndarray):

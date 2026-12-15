@@ -13,6 +13,7 @@ import numpy as np
 import requests
 
 import pyramid
+import ranking
 from fast_cv import (
     correlations,
     crop,
@@ -20,6 +21,7 @@ from fast_cv import (
     foreground,
     ink_layers,
     make_tiles,
+    patches_for,
     proposals,
     shortlist,
     tile,
@@ -48,6 +50,7 @@ __all__ = [
     "judge",
     "main",
     "make_tiles",
+    "patches_for",
     "proposals",
     "read_image",
     "read_key",
@@ -107,20 +110,8 @@ def ask(client, target, tiles, order):
 
 def verify_split(client, ref, tiles):
     """Remove the grid and compare each finalist independently in one request."""
-    assets = {"img-target": encode(tile(ref))}
-    questions = {}
-    for i, image in enumerate(tiles):
-        name = f"img-option-{i:02d}"
-        assets[name] = encode(image)
-        questions[str(i)] = {
-            "type": "noul",
-            "instructions": (
-                f"Does this candidate {name} have the same strokes in the same positions as `reference`? "
-                "Ignore blur, but reject mirrored, rotated, or relocated details."
-            ),
-        }
-    data = client.ask({"reference": "img-target"}, questions, assets)
-    return [data["answers"][str(i)]["noul"] for i in range(len(tiles))]
+    answers = ranking.ask(client, tile(ref), tiles)
+    return [answers[str(i)]["noul"] for i in range(len(tiles))]
 
 
 def judge(client, ref, tiles):
@@ -161,11 +152,13 @@ def hybrid(
     quarter_turns,
     *,
     adaptive=False,
+    rank=False,
+    where=None,
     any_angle=False,
 ):
     start = perf_counter()
-    if adaptive:
-        screen = 12
+    if adaptive or rank:
+        screen = ranking.POOL
     ink, ref, candidates, count = shortlist(
         board,
         reference,
@@ -216,6 +209,22 @@ def hybrid(
     }
     if probe:
         result["initial_pair"] = probe
+    if rank:
+        result["mode"] = "rank"
+        if items:
+            result.update(
+                ranking.search(
+                    client,
+                    ref,
+                    patches_for(layers, items),
+                    items,
+                    board.shape,
+                    where,
+                    fit=fit,
+                    tile=tile,
+                )
+            )
+        return result
     if not items:
         return result
     if not client:
@@ -292,17 +301,29 @@ def validate_options(
     quarter_turns,
     *,
     offline,
+    where=None,
     any_angle=False,
     compress="none",
 ):
-    if mode not in ("hybrid", "auto", "pure") or not 4 <= screen <= 16:
-        raise ValueError("Choose hybrid, pure or auto with screen size 4 through 16")
+    if screen is None:
+        screen = ranking.POOL if mode == "rank" else 4
+    if mode not in ("hybrid", "auto", "pure", "rank") or not 4 <= screen <= 16:
+        raise ValueError(
+            "Choose hybrid, pure, auto or rank with screen size 4 through 16"
+        )
+    if mode == "rank" and screen != ranking.POOL:
+        raise ValueError("Rank uses a fixed pool of 12. Omit --screen.")
+    if where is not None and (mode != "rank" or not where.strip() or len(where) > 256):
+        raise ValueError(
+            "--where requires --mode rank and a location phrase of 1 to 256 characters"
+        )
     if compress not in COMPRESS_MODES:
         raise ValueError(f"Choose compress from {COMPRESS_MODES}")
     if offline and (mode != "hybrid" or screen != 4):
         raise ValueError("Offline mode supports only the default local shortlist")
     if mode == "pure" and (screen != 4 or quarter_turns or any_angle):
         raise ValueError("Pure mode has no local screen or template rotation")
+    return screen
 
 
 def find(
@@ -311,16 +332,18 @@ def find(
     key=None,
     *,
     mode="hybrid",
-    screen=4,
+    screen=None,
+    where=None,
     quarter_turns=False,
     any_angle=False,
     compress="none",
 ):
-    validate_options(
+    screen = validate_options(
         mode,
         screen,
         quarter_turns,
         offline=not key,
+        where=where,
         any_angle=any_angle,
         compress=compress,
     )
@@ -337,6 +360,8 @@ def find(
                 screen,
                 quarter_turns,
                 adaptive=mode == "auto" and screen == 4,
+                rank=mode == "rank",
+                where=where,
                 any_angle=any_angle,
             )
             if (
@@ -425,16 +450,19 @@ def build_parser():
     parser.add_argument("reference", type=Path)
     parser.add_argument(
         "--mode",
-        choices=("hybrid", "pure", "auto"),
+        choices=("hybrid", "pure", "auto", "rank"),
         default="hybrid",
-        help="Local proposals, Jev-only search, or Jev-only fallback after abstention",
+        help="Balanced grids, Jev-only search, adaptive fallback or single-request ranking",
+    )
+    parser.add_argument(
+        "--where",
+        help="Spatial constraint sent to Jev with --mode rank, e.g. 'left half'",
     )
     parser.add_argument(
         "--screen",
         type=int,
-        default=4,
         metavar="K",
-        help="5 to 16 enables a batched candidate screen and dense window search",
+        help="5 to 16 enables dense search. Rank always uses 12.",
     )
     parser.add_argument(
         "--quarter-turns",
@@ -474,6 +502,7 @@ def main(argv=None):
             args.screen,
             args.quarter_turns,
             offline=args.offline,
+            where=args.where,
             any_angle=args.any_angle,
             compress=args.compress,
         )
@@ -487,6 +516,7 @@ def main(argv=None):
             any_angle=args.any_angle,
             mode=args.mode,
             screen=args.screen,
+            where=args.where,
             compress=args.compress,
         )
         html = None

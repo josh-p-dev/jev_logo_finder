@@ -67,6 +67,15 @@ def evidence(result):
             }
             for row in source.get(group) or []
         ]
+    if data["mode"] == "rank":
+        for key in ("shortlist_size", "max_distance", "selected_rank"):
+            data[key] = result.get(key)
+        recorded_screen = first.get("screen") or []
+        for row, recorded in zip(data["screen"], recorded_screen, strict=True):
+            for key in ("rank", "stroke_distance", "eligible_score"):
+                if key in recorded:
+                    row[key] = recorded[key]
+        data["screen"].sort(key=lambda row: row["rank"])
     metrics = result.get("metrics") or {}
     data["metrics"] = {
         k: metrics.get(k)
@@ -203,12 +212,18 @@ const center = ([x,y,w,h]) => [x+Math.floor(w/2), y+Math.floor(h/2)];
 const stages = [{title:'Source',rows:[],note:'Pick a point on the board for a closer look. Coordinates start at the top left.'}];
 function stage(title,rows,note) {if(rows.length) stages.push({title,rows,note})}
 stage('Pair',data.initial_pair,'The first two crops did not settle the decision. The search widened.');
-stage('Screen',data.screen,'Jev assessed each crop separately. Select a crop to inspect its location.');
+const ranked = data.mode==='rank';
+const winner = ranked && data.screen.find(r=>String(r.box_xywh)===String(final) &&
+    (data.selected_rank==null || r.rank===data.selected_rank));
+const rankNote = 'Jev ranks crops by similarity. '+
+    (data.screen.some(r=>r.eligible_score!=null)?'A separate location score controls eligibility. ':'')+
+    'The top '+data.shortlist_size+' eligible crops face a stroke check on a 64 × 64 canvas.';
+stage('Screen',data.screen,ranked?rankNote:'Jev assessed each crop separately. Select a crop to inspect its location.');
 if(!data.screen.length || calls.length) stage('Finalists',data.candidates,'The score is the local shape correlation. Each crop shows the source pixels in their original orientation.');
 stage('Regions',data.regions,'Tile shading follows Jev’s presence score. The smaller frame shows the predicted symbol.');
 stage('Close-ups',data.checks,'Each close-up records a second look. The smaller frame shows the refined location.');
 const uncertain = !final, proposal = data.status==='proposal';
-stages.push({title:'Result', rows:final?[{box_xywh:final}]:[], note:uncertain?
+stages.push({title:'Result', rows:final?[winner||{box_xywh:final}]:[], note:ranked&&data.screen.length?rankNote:uncertain?
     (data.checks.some(c=>c.accepted)?'Several distinct locations passed verification. The search requires a unique match.':
     'The search returned no location. Earlier stages show the available evidence.'):
     proposal?'Local proposal only. No Jev decision was requested.':
@@ -331,14 +346,22 @@ function select(i) {
     const check=last?chosen:row;
     const hasMask=check?.coarse && check.hidden!=null;
     if(hasMask) comparison(check,last);
-    else if(row?.score!=null) receipt('Presence',fmt(row.score));
+    else if(row?.rank!=null) {
+        receipt('Jev rank','#'+row.rank+' of '+data.screen.length);
+        receipt('Similarity (Noul)',fmt(row.score));
+        if(row.eligible_score!=null) receipt('Location eligibility',fmt(row.eligible_score));
+        receipt('Stroke mismatch',fmt(row.stroke_distance)+' px · max '+fmt(data.max_distance));
+    } else if(row?.score!=null) receipt('Presence',fmt(row.score));
     if(row?.correlation!=null) {
         receipt('Correlation',fmt(row.correlation));
         if(data.votes && title==='Finalists') receipt(data.fallback?'Pre-zoom votes':'Grid votes',data.votes[i]);
     }
     if(last) {
-        if(data.decision) receipt('Decision',({clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'})[data.decision]||data.decision);
-        if(!hasMask && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
+        if(data.decision) receipt('Decision',({
+            verified_rank:'Verified match',no_verified_match:'No verified match',ambiguous_rank:'Verified crops tied',
+            clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'
+        })[data.decision]||data.decision);
+        if(!ranked && !hasMask && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
         if(data.fallback) receipt('Decision stage','Tile search');
     }
     if((last&&!data.fallback)||(title==='Finalists'&&data.fallback)) {
@@ -364,7 +387,7 @@ function show(index) {
         preview.width=preview.height=104;
         draw(preview,r.proposal||r.box_xywh);
         const label=element('div',b), n=r.score??r.correlation;
-        element('small',label,'#'+(i+1)); label.append(n==null?'View':fmt(n));
+        element('small',label,'#'+(r.rank??(i+1))); label.append(n==null?'View':fmt(n));
         b.onclick=()=>select(i);
     });
     select(0);

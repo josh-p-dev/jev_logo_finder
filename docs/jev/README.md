@@ -13,6 +13,7 @@ Read only the module you need for the current task:
 
 | File | Read this when you need… |
 | - | - |
+| [`rank.md`](rank.md) | A single request combining visual ranking and natural-language location filters, deterministic verification and blinded controls |
 | [`api-reference.md`](api-reference.md) | Endpoints, auth, Danger-Zone headers, multipart vs base64, gzip/zstd compression, error codes, models, pricing, context & rate limits |
 | [`primitives-and-confidence.md`](primitives-and-confidence.md) | Exact request/response schemas for `noul`, `choice`, `score`, `box`; structured JSON `instructions`/`criteria`; exact confidence math; probability vs confidence gating |
 | [`images-and-box.md`](images-and-box.md) | Complete multimodal & `box` spec: placing images in `state`, `instructions`, and `criteria`; hard pixel/size limits (`280–1568 px`, `32 MiB`); preprocessing; box coordinate unmapping |

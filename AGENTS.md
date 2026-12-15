@@ -7,6 +7,7 @@ This repository builds a generalizable, ultra-fast visual logo finder powered by
 Before writing, reviewing, or debugging any Jev request or visual search pipeline, read the distilled documentation in [`docs/jev/README.md`](docs/jev/README.md):
 
 - **Start here:** [`docs/jev/README.md`](docs/jev/README.md) — 60-second cheat sheet & progressive-disclosure index.
+- **One-request ranking, spatial intent and blind evaluation** — [`docs/jev/rank.md`](docs/jev/rank.md). Keep spatial hints off during the paired evaluation.
 - **API, models, headers, errors, limits:** [`docs/jev/api-reference.md`](docs/jev/api-reference.md) + machine-readable [`docs/jev/openapi.json`](docs/jev/openapi.json).
 - **Primitives (`noul`, `choice`, `score`, `box`) & confidence math:** [`docs/jev/primitives-and-confidence.md`](docs/jev/primitives-and-confidence.md).
 - **Images & `box` localization rules (`280–1568 px`, `32 MiB`, images in `state`/`instructions`/`criteria`):** [`docs/jev/images-and-box.md`](docs/jev/images-and-box.md).
