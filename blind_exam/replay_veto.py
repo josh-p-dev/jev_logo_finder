@@ -1,7 +1,7 @@
 """Replay the contest's recorded grid votes at finder.decide, with and without presence."""
-from copy import deepcopy
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 from control import engine, source_hashes

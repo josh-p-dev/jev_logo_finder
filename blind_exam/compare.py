@@ -1,8 +1,9 @@
 """Compare paired decisions, including corrections and regressions."""
-from collections import Counter, defaultdict
 import argparse
-from pathlib import Path
 import json
+from collections import Counter, defaultdict
+from pathlib import Path
+
 from score import score
 
 

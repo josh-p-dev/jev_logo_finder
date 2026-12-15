@@ -77,19 +77,21 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(count, 1 if absent else 2)
 
     def test_absent_is_not_an_exception(self):
-        self.assertEqual(outcome(None, dict(status="error", prediction=None)), "error")
-        with self.assertRaises(ValueError):
-            outcome(None, dict(status="found", prediction=None))
         self.assertEqual(
-            outcome(None, dict(status="uncertain", prediction=None)),
+            outcome(None, {"status": "error", "prediction": None}), "error"
+        )
+        with self.assertRaises(ValueError):
+            outcome(None, {"status": "found", "prediction": None})
+        self.assertEqual(
+            outcome(None, {"status": "uncertain", "prediction": None}),
             "correct_rejection",
         )
         self.assertEqual(
-            outcome([0, 0, 10, 10], dict(status="found", prediction=[0, 0, 5, 10])),
+            outcome([0, 0, 10, 10], {"status": "found", "prediction": [0, 0, 5, 10]}),
             "hit",
         )
         self.assertEqual(
-            outcome([0, 0, 10, 10], dict(status="found", prediction=[0, 0, 4, 10])),
+            outcome([0, 0, 10, 10], {"status": "found", "prediction": [0, 0, 4, 10]}),
             "wrong_location",
         )
 
