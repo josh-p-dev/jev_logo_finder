@@ -1,82 +1,321 @@
 # *typesafe logo finder
 
-[![Offline checks](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/checks.yml/badge.svg)](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/checks.yml) · [Experiment log](RESEARCH.md) · [Jev integration guide](docs/jev/README.md) · [Review history](https://github.com/josh-p-dev/jev_logo_finder/pulls?q=is%3Apr+is%3Aclosed)
+[![Offline checks](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/checks.yml/badge.svg)](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/checks.yml)
+[![Quality gates](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/quality-gates.yml/badge.svg)](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/quality-gates.yml)
 
-Find one small symbol in a crowded image, or abstain when the evidence is weak. Deterministic code proposes locations, [TypeSafe’s Jev](https://docs.typesafe.ai/images) judges visual matches, and the solver records what it used to decide.
+**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[48-Board Blind Exam Viewer](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)** · **[Frozen Release `blind-exam-v1`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1)** · [Blind exam protocol](blind_exam/README.md) · [Experiment log](RESEARCH.md) · [ECOC screening](docs/ecoc-screening.md) · [Jev 1.14 guide](docs/jev/README.md) · [CI quality gates](docs/quality-gates.md)
 
-**1,486 proposals → 2 crops → 1 request.** On the supplied puzzle, auto found the 21 × 30 pixel mark at **(1186, 614)** in all four trials. It used 955 input tokens per search, 83% fewer than the four-grid baseline. [Every trial](example/trials.json) is available, including the slow ones.
+Find one small symbol inside a crowded image — or abstain cleanly when the evidence is weak. Deterministic computer vision (`fast_cv.py`, `windows.py`) proposes candidate locations, **[TypeSafe AI's Jev (`jev-1.14.0`) System One model](https://docs.typesafe.ai/images)** makes calibrated perceptual judgments over shared `state`, and deterministic decision code verifies matches, rejects absent boards, and records every artifact for zero-key offline replay.
 
-![Auto replay showing the exact location, reference, matched pixels and one-request receipt](example/auto.jpg)
+**1,486 proposals → 2 crops → 1 request.** On the supplied `1671 × 941` puzzle ([`assets/HZicDELakAAsa1W.jpg`](assets/HZicDELakAAsa1W.jpg)), `--mode auto` located the `21 × 30` pixel mark at `[1176, 599, 21, 30]` — center **(1186, 614)** — in **4/4 live trials** at **`391.5 ms` median** and **`955` input tokens** (`~$0.000040` at `$0.042/1M` input tokens; output tokens are `$0`), using **83% fewer input tokens** than the four-grid baseline. [All 16 live trial records](example/trials.json) are archived verbatim, including the slowest runs.
 
-## Try the recorded search without a key
+![Auto replay showing the exact location, reference, matched pixels, and one-request receipt](example/auto.jpg)
 
-Use Python 3.10 or later. From the project root, run
+> **Strict Evidence Boundary:** Every metric below is separated by execution tier — **Verified Live Jev API (`jev-1.14.0`)** runs archived in [`example/trials.json`](example/trials.json) and [`RESEARCH.md`](RESEARCH.md) (`benchmarks/runs/`) are never mixed with **Offline / Local** baselines (`blind_exam/`, `fast_cv.py`, `jev.py` loopback transport, or standalone `ecoc.py`).
+
+---
+
+## System Architecture
+
+Deterministic code owns segmentation, geometry, coordinate unmapping, search trees, and abstention gates; Jev `jev-1.14.0` owns narrow, atomic perceptual judgments (`noul`, `choice`, `box`, `score`).
+
+### 1. Retrieval, Shared-State Adjudication & Verification Pipeline
+
+```mermaid
+flowchart TD
+    IN["Input: Board + Reference Image (imaging.py EXIF + alpha matte)"] --> MODE{"CLI Route (--mode)"}
+
+    MODE -->|"--mode hybrid (default)"| FG["fast_cv.foreground() + shortlist(): LUT contrast, gradient fallback, 2x integral + CCL + 24x24 NCC"]
+    FG --> RET{"--screen K (4..16)"}
+    RET -->|"K = 4 (non-empty)"| GRID
+    RET -->|"K = 4 (empty)"| ABS
+    RET -->|"K = 5..16"| DENSE["Contours + whitened ink_layers() + dense windows() Top-K"]
+
+    MODE -->|"--mode auto"| AUTOSHORT["fast_cv.foreground() + shortlist(limit=12) (--quarter-turns / --any-angle)"]
+    AUTOSHORT --> PROBE{"At least 2 candidates and 1 - ncc1 under 0.5 * (1 - ncc2)?"}
+    PROBE -->|"Yes: 1-req 2-crop Noul at least 0.75 vs at most 0.25"| OUT
+    PROBE -->|"No, empty, or uncertain -> widen to screen = 12"| DENSE
+
+    DENSE -->|"empty proposals"| AUTOCHK
+    DENSE --> SCR["1-Request verify_split(): parallel Noul over shared reference state"]
+    SCR -->|"clear hit (isolated_match / two_retrievers_and_jev)"| OUT["Verified box_xywh + center_xy + marked.jpg + crop.png (exit 0)"]
+    SCR -->|"top Noul below 0.25 (sets no_screen_support only when full)"| AUTOCHK
+    SCR -->|"ambiguous Top-4"| GRID
+
+    GRID["4 Concurrent Latin-Square 2x2 Grids: Box + Choice + Noul"] --> DEC{"Median Noul > 0.5 and Majority Votes?"}
+    DEC -->|"Unanimous (and prior crop > 0.25 if screened)"| OUT
+    DEC -->|"Split vote -> verify_split() separated() margin check"| SEP{"separated() passes?"}
+    SEP -->|"Winner > 0.5, runner-up at most 0.5, margin at least 0.25"| OUT
+    SEP -->|"No"| AUTOCHK{"--mode auto and not no_screen_support?"}
+    DEC -->|"No (absent 0.11 Noul or conflicting_crop veto)"| AUTOCHK
+    AUTOCHK -->|"No"| ABS["Clean Abstention (box_xywh: null, exit 2)"]
+    AUTOCHK -->|"Yes: escalate"| PYR
+
+    MODE -->|"--mode pure (zero CV heuristics)"| PYR["pyramid.py: coarse Noul frontier() if over 12 tiles"]
+    PYR --> LOC["Parallel locate(): 25%-overlap tiles with Box + companion Noul"]
+    LOC --> CLU["cluster(): IoU at least 0.3 fusion weighted by Noul * Box.confidence"]
+    CLU --> VER["1-Request verify(): close-up show(i) + masked deletion hide(i) + fine box(i)"]
+    VER --> VCHK{"Unique cluster: show > 0.5, hide at most 0.5, IoU at least 0.25?"}
+    VCHK -->|"Yes"| OUT
+    VCHK -->|"Identity OK, geometry drift (1 recenter retry)"| VER
+    VCHK -->|"No"| ABS
+
+    OUT --> REP["Zero-key offline audit: replay.py (replay.html) + proof.py"]
+    ABS --> REP
+
+    ECOC["Standalone offline-verified module: ecoc.py (PG(2,2) / PG(2,3) + 4-level score MAD + Vovk-Wang e-value)"] -.->|"Optional building blocks (docs/ecoc-screening.md)"| GRID
+```
+
+### 2. Jev `jev-1.14.0` Shared-State Packing Law & Pooled Multipart Wire Layer
+
+Images placed in `state` are encoded and billed once across all parallel questions in a request, whereas images placed in `instructions` or `criteria` expand a full copy per reference into billed input tokens and the `32 MiB` expanded request limit ([`docs/jev/images-and-box.md`](docs/jev/images-and-box.md)). Evaluating $T$ images against one reference with $Q$ questions per image favors concurrent `state`-shared calls whenever $(T - 1)\,V_{\text{ref}} < T(Q - 1)\,V_p$:
+
+```mermaid
+flowchart LR
+    subgraph PRIMS["Jev 1.14 Primitives (Output Tokens = Free)"]
+        NOUL["noul (Live): presence gate, absent veto, deletion control"]
+        CHOICE["choice (Live): balanced 4-quadrant vote (1x per slot)"]
+        BOX["box (Live): normalized 0..1 localization (always paired with noul)"]
+        SCORE["score (jev.py + ecoc.py): 4-level rubric + MAD bimodal veto"]
+    end
+
+    subgraph PACK["Shared-State Packing Law: (T - 1) * V_ref below T * (Q - 1) * V_p"]
+        Q1["Q = 1 (verify_split Noul fan-out / ECOC noul_only)"] -->|"1 single request"| P1["state: ref; each crop referenced once in instructions"]
+        Q2["Q >= 2 (Box + Choice + Noul + Score)"] -->|"T concurrent requests"| P2["state: ref + img_t billed once across all Q questions"]
+    end
+
+    subgraph WIRE["jev.py Pooled Multipart Client (jev-1.14.0)"]
+        VAL["Binary still-PNG / baseline-JPEG check (280..1568 px, max 32 MiB, AST refs, depth max 64)"]
+        POOL["Thread-local Session + shared HTTPAdapter(16, 16) + optional zstd/gzip (window_log max 23)"]
+        VAL --> POOL
+    end
+
+    NOUL --> Q1
+    NOUL --> Q2
+    CHOICE --> Q2
+    BOX --> Q2
+    SCORE --> Q2
+    P1 --> VAL
+    P2 --> VAL
+```
+
+---
+
+## Try the Recorded Search Without a Key
+
+Use Python 3.10 or later. No API key or network access is needed to inspect the recorded live runs:
 
 ```sh
 python -m pip install -r requirements.txt
 python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/pure.json replay.html
 ```
 
-Open `replay.html`. Select a region, use **← →** to move through the search, or **↑ ↓** to compare candidates. On the result, choose **Hide the predicted region**. Jev’s recorded match score fell from **0.85 to 0.04** when that rectangle was covered. The page works offline and contains both input images. Share it only when those images may be shared.
+Open `replay.html` in any browser. Select a region, press **← →** to step through the search, or **↑ ↓** to compare candidates. On the final hit, toggle **Hide the predicted region** — Jev's recorded presence score dropped from **`0.85` to `0.04`** when the predicted rectangle was masked out.
 
-This example uses the experimental Jev-only route. Its prediction was two pixels left and one pixel above the center in the screenshot. Substitute [`example/auto.json`](example/auto.json) for the exact match, or [`example/run.json`](example/run.json) to inspect the balanced vote.
+- Swap in [`example/auto.json`](example/auto.json) to inspect the 1-request exact match (`[1176, 599, 21, 30]`), or [`example/run.json`](example/run.json) to inspect the four-grid balanced vote.
+- Prefer zero setup? Explore the recorded replays and metrics directly in the **[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** or inspect all 48 blind-exam boards in the **[48-Board Blind Exam Viewer](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**.
+- *Privacy note:* generated `replay.html` files work completely offline by embedding both input images; share them only when those images may be shared.
 
-## Search a new board
+---
 
-Set `TYPESAFE_API_KEY` in your environment or use a single-line key file at the ignored path `typesafeAPI_key.txt`. Use `--key-file PATH` for a different file. Live searches send image data to TypeSafe and may incur charges. Auto and pure can send tiles containing surrounding pixels.
+## Search a New Board (CLI Guide)
+
+Set `TYPESAFE_API_KEY` in your environment or place your key on a single line in the gitignored path `typesafeAPI_key.txt` (or pass `--key-file PATH`). Live runs upload cropped/framed images to TypeSafe (`https://api.typesafe.ai/v1/systemone`, `jev-1.14.0`) and incur API charges; `--mode auto` and `--mode pure` can send tiles containing surrounding pixels.
 
 ```sh
+# Recommended adaptive route: 1-request clear-pair fast path -> screen 12 -> Pure-Jev fallback
 python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode auto --replay
+
+# Wide screen for touching marks, detached strokes, or multi-ink boards
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --screen 12
+
+# Default 4-way Latin-square balanced grids (1 wave, 4 concurrent requests)
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png
+
+# Zero-CV Pure-Jev tile pyramid with masked deletion control (experimental)
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode pure
+
+# Rotated targets: 90/180/270 deg quarter-turns OR arbitrary 0..360 deg de-rotation
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --quarter-turns
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --any-angle
+
+# Optional HTTP Content-Encoding compression (zstd if installed, graceful gzip fallback)
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode auto --compress auto
+
+# Zero-key local proposal inspection (no API call; cannot verify presence)
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --offline --replay
 ```
 
-Replace the two image paths with your board and reference. Use `--out DIR` to keep separate runs. The CLI writes `result.json`, an optional `replay.html`, and on a hit, `marked.jpg` and `crop.png`. Coordinates start at the top left. Boxes use `[x, y, width, height]`. Exit codes are 0 for a result, 2 for abstention and 1 for a search error.
+### CLI Options (`finder.py --help`)
 
-| What you have | Run with | How it decides |
+| Option | Default | Behavior |
 | --- | --- | --- |
-| One distinctive mark | `--mode auto` | Ask about two crops in one shared-state request. Widen on ambiguity and fall back to tiles when needed. |
-| Touching marks or detached strokes | `--screen 12` | Mix contours with multiscale windows, then ask one Noul question per crop in parallel. |
-| Separated icons | Default | Send four grids concurrently. Each candidate occupies each quadrant once. |
-| Unreliable segmentation | `--mode pure` | Ask Jev to localize within overlapping tiles. Zoom and verify against a masked copy. Experimental. |
-| Local inspection | `--offline` | Show the best local proposal. This mode cannot verify presence. |
+| `--mode {hybrid,pure,auto}` | `hybrid` | `hybrid`: local shortlist → 4 concurrent balanced `2×2` grids. `auto`: Lowe-ratio 2-crop `Noul` probe → `--screen 12` → automatic `pyramid.py` fallback on abstention (unless `no_screen_support`). `pure`: zero-CV overlapping tile pyramid (`pyramid.py`) + 1-call masked deletion control. |
+| `--screen K` (`4..16`) | `4` | `5..16` mixes contour proposals with dense multi-scale `windows()` across `ink` and whitened `ink_layers()`, runs a 1-request `verify_split` `Noul` fan-out with early-exit gates, then sends the top 4 to the balanced grid judge if still ambiguous. |
+| `--quarter-turns` | Off | Evaluates `0°`, `90°`, `180°`, and `270°` templates in one batched pass and aligns finalists upright before Jev adjudication. |
+| `--any-angle` | Off | Evaluates a 72-angle (`5°` step) subpixel-centered template bank with circular parabolic angle estimation, peak rescore, and canonical crop de-rotation before Jev adjudication. |
+| `--compress {none,auto,zstd,gzip}` | `none` | Optional HTTP `Content-Encoding` for Jev requests enforcing `zstd` `window_log <= 23` (`<= 8 MiB`) and `32 MiB` caps, with automatic `gzip` fallback when optional `zstandard` is not installed (`auto` skips incompressible payloads). |
+| `--offline` | Off | Returns only the top local proposal (`--mode hybrid --screen 4`, compatible with `--quarter-turns` and `--any-angle`); cannot verify presence or abstain on absent targets. |
+| `--out OUT` | `results` | Output directory for `result.json`, optional `replay.html`, and (on a hit) `marked.jpg` and `crop.png`. |
+| `--replay` | Off | Also generates a self-contained offline `replay.html` in `--out`. |
+| `--key-file KEY_FILE` | `typesafeAPI_key.txt` | Path to single-line API key file when `TYPESAFE_API_KEY` is unset. |
 
-For sideways symbols add `--quarter-turns` to a local retrieval route. For transparent PNGs the solver and replay choose a contrasting black or white background from the visible pixels. The returned coordinates stay in the original image. See the [decision rules](docs/jev/vision-search-playbook.md) for early exits and abstention.
+- **Option guards:** `--mode pure` disallows `--screen > 4`, `--quarter-turns`, and `--any-angle`; `--offline` requires `--mode hybrid --screen 4` (while allowing `--quarter-turns` and `--any-angle`).
+- **Coordinates & transparent PNGs:** Boxes use zero-based `[x, y, width, height]` from the top-left of the original board. Transparent PNGs automatically select a contrasting black or white matte from visible pixels while applying EXIF orientation (`imaging.py`).
+- **Exit codes:** `0` for a localization hit (or a non-empty `--offline` proposal), `2` for clean abstention / no candidates (`box_xywh: null`, including blank boards under `--offline`), and `1` for an input or API error (HTTP failures are never silently converted into `"absent"`).
 
-## What the extra work buys
+---
 
-| Route | Puzzle median | Puzzle requests | Fresh near-miss suite | Failure on that suite |
-| --- | ---: | ---: | ---: | --- |
-| Auto | 392 ms | 1 | 11/12 | Missed one target |
-| Balanced grids | 522 ms | 4 | 11/12 | One false alarm |
-| Screen 12 | 708 ms | 1 | 12/12 | None observed |
-| Jev-only | 1,084 ms | 13 | Unmeasured | — |
+## Verified Live Jev API Benchmarks (`jev-1.14.0`)
 
-Puzzle times are medians of four live searches per route. The separate 12-board suite has six present and six absent targets. It tests small stroke edits. All targets share a hole count, so these results alone say little about photographs or other logo families. Auto may cost more than the baseline on a difficult board.
+> **Tier: Verified Live `jev-1.14.0` API Runs.** Every number in this section was produced by live TypeSafe API calls and archived verbatim under `example/` (see [`example/trials.json`](example/trials.json)) and `benchmarks/runs/` (summarized in [`RESEARCH.md`](RESEARCH.md)). All saved benchmark totals are recomputed automatically by [`tests/test_evidence.py`](tests/test_evidence.py).
 
-A wider screen also scored 16/16 on a letter suite, then **15/16 on repeat**. We [traced the false alarm](https://github.com/josh-p-dev/jev_logo_finder/issues/5) to a near tie, added a regression test, and kept the failed run. The [experiment log](RESEARCH.md) includes the original scores, repeat runs, dataset limitations, prior research and reproduction commands.
+### 1. Hero Puzzle (`1671 × 941`, 4 Rotated Live Trials per Route) & Target-Absent Control
 
-## Why rotate the grid?
+Timing covers retrieval, encoding, inference, retries, and decision logic (excluding Python startup, image decode, and disk writes). Pricing uses TypeSafe's published `$0.042 / 1M` input tokens (`$0` output tokens).
 
-A model that always chooses one quadrant casts an equal number of votes for every candidate across four layouts. Each layout asks a [Box](https://docs.typesafe.ai/primitives/box) for the location, a [Choice](https://docs.typesafe.ai/primitives/choice) for the quadrant and a [Noul](https://docs.typesafe.ai/primitives/noul) for presence. Removing the target left six votes for a decoy. [Median presence was just 0.11](example/absent.json), so the solver abstained.
+| Live Route | Median Wall Time | Range (4 Trials) | Requests / Waves | Median Upload | Input Tokens (Est. Cost) | Exact Boxes / Result | Evidence |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| **Auto (`--mode auto`)** | **`391.5 ms`** | `343.3–568.7 ms` | `1` / `1` | `46,855 B` | **`955`** (`~$0.000040`) | **`4/4` exact** (`[1176, 599, 21, 30]`, `IoU 1.000`; `clear_pair` `0.78` vs `0.02`) | [`auto.json`](example/auto.json) · [`trials.json`](example/trials.json) |
+| **Balanced grids (`--mode hybrid`)** | `521.7 ms` | `468.0–1,716.4 ms` | `4` / `1` | `320,857 B` | `5,720` (`~$0.000240`) | **`4/4` exact** (`8/8` votes, median `Noul 0.93`, `IoU 1.000`) | [`run.json`](example/run.json) · [`trials.json`](example/trials.json) |
+| **Screen 12 (`--screen 12`)** | `708.2 ms` | `553.4–1,180.8 ms` | `1` / `1` | `185,411 B` | `3,385` (`~$0.000142`) | **`4/4` exact** (`IoU 1.000`) | [`trials.json`](example/trials.json) |
+| **Jev-only (`--mode pure`)** | `1,083.6 ms` | `804.0–2,633.3 ms` | `13` / `2` | `2,157,509 B` | `31,819` (`~$0.001336`) | `0/4` exact (`4/4` hits `IoU 0.546–0.686`; causal mask `0.85 → 0.04`) | [`pure.json`](example/pure.json) · [`trials.json`](example/trials.json) |
+| **Target-absent control (Balanced grids)** | `472.6 ms` *(1 run)* | — | `4` / `1` | — *(not recorded)* | `5,720` (`~$0.000240`) | **`6/8` decoy votes vetoed by median `Noul = 0.11`** → clean abstention (`exit 2`) | [`absent.json`](example/absent.json) |
+
+#### Why rotate the grid?
+
+A model biased toward one quadrant casts an equal number of votes for every candidate across four Latin-square rotations. Each layout asks a `box` for location, a `choice` for quadrant, and a companion `noul` for presence over shared `state`. When the true logo was erased from the board ([`example/absent.json`](example/absent.json)), forced localization still put **6 of 8 votes** on decoy `#1` — but median `Noul` fell to **`0.11`**, vetoing the false alarm cleanly.
 
 <details>
-<summary>Inspect the four recorded layouts and returned boxes</summary>
+<summary>Inspect the four recorded Latin-square layouts and returned Jev boxes (<code>example/proof.png</code>)</summary>
 
 ![Green rectangles are Jev's returned boxes in the four shuffled views](example/proof.png)
 
-Regenerate the proof with `python proof.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/run.json proof.png`. This grid view requires a successful four-grid report.
+Regenerate this sheet offline from the recorded JSON: `python proof.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/run.json proof.png`.
 
 </details>
 
-## Verify and extend
+### 2. Multi-Board Live Generalization Suites (`benchmarks/runs/`)
+
+Every target-present case requires `IoU >= 0.5`; every target-absent case passes only on clean abstention.
+
+#### 12-Board Near-Miss Suite ([`benchmarks/loops.json`](benchmarks/loops.json) — 6 present, 6 absent; 70 connected symbols/board)
+
+Sealed separately from the Issue #5 margin fix (each route ran once per case):
+
+| Live Route | Present Hits | Absent Rejections | Total | Requests | Input Tokens | Median ms | Archive |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **Balanced grids** | `6/6` | `5/6` | `11/12` (1 false alarm) | `54` | `77,286` | `522` | [`loops/base.json`](benchmarks/runs/loops/base.json) |
+| **Auto** | `5/6` | `6/6` | `11/12` (1 miss) | `35` | `82,581` | `675` | [`loops/auto.json`](benchmarks/runs/loops/auto.json) |
+| **Screen 12** | **`6/6`** | **`6/6`** | **`12/12`** | **`32`** | **`69,220`** | `814` | [`loops/wide.json`](benchmarks/runs/loops/wide.json) |
+
+#### 16-Board Letter & Number Suite ([`benchmarks/letters.json`](benchmarks/letters.json) — 12 present incl. 6 touching strokes, 4 absent)
+
+| Live Batch & Route | Present Hits | Absent Rejections | Total | Requests | Input Tokens | Median ms | Archive |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **Sealed — Balanced grids** | `6/12` | `4/4` | `10/16` | `64` | `91,520` | `332` | [`sealed/base.json`](benchmarks/runs/sealed/base.json) |
+| **Sealed — Screen 12** | **`12/12`** | **`4/4`** | **`16/16`** | `40` | `88,480` | `1,100` | [`sealed/wide.json`](benchmarks/runs/sealed/wide.json) |
+| **Sealed — Jev-only** | `7/12` | `4/4` | `11/16` | `130` | `317,748` | `754` | [`sealed/pure.json`](benchmarks/runs/sealed/pure.json) |
+| **Sealed — Auto** | **`12/12`** | **`4/4`** | **`16/16`** | `44` | `90,406` | `965` | [`sealed/auto.json`](benchmarks/runs/sealed/auto.json) |
+| **Review repeat — Auto / Screen 12** | `12/12` | `3/4` | **`15/16`** *(case 8 flip)* | `38` / `40` | `74,950` / `88,480` | `888` / `1,217` | [`review/auto.json`](benchmarks/runs/review/auto.json) · [`review/wide.json`](benchmarks/runs/review/wide.json) |
+| **Post-[Issue #5](https://github.com/josh-p-dev/jev_logo_finder/issues/5) fix — Auto / Screen 12** | **`12/12`** | **`4/4`** | **`16/16`** | `48` / `40` | `96,126` / `88,480` | `1,271` / `2,465` | [`margin/auto.json`](benchmarks/runs/margin/auto.json) · [`margin/wide.json`](benchmarks/runs/margin/wide.json) |
+
+On the review repeat, absent case 8's top two crop scores drifted from `0.45`/`0.43` to `0.55`/`0.50` and a split grid promoted a decoy. [Issue #5](https://github.com/josh-p-dev/jev_logo_finder/issues/5) added the `separated()` rule (winner `> 0.5`, runner-up `<= 0.5`, margin `>= 0.25`) while preserving the failed repeat in-repo; on the post-fix rerun, Balanced grids remained `10/16` ([`margin/base.json`](benchmarks/runs/margin/base.json)). See [`RESEARCH.md`](RESEARCH.md) for complete methodology and dataset caveats.
+
+---
+
+## Cryptographically Committed Blind Exam (`blind-exam-v1`) — Offline Local Baselines
+
+> **Tier: Offline Local Baselines (Zero Live API Inference).** Built to test the frozen solver at [`48e785b5d5fc7a786387a341ec3ad8f115ece671`](https://github.com/josh-p-dev/jev_logo_finder/tree/48e785b5d5fc7a786387a341ec3ad8f115ece671) on post-freeze boards where hole-count shortcuts do not exist. Full archive (`Jev-Blind-Test.zip`) and standalone viewer (`Jev-Challenge.html`) are published on Release **[`blind-exam-v1`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1)** and browsable live at **[`challenge.html`](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**.
+
+Each exam deals **48 boards** across two constant-topology families — **24 Orchard** boards (63 six-branch trees, all `0` holes) and **24 Radial** boards (80 five-tooth glyphs, all `1` hole) — with **3 queries per board** (**144 queries**: 96 present, 48 absent). Every Round 1 PNG byte and answer label is SHA-256 committed in [`blind_exam/commitment.txt`](blind_exam/commitment.txt) (Manifest `31ec7509...`, Key `2c056117...`) and [`blind_exam/protocol.sha256`](blind_exam/protocol.sha256).
+
+| Offline Local Control (Calibrated Once on Letters + Loops) | Clean Boards (All 3 Right) | Orchard / Radial Boards | Present Hits (`In Pool`) | Wrong Place | Declined Target | False Alarms | Correct Rejections | Summary |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **Contour similarity (`local`)** | `32/48` | `24/24` · `8/24` | `90/96` (`96/96`) | `1` | `5` | `14/48` | `34/48` | [`local-summary.json`](blind_exam/local-summary.json) |
+| **Wide correlation (`wide`, `screen-12` pool)** | `29/48` | `12/24` · `17/24` | `76/96` (`96/96`) | `1` | `19` | `2/48` | `46/48` | [`wide-summary.json`](blind_exam/wide-summary.json) |
+
+**What Round 1 exposed:** Both local controls already had the true box inside their candidate pool on **`96/96` present queries**, yet neither score cutoff could separate present targets from near-miss decoys (6 boards defeated both; on Board 01 an absent decoy scored `0.96386` against the `0.96311` contour cutoff). A reviewer can deal an unseen round (`python deal.py fresh --groups 8`) and run a paired live comparison on the exact same candidate pool using `--method jev-screen --live` — see [`blind_exam/README.md`](blind_exam/README.md) for the full commit-and-reveal workflow.
+
+---
+
+## Offline Deterministic CV, Rotation & Wire Transport Benchmarks
+
+> **Tier: Offline / Local Measurements (Zero Live API Inference; Zero New `requirements.txt` Dependencies).** Implemented in [`fast_cv.py`](fast_cv.py), [`jev.py`](jev.py), and [`finder.py`](finder.py) and regression-tested in [`tests/test_fast_cv_and_transport.py`](tests/test_fast_cv_and_transport.py).
+
+| Component | Offline / Local Measurement | Mechanism & Parity Guarantee |
+| --- | --- | --- |
+| **`fast_cv.shortlist()`** | **`4.27×` faster** on `1671 × 941` hero board (`96.03 ms → 22.48 ms` median; `14.65 ms` min) | Fused 1D LUT noise subtraction, `2×` integral-image coarse prescreening + `CV_16U` BBDT CCL, and `1 px` finalist contour snapping — exact Rank `#1` (`[1176, 599, 21, 30]`, `IoU 1.0`) and Top-4 box parity. |
+| **`fast_cv.foreground()` & `windows()`** | **`4.02×` faster** standalone `foreground()` (`18.13 ms → 4.51 ms`); **`1.88×–3.78×` faster** dense `windows()` | Smooth local background subtraction fallback for heavy multi-stop gradients; preserves `RETR_TREE` frame/hole scale estimation. |
+| **`--any-angle` (`fast_cv.match_any_angle`)** | **`192/192`** blind offline rotation trials Top-1; **`0.25°` median error**; `0.9472` upright NCC; `8.57 ms` | Strategy A-72: subpixel-centered 72-angle (`5°` step) tight-bbox template bank + circular parabolic angle interpolation + finalist peak rescore + canonical de-rotation before Jev adjudication. |
+| **Pooled `jev.Jev` HTTP transport** | **`50%` fewer burst TCP connections** on loopback `12 + 12` waves (`24 → 12`); **`0` urllib3 pool evictions** | Thread-local `requests.Session` mounting one shared `HTTPAdapter(pool_connections=16, pool_maxsize=16)` with `WeakSet` tracking, deterministic `resp.close()` on retry/error paths, and `client.close()` lifecycle in `finder.find()`. |
+| **Image wire encoding & guards** | Baseline JPEG Q90 (`jev.encode(..., jpeg=True)`, `IMWRITE_JPEG_PROGRESSIVE=0`) for 3-ch color tiles (`pyramid.py` `--mode pure`): **`15.3×–17.2×` faster**, **`7.3×–7.5×` smaller** than PNG-1 | Monochrome `finder.py` candidate grids stay lossless PNG-1; binary still-PNG / 8-bit baseline-JPEG validator rejects APNG (`acTL`), progressive/12-bit JPEG (`SOF2`, non-8-bit sample precision), MIME mismatches, truncated streams, and out-of-bounds dimensions (`280–1568 px`, `78,400–2,458,624 px`). |
+| **Contract & compression hardening** | Offline unit-verified (`tests/test_fast_cv_and_transport.py`) | AST JSON-value asset ref counting (ignoring object keys), per-field nesting depth `<= 64`, full `score` validation in `validate_answers()`, numeric + RFC 7231 HTTP-date `Retry-After` (`<= 10 s` cap), optional `--compress {none,auto,zstd,gzip}` enforcing `zstd` `window_log <= 23` (`<= 8 MiB`) and `32 MiB` caps, plus `detailed_metrics()` preserving the 4-key default `metrics()` contract. |
+
+---
+
+## Error-Correcting Projective-Plane Screening (`ecoc.py`) — Standalone Offline Module
+
+> **Tier: Standalone Offline-Verified Module ([`ecoc.py`](ecoc.py), [`tests/test_ecoc.py`](tests/test_ecoc.py), [`docs/ecoc-screening.md`](docs/ecoc-screening.md)).** Does not alter the default `finder.py` fast path; live `jev-1.14.0` accuracy on ECOC pools has not yet been measured.
+
+| Design | Cyclic Singer Difference Set | Items / Pools | Pool Geometry & Slot Balance | $d_{\min}$ / $d_0$ | Single / Dual-Target Correction | Visual Tokens (`Q=1` 1-call / `Q>=2` concurrent) |
+| --- | --- | ---: | --- | ---: | --- | --- |
+| **`PG(2,2)` Fano-7** | `{0, 1, 3} mod 7` | `7 / 7` (size 3) | `840 × 280` strip · 100% cyclic Youden | `4` / `3` | 1 err / 0-err (`pair_min_d = 2`) | `5,632` tok (1 call) / `7,168` tok (7 calls) |
+| **`PG(2,3)` Singer-13** | `{0, 1, 3, 9} mod 13` | `13 / 13` (size 4) | `560 × 560` `2×2` · 100% cyclic Youden | `6` / `4` | 2 errs* / 1 err (`pair_min_d = 4`) | `13,568` tok (1 call) / `16,640` tok (13 calls) |
+
+*\*`PG(2,3)` separates distinct targets by `d_min = 6` and the absent codeword by `d_0 = 4`; symmetric 2-of-4 `noul` false negatives rely on companion `choice` log-Bayes-factor evidence on the surviving positive pools to break the absent tie.*
+
+- **Companion-gated decoding (`decode_ecoc()`):** Fuses Noisy-OR pool `noul` log-likelihood with an unbiased uniform-null `choice` log-Bayes-factor, strictly gated by `noul > presence_threshold` and `min_positive_pools >= 2` so forced `choice` on negative pools cannot manufacture false positives.
+- **4-level ordered `score` MAD gate (`build_score_question()`, `evaluate_score_gate()`):** Uses official Jev MAD confidence $\max(0, 1 - \sum_i p_i |i - m|)$ ($\text{MAD}_{\text{unif}} = 1.0$ for 4 levels; see [`docs/jev/primitives-and-confidence.md`](docs/jev/primitives-and-confidence.md)) and match tail $p_2 + p_3$ at zero extra visual tokens over shared `state` — accepting crisp `(0.00, 0.02, 0.10, 0.88)` (`MAD=0.86`) and 15%-occluded `(0.02, 0.08, 0.72, 0.18)` (`MAD=0.70`), rejecting topological near-misses `(0.15, 0.75, 0.08, 0.02)` (`p2+p3=0.10`), and escalating bimodal impostors `(0.45, 0.05, 0.05, 0.45)` (`MAD=0.00`, bimodal veto).
+- **Dependence-safe e-value abstention:** Provides `conformal_e_value()`, `vovk_wang_average()` (valid under 100% vote correlation), and `TestSupermartingale` (reserving optional stopping strictly for conditionally calibrated waves; unconditional averages require a prespecified `fixed_horizon`; `rlcd_e_value()` is explicitly marked as an uncalibrated heuristic that never emits `reject_null=True`).
+
+---
+
+## Honest Limits & Failure Modes
+
+Following [`RESEARCH.md`](RESEARCH.md) and [`docs/jev/jaggedness-and-craft.md`](docs/jev/jaggedness-and-craft.md):
+
+1. **Repeat variance on near-ties:** Live Jev probabilities can drift slightly across identical requests — the `16/16` letter result repeated as `15/16` on absent case 8 prior to the [Issue #5](https://github.com/josh-p-dev/jev_logo_finder/issues/5) margin gate. Always test abstention margins under repeated trials.
+2. **Synthetic suite shortcuts & why `blind-exam-v1` exists:** In [`benchmarks/loops.json`](benchmarks/loops.json), every target has one enclosed hole while distractors have zero or two; in [`benchmarks/letters.json`](benchmarks/letters.json), absent boards share one polarity and sequence position. [`blind_exam/`](blind_exam/README.md) removes hole-count shortcuts and separates solver freeze from deal seed, but real-world photographs, unseen logo families, and live `jev-screen` blind-exam scores remain to be measured on fresh runs.
+3. **Single-model correlated votes:** Latin-square quadrant rotation eliminates *positional* bias, not shared perceptual errors made by `jev-1.14.0` across permutations (which is why [`example/absent.json`](example/absent.json) placed `6/8` votes on one decoy before companion `Noul = 0.11` vetoed it).
+4. **Segmentation and budget tradeoffs:** Default `--mode hybrid --screen 4` misses touching or disconnected strokes (use `--screen 12` or `--mode auto`). On ambiguous boards, `--mode auto` can traverse clear-pair → screen 12 → four grids → tile pyramid and spend more tokens than the baseline. In `--mode pure`, coarse pruning can drop small marks, and hero boxes hit `4/4` at `IoU >= 0.5` (`0.546–0.686`) rather than pixel-exact contours.
+5. **Offline-only coverage on newer modules:** `ecoc.py`, `--any-angle` de-rotation, and the `blind-exam-v1` Round 1 controls are verified offline/locally and should not be conflated with live `jev-1.14.0` accuracy until measured in paired live runs.
+
+---
+
+## Verify Locally & CI Quality Gates
+
+All **5 GitHub Actions checks** — [`checks.yml`](.github/workflows/checks.yml) (`Python 3.10`, `3.13`) and [`quality-gates.yml`](.github/workflows/quality-gates.yml) (`hygiene`, `Python 3.11`, `3.12`) — run completely offline with zero API key:
 
 ```sh
+ruff check .
+python tools/check_docs.py
+python scripts/check_repo_hygiene.py
 python -m unittest discover -s tests -v
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --offline --replay
 python benchmarks/loops.py
-python benchmark.py results/loops/manifest.json
+python benchmarks/letters.py
+cmp benchmarks/letters.json results/letters/manifest.json
+cmp benchmarks/loops.json results/loops/manifest.json
+python benchmark.py results/letters/manifest.json
 ```
 
-These commands need no key. The tests recompute the saved benchmark totals and check transport, geometry, voting, abstention and replay behavior. Paid benchmarking requires an explicit `--live` flag.
+The unit suite (**102 offline tests**) recomputes all 14 saved benchmark reports from their boxes and frozen manifests, validates `jev.py` multipart wire contracts and real loopback pooling, checks `fast_cv.py` parity and rotation recovery, verifies `ecoc.py` math, and checks `blind_exam/` SHA-256 commitments (`python -m unittest discover -s blind_exam -p "test_*.py" -v`). Paid benchmarking always requires an explicit `--live` flag.
 
-## Agent-native Jev docs
+---
 
-Start with [AGENTS.md](AGENTS.md) and the [Jev 1.14 guide](docs/jev/README.md). The [API contract](docs/jev/api-reference.md), [primitives](docs/jev/primitives-and-confidence.md), [image transforms](docs/jev/images-and-box.md), [patterns](docs/jev/patterns-and-cookbooks.md), [failure modes](docs/jev/jaggedness-and-craft.md) and [SDK examples](docs/jev/python-sdk.md) are organized by task. CI validates ten JSON examples against the [OpenAPI snapshot](docs/jev/openapi.json). The [upstream skill](docs/jev/official-skill.md) includes its [MIT notice](docs/jev/LICENSE-typesafe.txt).
+## Repository & Documentation Map
+
+| Path | Purpose |
+| --- | --- |
+| [`finder.py`](finder.py) | Main CLI & search orchestrator (`--mode hybrid/auto/pure`, `--screen 4..16`, `--quarter-turns`, `--any-angle`, `--compress`, `--offline`, `--replay`) |
+| [`fast_cv.py`](fast_cv.py) | Accelerated deterministic CV frontend (`foreground`, `shortlist`, `windows`, `ink_layers`, Strategy A-72 `match_any_angle`) |
+| [`jev.py`](jev.py) | Thread-safe pooled multipart `jev-1.14.0` client, binary image & contract validator, `zstd`/`gzip` compression, `score` validation, telemetry |
+| [`pyramid.py`](pyramid.py) · [`windows.py`](windows.py) · [`imaging.py`](imaging.py) | Zero-CV overlapping tile pyramid + masked deletion control (`--mode pure`), dense multi-scale window reference, EXIF & alpha-matte image loader |
+| [`ecoc.py`](ecoc.py) · [`docs/ecoc-screening.md`](docs/ecoc-screening.md) | Standalone offline-verified `PG(2,2)` / `PG(2,3)` projective-plane screening, Shared-State Packing Law, 4-level `score` MAD gate, and e-value abstention |
+| [`replay.py`](replay.py) · [`proof.py`](proof.py) | Zero-key offline interactive `replay.html` generator and four-grid visual proof sheet renderer |
+| [`benchmark.py`](benchmark.py) · [`benchmarks/letters.py`](benchmarks/letters.py) · [`benchmarks/loops.py`](benchmarks/loops.py) · [`RESEARCH.md`](RESEARCH.md) | Reproducible synthetic generators (`letters.py`, `loops.py`), archived live runs, experiment log, and methodology |
+| [`blind_exam/README.md`](blind_exam/README.md) · [`blind_exam/frozen.json`](blind_exam/frozen.json) · [`blind_exam/protocol.sha256`](blind_exam/protocol.sha256) | Cryptographically committed post-submission 48-board blind exam protocol (`blind-exam-v1`), SHA-256 manifests, and Round 1 offline baseline summaries |
+| [`example/auto.json`](example/auto.json) · [`example/run.json`](example/run.json) · [`example/absent.json`](example/absent.json) · [`example/pure.json`](example/pure.json) · [`example/trials.json`](example/trials.json) | Recorded live `jev-1.14.0` JSON receipts and rendered visual proofs (`auto.jpg`, `proof.png`, `replay.jpg`) |
+| [`tools/check_docs.py`](tools/check_docs.py) · [`scripts/check_repo_hygiene.py`](scripts/check_repo_hygiene.py) · [`docs/quality-gates.md`](docs/quality-gates.md) | OpenAPI 3.1 JSON Schema example validator (10 examples), local Markdown link checker, and repository/secret/telemetry hygiene gates |
+| [`AGENTS.md`](AGENTS.md) · [`docs/jev/README.md`](docs/jev/README.md) | Agent-native Jev 1.14 reference: [`api-reference.md`](docs/jev/api-reference.md), [`primitives-and-confidence.md`](docs/jev/primitives-and-confidence.md), [`images-and-box.md`](docs/jev/images-and-box.md), [`patterns-and-cookbooks.md`](docs/jev/patterns-and-cookbooks.md), [`jaggedness-and-craft.md`](docs/jev/jaggedness-and-craft.md), [`python-sdk.md`](docs/jev/python-sdk.md), [`vision-search-playbook.md`](docs/jev/vision-search-playbook.md), [`official-skill.md`](docs/jev/official-skill.md) ([MIT notice](docs/jev/LICENSE-typesafe.txt)), [`openapi.json`](docs/jev/openapi.json), and [`llms.txt`](docs/jev/llms.txt) |
