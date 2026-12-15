@@ -12,9 +12,7 @@
 
 Find a tiny `21 × 30 px` logo in a crowded `1,671 × 941 px` board — with zero-hallucination abstention and natural-language visual-context filtering — in **one `POST /v1/systemone` request (on clear matches and ranked pools)** powered by [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images). Local code proposes boxes and verifies stroke geometry; **Jev supplies the perceptual, visual-context, and presence judgments classical CV cannot compute.**
 
-**[Watch the 60 fps Director's Cut](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)** · **[60 fps Film Release](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1)**
-
-Zero setup required: play the interactive film or inspect live recorded receipts directly in your browser, or download the 60 fps MP4 masters ([35.5s master](https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4) · [15s cut](https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix-15s.mp4) · [offline player](https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Replay.html)) from the [60 fps Film Release](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1).
+**[Watch the Film](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
@@ -23,7 +21,7 @@ Zero setup required: play the interactive film or inspect live recorded receipts
 </p>
 
 <p align="center">
-  <em>Click the poster to open the 60 fps Director's Cut (pause on all 5 recorded receipts or scrub at 0.5× speed — bright flashes &amp; fast cuts).</em>
+  <em>Click the poster to open the interactive film (pause on all 5 recorded receipts or scrub at 0.5× speed — bright flashes &amp; fast cuts).</em>
 </p>
 
 <p align="center"><img src="assets/readme/divider-rail.svg" alt="" width="100%"></p>
