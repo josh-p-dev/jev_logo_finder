@@ -14,19 +14,20 @@ This approximates the symmetric [Hausdorff distance](https://people.eecs.berkele
 
 **Inspect the cutoff.** Download the [Round 2 miss (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html) and open it locally. In the ranked list, compare crop five with the first three. Its 1.4 px error passes the stroke check, but its rank excludes it. This was the only miss in [144 blind queries](../../RESEARCH.md#blind-round-2). The [offline scorer](../../blind_exam/README.md#reproduce-round-2) also checks the full pool without Jev.
 
-## Ask for a place in plain English
+## Multimodal visual-context & spatial grounding (`--where`)
 
-Open the [live two-copy comparison](https://josh-p-dev.github.io/jev_logo_finder/intent.html) in your browser (or build the identical offline HTML locally with `python tools/intent_demo.py`, writing `results/intent.html`) to switch between the two requests. To run them live from the project root, use the following commands.
+When `--where` is provided on `--mode rank`, [`ranking.py`](../../ranking.py) keeps shared `state` strictly to `{"reference": "img-target"}` (so `--where` never perturbs visual similarity scores) and sends **one `POST /v1/systemone` multipart request** containing:
+
+1. **Tight stroke crops** (`280 × 280` baseline JPEG) for each candidate's visual-identity `noul` (`"0".."11"`).
+2. **Wide board-aspect-aware visual-context crops** (`420 × 280` on 16:9 boards, `280 × 280` on square boards, strictly within `280..1568 px`, framed with an achromatic black-and-white double-outline target box) for contrastive scene-context `noul` (`"w0".."w11"`).
+3. **Atomic Jev-judged routing** in the same request (`need_visual`, `need_position`, and per-occupied-quadrant `pos_<quadrant>` `noul` checks) — zero hardcoded keyword parsing. Deterministic code combines visual-context and board-position gates (`visual_context`, `board_position`, or `min(vis, pos)` for hybrid prompts), ranks eligible candidates (`eligible_score > 0.50`) by joint probability $P(\text{visual}) \times P(\text{eligible})$, and abstains cleanly (`box_xywh: null`, `exit 2`) if no verified copy satisfies `--where`.
 
 ```sh
-python -c "import cv2 as cv, numpy as np, imaging; b=imaging.read_image('assets/HZicDELakAAsa1W.jpg'); cv.imwrite('pair.png', np.hstack((b,b)))"
-python finder.py pair.png assets/typesafeLogo.png --mode rank --where "only the left copy" --out results/left --replay
-python finder.py pair.png assets/typesafeLogo.png --mode rank --where "in the right half of the board" --out results/right --replay
+# Example: visual-context or spatial filter on any board in one live request (requires TYPESAFE_API_KEY)
+python finder.py board.png reference.png --mode rank --where "inside the dark header banner" --replay
 ```
 
-The two finder commands require a key and send normalized images and the phrase to TypeSafe. The phrase is shared state, so it can also influence visual scores. The report stores positions and scores and omits the phrase. Use the recorded [left](../../example/left.json) and [right](../../example/right.json) reports with [replay.py](../../replay.py) to avoid a paid call.
-
-Asking once per occupied quadrant (at most four extra text questions alongside the image questions) eliminates repeated position records from every crop prompt — cutting input on the left run from 4,261 to 3,521 tokens. A score above 0.50 makes every crop centered in that quadrant eligible. In the recorded runs, “only the left copy” separated left vs right eligibility by 0.58 vs 0.05 (margin +0.53), and “in the right half of the board” scored 0.03 vs 0.84 (+0.81). Because eligibility is evaluated at coarse quadrant granularity (`top`/`bottom` × `left`/`right`), use broad half or quadrant directions such as “right half”; relative distances, object relationships, and sub-quadrant offsets are outside this feature's scope.
+For offline inspection without an API key, recorded spatial tie-break receipts on the doubled hero board are preserved in [`example/left.json`](../../example/left.json) (`"only the left copy"`, `0.58` vs `0.05`, `3,521` tokens) and [`example/right.json`](../../example/right.json) (`"in the right half of the board"`, `0.03` vs `0.84`, `3,524` tokens). Open the [live comparison](https://josh-p-dev.github.io/jev_logo_finder/intent.html) or build it locally with `python tools/intent_demo.py` (writes `results/intent.html`), or inspect either JSON directly with [`replay.py`](../../replay.py).
 
 ## Audit a fresh deal
 

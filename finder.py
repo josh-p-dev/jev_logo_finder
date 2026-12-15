@@ -222,6 +222,7 @@ def hybrid(
                     where,
                     fit=fit,
                     tile=tile,
+                    board=board,
                 )
             )
         return result
@@ -456,7 +457,10 @@ def build_parser():
     )
     parser.add_argument(
         "--where",
-        help="Spatial constraint sent to Jev with --mode rank, e.g. 'left half'",
+        help=(
+            "Visual-context or spatial filter sent to Jev with --mode rank, "
+            "e.g. 'inside the dark verified card' or 'left half'"
+        ),
     )
     parser.add_argument(
         "--screen",
@@ -484,6 +488,11 @@ def build_parser():
         "--offline", action="store_true", help="Return only the top local proposal"
     )
     parser.add_argument("--out", type=Path, default=Path("results"))
+    parser.add_argument(
+        "--json",
+        type=Path,
+        help="Also write the full result JSON directly to this file path",
+    )
     parser.add_argument(
         "--replay", action="store_true", help="Also write a self-contained replay.html"
     )
@@ -525,6 +534,13 @@ def main(argv=None):
 
             html = render(args.board, args.reference, result)
         save_result(args.out, board, result, html=html)
+        if args.json is not None:
+            if args.json.exists() and args.json.is_dir():
+                raise ValueError(f"JSON output path is a directory: {args.json}")
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(
+                json.dumps(result, indent=2) + "\n", encoding="utf-8"
+            )
         print(
             json.dumps(
                 {

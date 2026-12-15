@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 18" width="1200" height="18" role="presentation" aria-hidden="true">
+  <title>Holographic Scene Glitch Signal Divider</title>
+  <defs>
+    <linearGradient id="dr-track" gradientUnits="userSpaceOnUse" x1="12" y1="0" x2="1188" y2="0">
+      <stop offset="0%" stop-color="#05060B" stop-opacity="0"/>
+      <stop offset="5%" stop-color="#05060B" stop-opacity="0.88"/>
+      <stop offset="50%" stop-color="#0B0E1A" stop-opacity="0.96"/>
+      <stop offset="95%" stop-color="#05060B" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#05060B" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="dr-holo" gradientUnits="userSpaceOnUse" x1="12" y1="0" x2="1188" y2="0">
+      <stop offset="0%" stop-color="#FF1E8A" stop-opacity="0"/>
+      <stop offset="8%" stop-color="#FF1E8A" stop-opacity="1"/>
+      <stop offset="28%" stop-color="#FF9E00" stop-opacity="0.95"/>
+      <stop offset="48%" stop-color="#7DF9FF" stop-opacity="1"/>
+      <stop offset="72%" stop-color="#CCFF00" stop-opacity="0.96"/>
+      <stop offset="92%" stop-color="#9B5CFF" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#FF1E8A" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="dr-comet" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FF1E8A" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#7DF9FF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1"/>
+    </linearGradient>
+    <pattern id="dr-check" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="4" height="4" fill="#FFFFFF" fill-opacity="0.88"/>
+      <rect x="4" y="4" width="4" height="4" fill="#FF1E8A" fill-opacity="0.92"/>
+    </pattern>
+    <filter id="dr-glow" x="-30%" y="-140%" width="160%" height="380%">
+      <feGaussianBlur stdDeviation="1.8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <style>
+    @keyframes drTravel {
+      0%   { transform: translateX(-110px); opacity: 0; }
+      8%   { opacity: 1; }
+      92%  { opacity: 1; }
+      100% { transform: translateX(1210px); opacity: 0; }
+    }
+    @keyframes drSpark {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%      { opacity: 0.48; transform: scale(0.75); }
+    }
+    .comet { animation: drTravel 3.6s cubic-bezier(0.35, 0.05, 0.65, 0.95) infinite; }
+    .spark { transform-origin: 600px 9px; animation: drSpark 2.0s ease-in-out infinite; }
+  </style>
+
+  <!-- Crisp dark obsidian backing rail (strong contrast on both GitHub dark and light) -->
+  <rect x="12" y="6" width="1176" height="6" fill="url(#dr-track)"/>
+
+  <!-- Primary holographic iridescent oil-slick beam -->
+  <rect x="12" y="7.9" width="1176" height="2.2" fill="url(#dr-holo)"/>
+
+  <!-- Travelling phosphor pulse comet -->
+  <g class="comet">
+    <rect x="0" y="7.2" width="94" height="3.6" fill="url(#dr-comet)" filter="url(#dr-glow)"/>
+    <circle cx="94" cy="9" r="3" fill="#FFFFFF" filter="url(#dr-glow)"/>
+  </g>
+
+  <!-- 07 scene 4px checkerboard tabs + glitch slash ticks flanking center reticle -->
+  <rect x="540" y="5" width="32" height="8" fill="#05060B" stroke="#7DF9FF" stroke-opacity="0.55" stroke-width="0.7"/>
+  <rect x="540" y="5" width="32" height="8" fill="url(#dr-check)"/>
+  <rect x="628" y="5" width="32" height="8" fill="#05060B" stroke="#FF1E8A" stroke-opacity="0.55" stroke-width="0.7"/>
+  <rect x="628" y="5" width="32" height="8" fill="url(#dr-check)"/>
+  <g stroke-width="1.4">
+    <line x1="522" y1="4.5" x2="517" y2="13.5" stroke="#FF1E8A"/>
+    <line x1="530" y1="4.5" x2="525" y2="13.5" stroke="#7DF9FF"/>
+    <line x1="670" y1="4.5" x2="675" y2="13.5" stroke="#7DF9FF"/>
+    <line x1="678" y1="4.5" x2="683" y2="13.5" stroke="#CCFF00"/>
+  </g>
+
+  <!-- Center Obsidian Pixel-Diamond + 4-Point Hyperpop Sparkle Core -->
+  <polygon points="600,1.2 609.5,9 600,16.8 590.5,9" fill="#05060B" stroke="#FFFFFF" stroke-width="1.2" filter="url(#dr-glow)"/>
+  <polygon points="600,3.8 606,9 600,14.2 594,9" fill="none" stroke="#FF1E8A" stroke-width="1"/>
+  <path class="spark" d="M600,4.5 Q600.8,8.2 604.5,9 Q600.8,9.8 600,13.5 Q599.2,9.8 595.5,9 Q599.2,8.2 600,4.5 Z" fill="#CCFF00"/>
+</svg>

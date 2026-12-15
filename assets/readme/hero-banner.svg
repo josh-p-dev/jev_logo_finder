@@ -1,0 +1,325 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 310" width="1200" height="310" role="img" aria-label="typesafe logo finder hero banner: 21 by 30 px target in 1,671 by 941 px board, natural-language visual grounding, 1 Jev request, 361.1 ms auto, 955 tokens, $0.000040, 47/48 Blind Round 2 with 0 false alarms">
+<title>*typesafe logo finder — System One Visual Search</title>
+<defs>
+<linearGradient id="hb-canvas" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0%" stop-color="#07070D"/>
+<stop offset="52%" stop-color="#04050A"/>
+<stop offset="100%" stop-color="#080A14"/>
+</linearGradient>
+<linearGradient id="hb-holo" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="1144" y2="0">
+<stop offset="0%" stop-color="#FF1E8A"/>
+<stop offset="22%" stop-color="#FF9E00"/>
+<stop offset="44%" stop-color="#CCFF00"/>
+<stop offset="68%" stop-color="#00F0FF"/>
+<stop offset="86%" stop-color="#9B5CFF"/>
+<stop offset="100%" stop-color="#FF1E8A"/>
+</linearGradient>
+<linearGradient id="hb-titlebar" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="1144" y2="0">
+<stop offset="0%" stop-color="#1A0716"/>
+<stop offset="24%" stop-color="#FF1E8A"/>
+<stop offset="52%" stop-color="#221033"/>
+<stop offset="82%" stop-color="#0A2233"/>
+<stop offset="100%" stop-color="#141826"/>
+</linearGradient>
+<pattern id="hb-check" width="8" height="8" patternUnits="userSpaceOnUse">
+<rect x="0" y="0" width="4" height="4" fill="#FFFFFF" fill-opacity="0.72"/>
+<rect x="4" y="4" width="4" height="4" fill="#FF1E8A" fill-opacity="0.78"/>
+</pattern>
+<linearGradient id="hb-chrome" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0%" stop-color="#FFFFFF"/>
+<stop offset="46%" stop-color="#EEF4FF"/>
+<stop offset="54%" stop-color="#B9CBE8"/>
+<stop offset="100%" stop-color="#FFFFFF"/>
+</linearGradient>
+<linearGradient id="hb-pink" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0%" stop-color="#FF4BA6"/>
+<stop offset="55%" stop-color="#FF1E8A"/>
+<stop offset="100%" stop-color="#BD0E64"/>
+</linearGradient>
+<linearGradient id="hb-eq" x1="0" y1="1" x2="0" y2="0">
+<stop offset="0%" stop-color="#00F0FF"/>
+<stop offset="55%" stop-color="#CCFF00"/>
+<stop offset="100%" stop-color="#FF1E8A"/>
+</linearGradient>
+<linearGradient id="hb-scan" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0%" stop-color="#7DF9FF" stop-opacity="0"/>
+<stop offset="50%" stop-color="#7DF9FF" stop-opacity="0.22"/>
+<stop offset="100%" stop-color="#7DF9FF" stop-opacity="0"/>
+</linearGradient>
+<linearGradient id="hb-deck-hdr" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0%" stop-color="#1D2234"/>
+<stop offset="50%" stop-color="#333C57"/>
+<stop offset="100%" stop-color="#191D2D"/>
+</linearGradient>
+<pattern id="hb-stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+<rect width="3" height="8" fill="#000000" fill-opacity="0.28"/>
+</pattern>
+<pattern id="hb-bayer" width="6" height="6" patternUnits="userSpaceOnUse">
+<rect x="0" y="0" width="1" height="1" fill="#7DF9FF" fill-opacity="0.16"/>
+<rect x="3" y="3" width="1" height="1" fill="#FF1E8A" fill-opacity="0.14"/>
+</pattern>
+<pattern id="hb-cv-grid" width="22" height="22" patternUnits="userSpaceOnUse">
+<path d="M 22 0 L 0 0 0 22" fill="none" stroke="#EAF2FF" stroke-opacity="0.06" stroke-width="0.7"/>
+</pattern>
+<clipPath id="hb-outer-clip">
+<rect x="4" y="4" width="1192" height="302" rx="3"/>
+</clipPath>
+<clipPath id="hb-cv-clip">
+<rect x="758" y="64" width="372" height="216"/>
+</clipPath>
+<filter id="hb-glow" x="-30%" y="-30%" width="160%" height="160%">
+<feGaussianBlur stdDeviation="2.4" result="blur"/>
+<feMerge>
+<feMergeNode in="blur"/>
+<feMergeNode in="SourceGraphic"/>
+</feMerge>
+</filter>
+<g id="hb-knot" fill="none" stroke="#080A10" stroke-width="3.7" stroke-linecap="square" stroke-linejoin="miter">
+<polygon points="20,0 30,5 30,15 40,20 40,40 20,50 10,45 10,35 0,30 0,10"/>
+<path d="M20,0 V10 L10,15 V25 L0,30 M20,10 L30,15 L20,20 L10,15 M20,20 V30 L10,35 M10,25 L20,30 M30,15 V35 L10,45 M30,35 L40,40"/>
+</g>
+<path id="hb-spark" d="M0,-8 Q1.2,-1.2 8,0 Q1.2,1.2 0,8 Q-1.2,1.2 -8,0 Q-1.2,-1.2 0,-8 Z"/>
+</defs>
+<style>
+.sans { font-family: 'Space Grotesk', 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif; }
+.mono { font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', 'SFMono-Regular', monospace; }
+@keyframes hbBlink {
+0%, 100% { opacity: 1; }
+50%      { opacity: 0.3; }
+}
+@keyframes hbScan {
+0%   { transform: translateY(-28px); }
+100% { transform: translateY(224px); }
+}
+@keyframes hbDash {
+from { stroke-dashoffset: 0; }
+to   { stroke-dashoffset: -36; }
+}
+@keyframes hbLock {
+0%, 100% { transform: scale(1); }
+50%      { transform: scale(1.06); }
+}
+@keyframes hbPing {
+0%   { transform: scale(0.55); opacity: 0.85; }
+100% { transform: scale(1.45); opacity: 0; }
+}
+@keyframes hbEq1 { 0%,100% { transform: scaleY(0.32); } 45% { transform: scaleY(0.95); } }
+@keyframes hbEq2 { 0%,100% { transform: scaleY(0.75); } 50% { transform: scaleY(0.25); } }
+@keyframes hbEq3 { 0%,100% { transform: scaleY(0.45); } 35% { transform: scaleY(1.00); } }
+@keyframes hbEq4 { 0%,100% { transform: scaleY(0.88); } 60% { transform: scaleY(0.30); } }
+@keyframes hbSpark {
+0%, 100% { opacity: 0.95; transform: scale(1); }
+50%      { opacity: 0.35; transform: scale(0.72); }
+}
+@keyframes hbScrub {
+0%   { transform: translateX(0px); }
+100% { transform: translateX(132px); }
+}
+.live   { animation: hbBlink 1.5s ease-in-out infinite; }
+.scan   { animation: hbScan 4.0s linear infinite; }
+.tether { stroke-dasharray: 5 4; animation: hbDash 1.8s linear infinite; }
+.lock   { transform-origin: 944px 168px; animation: hbLock 2.3s ease-in-out infinite; }
+.ping   { transform-origin: 944px 168px; animation: hbPing 2.8s ease-out infinite; }
+.eq1    { transform-origin: 0px 264px; animation: hbEq1 0.9s ease-in-out infinite; }
+.eq2    { transform-origin: 0px 264px; animation: hbEq2 0.75s ease-in-out infinite; }
+.eq3    { transform-origin: 0px 264px; animation: hbEq3 1.05s ease-in-out infinite; }
+.eq4    { transform-origin: 0px 264px; animation: hbEq4 0.82s ease-in-out infinite; }
+.sp1    { transform-origin: 120px 76px; animation: hbSpark 2.4s ease-in-out infinite; }
+.sp2    { transform-origin: 734px 92px; animation: hbSpark 2.9s ease-in-out 0.9s infinite; }
+.scrub  { animation: hbScrub 5.5s linear infinite; }
+</style>
+<rect x="3" y="3" width="1194" height="304" rx="4" fill="#030408" stroke="#2D354C" stroke-width="1.5"/>
+<g clip-path="url(#hb-outer-clip)">
+<rect x="4" y="4" width="1192" height="302" fill="url(#hb-canvas)"/>
+<rect x="4" y="4" width="1192" height="302" fill="url(#hb-bayer)"/>
+<g opacity="0.82">
+<rect x="4"  y="4"   width="4" height="190" fill="#FF1E8A" fill-opacity="0.72"/>
+<rect x="8"  y="28"  width="3" height="236" fill="#FF9E00" fill-opacity="0.48"/>
+<rect x="11" y="10"  width="4" height="145" fill="#CCFF00" fill-opacity="0.58"/>
+<rect x="15" y="70"  width="3" height="236" fill="#00F0FF" fill-opacity="0.55"/>
+<rect x="18" y="4"   width="4" height="184" fill="#9B5CFF" fill-opacity="0.50"/>
+<rect x="22" y="130" width="2" height="176" fill="#FFFFFF" fill-opacity="0.34"/>
+<rect x="24" y="42"  width="3" height="110" fill="#FF1E8A" fill-opacity="0.40"/>
+<rect x="1192" y="14"  width="4" height="260" fill="#00F0FF" fill-opacity="0.68"/>
+<rect x="1188" y="4"   width="4" height="178" fill="#CCFF00" fill-opacity="0.55"/>
+<rect x="1184" y="88"  width="4" height="218" fill="#FF1E8A" fill-opacity="0.65"/>
+<rect x="1181" y="20"  width="3" height="196" fill="#9B5CFF" fill-opacity="0.48"/>
+<rect x="1178" y="148" width="3" height="158" fill="#FF9E00" fill-opacity="0.45"/>
+<rect x="1175" y="54"  width="2" height="122" fill="#FFFFFF" fill-opacity="0.30"/>
+<rect x="4" y="294" width="380" height="2" fill="#FF1E8A" fill-opacity="0.52"/>
+<rect x="400" y="296" width="260" height="1.5" fill="#00F0FF" fill-opacity="0.48"/>
+<rect x="740" y="293" width="456" height="2" fill="#CCFF00" fill-opacity="0.40"/>
+</g>
+<g>
+<rect x="14" y="186" width="8" height="108" fill="url(#hb-check)"/>
+<rect x="1178" y="12" width="8" height="108" fill="url(#hb-check)"/>
+<rect x="26" y="295" width="96" height="4" fill="url(#hb-check)"/>
+<rect x="1076" y="6" width="96" height="4" fill="url(#hb-check)"/>
+<use href="#hb-spark" transform="translate(18, 174) scale(0.85)" fill="#FFFFFF" filter="url(#hb-glow)"/>
+<use href="#hb-spark" transform="translate(26, 286) scale(0.55)" fill="#FF1E8A"/>
+<use href="#hb-spark" transform="translate(1182, 132) scale(0.85)" fill="#7DF9FF" filter="url(#hb-glow)"/>
+<use href="#hb-spark" transform="translate(1172, 146) scale(0.5)" fill="#CCFF00"/>
+</g>
+<g transform="translate(24, -16)">
+<rect x="34" y="30" width="1110" height="264" fill="#0B0D18" stroke="#6E7C9E" stroke-width="1"/>
+<rect x="35" y="31" width="1108" height="20" fill="#182038"/>
+<rect x="35" y="31" width="1108" height="20" fill="url(#hb-stripes)"/>
+<rect x="1126" y="34" width="13" height="13" fill="#2A324B" stroke="#9AB0D8" stroke-width="0.8"/>
+<path d="M1129.5,37.5 L1135.5,43.5 M1135.5,37.5 L1129.5,43.5" stroke="#EEF4FF" stroke-width="1.1"/>
+</g>
+<g transform="translate(12, -8)">
+<rect x="34" y="30" width="1110" height="264" fill="#0D0B18" stroke="#A66EA8" stroke-width="1.1"/>
+<rect x="35" y="31" width="1108" height="20" fill="#3B1032"/>
+<rect x="35" y="31" width="1108" height="20" fill="url(#hb-stripes)"/>
+<rect x="1110" y="34" width="13" height="13" fill="#241530" stroke="#D5A6DB" stroke-width="0.8"/>
+<rect x="1113" y="37" width="7" height="7" fill="none" stroke="#EEF4FF" stroke-width="0.9"/>
+<rect x="1126" y="34" width="13" height="13" fill="#FF1E8A" stroke="#FFD1E8" stroke-width="0.8"/>
+<path d="M1129.5,37.5 L1135.5,43.5 M1135.5,37.5 L1129.5,43.5" stroke="#FFFFFF" stroke-width="1.1"/>
+</g>
+<g>
+<rect x="34" y="30" width="1110" height="264" fill="#070810" stroke="#C8D6F0" stroke-width="1.35"/>
+<rect x="36" y="32" width="1106" height="260" fill="none" stroke="#1E263D" stroke-width="1"/>
+<rect x="35" y="31" width="1108" height="24" fill="url(#hb-titlebar)"/>
+<rect x="35" y="31" width="1108" height="24" fill="url(#hb-stripes)"/>
+<rect x="35" y="31" width="1108" height="1" fill="#FFFFFF" fill-opacity="0.45"/>
+<rect x="35" y="54" width="1108" height="1.5" fill="url(#hb-holo)"/>
+<rect x="43" y="36" width="14" height="14" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.8"/>
+<rect x="47" y="40" width="6" height="6" fill="#070810"/>
+<text x="65" y="47" class="mono" font-size="10.8" font-weight="700" fill="#FFFFFF" letter-spacing="0.9">JEV_LOGO_FINDER.EXE</text>
+<text x="220" y="47" class="mono" font-size="10.2" fill="#E8D8F5" letter-spacing="0.5">// SYSTEM ONE v1.14.0  ·  BOARD 1,671×941  ·  LOCK [1176, 599, 21, 30]</text>
+<g>
+<rect x="1086" y="35" width="16" height="16" fill="#181C2E" stroke="#C8D6F0" stroke-width="1"/>
+<line x1="1090" y1="46" x2="1098" y2="46" stroke="#FFFFFF" stroke-width="1.5"/>
+<rect x="1105" y="35" width="16" height="16" fill="#181C2E" stroke="#C8D6F0" stroke-width="1"/>
+<rect x="1109" y="39" width="8" height="7" fill="none" stroke="#FFFFFF" stroke-width="1.3"/>
+<line x1="1109" y1="40" x2="1117" y2="40" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="1124" y="35" width="16" height="16" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M1128.5,39.5 L1135.5,46.5 M1135.5,39.5 L1128.5,46.5" stroke="#FFFFFF" stroke-width="1.6"/>
+</g>
+<g transform="translate(50, 69)">
+<rect x="-2" y="-2" width="76" height="76" fill="#FF1E8A" fill-opacity="0.25" filter="url(#hb-glow)"/>
+<rect x="0" y="0" width="72" height="72" fill="url(#hb-pink)" stroke="#FFFFFF" stroke-width="1.5"/>
+<rect x="2" y="2" width="68" height="68" fill="none" stroke="#080A10" stroke-width="1"/>
+<path d="M3,3 H69 V28 Q36,37 3,28 Z" fill="#FFFFFF" fill-opacity="0.22"/>
+<use href="#hb-knot" transform="translate(17, 12) scale(0.95)"/>
+</g>
+<use class="sp1" href="#hb-spark" x="120" y="76" fill="#FFFFFF" filter="url(#hb-glow)"/>
+<use class="sp2" href="#hb-spark" x="734" y="92" fill="#7DF9FF" filter="url(#hb-glow)"/>
+<use href="#hb-spark" transform="translate(718, 76) scale(0.55)" fill="#FF1E8A"/>
+<g>
+<text x="135.8" y="123.5" class="sans" font-size="50" font-weight="800" letter-spacing="-1.4" fill="#FF1E8A" fill-opacity="0.72">*typesafe logo finder</text>
+<text x="140.2" y="121.0" class="sans" font-size="50" font-weight="800" letter-spacing="-1.4" fill="#00F0FF" fill-opacity="0.65">*typesafe logo finder</text>
+<text x="138" y="122.2" class="sans" font-size="50" font-weight="800" letter-spacing="-1.4" fill="url(#hb-chrome)">
+<tspan fill="#FF1E8A">*</tspan>typesafe logo finder
+</text>
+<rect x="140" y="135" width="460" height="4" fill="url(#hb-holo)"/>
+<rect x="606" y="135" width="28" height="4" fill="#00F0FF"/>
+<rect x="640" y="135" width="12" height="4" fill="#FF1E8A"/>
+<rect x="658" y="135" width="6"  height="4" fill="#CCFF00"/>
+</g>
+<text x="50" y="169" class="sans" font-size="14.5" font-weight="600" letter-spacing="0.05">
+<tspan fill="#7DF9FF" font-weight="700">21 × 30 px</tspan>
+<tspan fill="#C9D6EE"> target in </tspan>
+<tspan fill="#FFFFFF" font-weight="700">1,671 × 941 px</tspan>
+<tspan fill="#C9D6EE"> board </tspan>
+<tspan fill="#FF1E8A" font-weight="800">·</tspan>
+<tspan fill="#EAF2FF"> natural-language visual grounding </tspan>
+<tspan fill="#CCFF00" font-weight="800">·</tspan>
+<tspan fill="#CCFF00" font-weight="700"> 1 Jev request</tspan>
+</text>
+<g>
+<rect x="50" y="185" width="692" height="94" fill="#0A0D17" stroke="#6E7DA3" stroke-width="1.2"/>
+<rect x="51" y="186" width="690" height="16" fill="url(#hb-deck-hdr)"/>
+<circle class="live" cx="61" cy="194" r="3" fill="#CCFF00" filter="url(#hb-glow)"/>
+<text x="71" y="197.5" class="mono" font-size="9.0" font-weight="700" fill="#E8F0FF" letter-spacing="1.0">LIVE RECEIPT DECK // JEV-1.14.0</text>
+<text x="720" y="197.5" class="mono" font-size="8.8" fill="#7DF9FF" text-anchor="end">LIVE · 1 REQ</text>
+<rect x="726" y="189" width="10" height="10" fill="#FF1E8A"/>
+<path d="M728.5,191.5 L733.5,196.5 M733.5,191.5 L728.5,196.5" stroke="#FFFFFF" stroke-width="1.1"/>
+<rect x="58" y="208" width="218" height="63" fill="#04070D" stroke="#2D3C5E" stroke-width="1"/>
+<text x="68" y="223" class="mono" font-size="9.0" fill="#7DF9FF" letter-spacing="0.6">AUTO WALL TIME</text>
+<text x="68" y="246" class="mono" font-size="21" font-weight="700" fill="#CCFF00" letter-spacing="-0.4">361.1<tspan font-size="12" fill="#89B4D8"> ms</tspan></text>
+<text x="68" y="262" class="mono" font-size="9.2" fill="#FF79B8">MODE: AUTO (1 CALL)</text>
+<g transform="translate(202, 0)">
+<rect class="eq1" x="0"  y="218" width="4" height="46" fill="url(#hb-eq)"/>
+<rect class="eq2" x="7"  y="218" width="4" height="46" fill="url(#hb-eq)"/>
+<rect class="eq3" x="14" y="218" width="4" height="46" fill="url(#hb-eq)"/>
+<rect class="eq4" x="21" y="218" width="4" height="46" fill="url(#hb-eq)"/>
+<rect class="eq2" x="28" y="218" width="4" height="46" fill="url(#hb-eq)"/>
+<rect class="eq1" x="35" y="218" width="4" height="46" fill="url(#hb-eq)"/>
+<rect class="eq3" x="42" y="218" width="4" height="46" fill="url(#hb-eq)"/>
+<rect class="eq4" x="49" y="218" width="4" height="46" fill="url(#hb-eq)"/>
+<rect class="eq1" x="56" y="218" width="4" height="46" fill="url(#hb-eq)"/>
+</g>
+<rect x="284" y="208" width="290" height="63" fill="#050811" stroke="#2D3C5E" stroke-width="1"/>
+<text x="294" y="224" class="mono" font-size="11.0" font-weight="700" fill="#FFFFFF">955 TOK <tspan fill="#5E7094">·</tspan> <tspan fill="#CCFF00">$0.000040</tspan></text>
+<text x="294" y="241" class="mono" font-size="11.0" font-weight="700" fill="#7DF9FF">47/48 BLIND R2 <tspan fill="#CCFF00">(0 FA)</tspan></text>
+<polygon points="295,253 301,257 295,261" fill="#CCFF00"/>
+<rect x="306" y="253" width="2.5" height="8" fill="#C8D6F0"/>
+<rect x="310.5" y="253" width="2.5" height="8" fill="#C8D6F0"/>
+<rect x="318" y="253.5" width="7" height="7" fill="#FF1E8A"/>
+<rect x="334" y="255" width="166" height="4" fill="#172038" stroke="#2F4066" stroke-width="0.7"/>
+<rect x="334" y="255" width="166" height="4" fill="url(#hb-holo)" fill-opacity="0.35"/>
+<rect class="scrub" x="334" y="252.5" width="32" height="9" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.9"/>
+<text x="565" y="260.5" class="mono" font-size="9.0" fill="#8EA6CE" text-anchor="end">IoU 1.000</text>
+<rect x="582" y="208" width="152" height="63" fill="#130815" stroke="#FF1E8A" stroke-width="1.1"/>
+<rect x="583" y="209" width="150" height="17" fill="#FF1E8A"/>
+<text x="658" y="220.8" class="mono" font-size="9.6" font-weight="700" fill="#070810" text-anchor="middle" letter-spacing="0.6">JEV-1.14.0</text>
+<text x="658" y="241" class="mono" font-size="11.2" font-weight="700" fill="#FFFFFF" text-anchor="middle">1 REQUEST</text>
+<text x="658" y="257" class="mono" font-size="9.6" fill="#7DF9FF" text-anchor="middle">NOUL 0.78 · 2.20 px</text>
+</g>
+<g clip-path="url(#hb-cv-clip)">
+<rect x="758" y="64" width="372" height="216" fill="#060A12"/>
+<rect x="758" y="64" width="372" height="216" fill="url(#hb-cv-grid)"/>
+<rect x="758" y="64" width="372" height="216" fill="url(#hb-bayer)"/>
+<rect class="scan" x="758" y="64" width="372" height="24" fill="url(#hb-scan)"/>
+<g stroke="#EAF2FF" stroke-opacity="0.46" stroke-width="0.9" fill="none">
+<rect x="782" y="102" width="38" height="44"/>
+<rect x="794" y="208" width="44" height="32"/>
+<rect x="1054" y="108" width="42" height="38"/>
+<rect x="1044" y="206" width="48" height="34"/>
+</g>
+<text x="782" y="98" class="mono" font-size="8.0" fill="#8EA6CE">cand_02 · 0.06</text>
+<text x="794" y="204" class="mono" font-size="8.0" fill="#8EA6CE">cand_03 · 0.04</text>
+<text x="1054" y="104" class="mono" font-size="8.0" fill="#8EA6CE">cand_04 · 0.02</text>
+<text x="1044" y="202" class="mono" font-size="8.0" fill="#8EA6CE">cand_05 · 0.02</text>
+<g stroke="#7DF9FF" stroke-opacity="0.62" stroke-width="1" fill="none">
+<line class="tether" x1="820" y1="124" x2="944" y2="168"/>
+<line class="tether" x1="838" y1="224" x2="944" y2="168"/>
+<line class="tether" x1="1054" y1="127" x2="944" y2="168"/>
+<line class="tether" x1="1044" y1="223" x2="944" y2="168"/>
+</g>
+<g fill="#7DF9FF">
+<circle cx="820" cy="124" r="2.4"/>
+<circle cx="838" cy="224" r="2.4"/>
+<circle cx="1054" cy="127" r="2.4"/>
+<circle cx="1044" cy="223" r="2.4"/>
+</g>
+<line x1="758" y1="168" x2="1130" y2="168" stroke="#7DF9FF" stroke-opacity="0.22" stroke-width="0.8"/>
+<line x1="944" y1="64" x2="944" y2="280" stroke="#7DF9FF" stroke-opacity="0.22" stroke-width="0.8"/>
+<circle class="ping" cx="944" cy="168" r="46" fill="none" stroke="#7DF9FF" stroke-width="1.2"/>
+<circle cx="944" cy="168" r="52" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-dasharray="3 5" stroke-width="0.9"/>
+<g class="lock">
+<rect x="925.5" y="142.5" width="37" height="51" fill="none" stroke="#FF1E8A" stroke-opacity="0.65" stroke-width="1"/>
+<rect x="927.5" y="141.5" width="37" height="51" fill="none" stroke="#00F0FF" stroke-opacity="0.65" stroke-width="1"/>
+<rect x="930" y="147" width="28" height="42" fill="url(#hb-pink)" stroke="#FFFFFF" stroke-width="0.9"/>
+<use href="#hb-knot" transform="translate(933.5, 154.5) scale(0.52)"/>
+<path d="M920,154 V140 H934 M954,140 H968 V154 M968,182 V196 H954 M934,196 H920 V182" fill="none" stroke="#CCFF00" stroke-width="2" filter="url(#hb-glow)"/>
+</g>
+<g transform="translate(974, 134)">
+<polygon points="8,0 16,14 0,14" fill="#060A12" stroke="#7DF9FF" stroke-width="1.2"/>
+<text x="8" y="11.5" class="mono" font-size="9" font-weight="700" fill="#7DF9FF" text-anchor="middle">!</text>
+</g>
+<circle class="live" cx="771" cy="79" r="3" fill="#CCFF00" filter="url(#hb-glow)"/>
+<text x="780" y="82.5" class="mono" font-size="9.6" font-weight="700" fill="#FFFFFF" letter-spacing="0.8">CV HUD // TARGET LOCK</text>
+<rect x="1048" y="70" width="72" height="18" fill="#FF1E8A"/>
+<text x="1084" y="82.5" class="mono" font-size="9.8" font-weight="700" fill="#070810" text-anchor="middle">21×30 px</text>
+<rect x="758" y="255" width="372" height="25" fill="#0A0F1D" fill-opacity="0.92"/>
+<line x1="758" y1="255" x2="1130" y2="255" stroke="#2D3D63" stroke-width="1"/>
+<text x="770" y="271" class="mono" font-size="9.8" fill="#9CB3D8">STROKE <tspan fill="#FFFFFF" font-weight="700">2.20 px</tspan> · IoU <tspan fill="#CCFF00" font-weight="700">1.000</tspan></text>
+<text x="1118" y="271" class="mono" font-size="10.8" font-weight="700" fill="#7DF9FF" text-anchor="end">(1186, 614)</text>
+</g>
+<rect x="758" y="64" width="372" height="216" fill="none" stroke="#7DF9FF" stroke-opacity="0.72" stroke-width="1.15"/>
+<path d="M754,74 V60 H768 M1120,60 H1134 V74 M1134,270 V284 H1120 M768,284 H754 V270" fill="none" stroke="#FFFFFF" stroke-opacity="0.78" stroke-width="1.3"/>
+</g>
+</g>
+</svg>

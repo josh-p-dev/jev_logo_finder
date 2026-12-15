@@ -1,0 +1,239 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-label="Three real verifiable perceptual proofs: Blind Round 2 clears 47/48 boards with 0 false alarms (+21 over frozen NCC 26/48 and +16 over local top-3 31/48 across 144 blind queries for $0.02047 total); Decoy Veto in example/absent.json overrules 6/8 forced votes on decoy #1 with companion noul 0.11 to cleanly abstain with exit 2; Causal Mask Deletion in example/pure.json drops Jev presence score from 0.85 to 0.04 (delta -0.81) when erasing only the predicted target box.">
+<title>Perceptual Rescue &amp; Zero-Hallucination Abstention — 3 Recorded Live Proofs</title>
+<defs>
+<linearGradient id="ap-bg" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0%" stop-color="#07070D"/>
+<stop offset="52%" stop-color="#04050A"/>
+<stop offset="100%" stop-color="#090A14"/>
+</linearGradient>
+<linearGradient id="ap-holo" gradientUnits="userSpaceOnUse" x1="28" y1="0" x2="1160" y2="0">
+<stop offset="0%" stop-color="#FF1E8A"/>
+<stop offset="24%" stop-color="#FF9E00"/>
+<stop offset="48%" stop-color="#CCFF00"/>
+<stop offset="72%" stop-color="#00F0FF"/>
+<stop offset="100%" stop-color="#9B5CFF"/>
+</linearGradient>
+<linearGradient id="ap-tbar" gradientUnits="userSpaceOnUse" x1="28" y1="0" x2="1160" y2="0">
+<stop offset="0%" stop-color="#1A0716"/>
+<stop offset="26%" stop-color="#FF1E8A"/>
+<stop offset="54%" stop-color="#221033"/>
+<stop offset="82%" stop-color="#0A2233"/>
+<stop offset="100%" stop-color="#141826"/>
+</linearGradient>
+<linearGradient id="ap-bar-r2" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0%" stop-color="#00F0FF"/>
+<stop offset="100%" stop-color="#CCFF00"/>
+</linearGradient>
+<linearGradient id="ap-bar-decoy" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0%" stop-color="#FF7A00"/>
+<stop offset="100%" stop-color="#FF2A5F"/>
+</linearGradient>
+<linearGradient id="ap-bar-cause" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0%" stop-color="#FF1E8A"/>
+<stop offset="55%" stop-color="#9B5CFF"/>
+<stop offset="100%" stop-color="#7DF9FF"/>
+</linearGradient>
+<linearGradient id="ap-pink" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0%" stop-color="#FF4BA6"/>
+<stop offset="100%" stop-color="#BD0E64"/>
+</linearGradient>
+<linearGradient id="ap-shim" x1="0" y1="0" x2="1" y2="0">
+<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+<stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.58"/>
+<stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+</linearGradient>
+<pattern id="ap-stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+<rect width="3" height="8" fill="#000000" fill-opacity="0.28"/>
+</pattern>
+<pattern id="ap-check" width="8" height="8" patternUnits="userSpaceOnUse">
+<rect x="0" y="0" width="4" height="4" fill="#FFFFFF" fill-opacity="0.72"/>
+<rect x="4" y="4" width="4" height="4" fill="#FF1E8A" fill-opacity="0.78"/>
+</pattern>
+<pattern id="ap-bayer" width="6" height="6" patternUnits="userSpaceOnUse">
+<rect x="0" y="0" width="1" height="1" fill="#7DF9FF" fill-opacity="0.14"/>
+<rect x="3" y="3" width="1" height="1" fill="#FF1E8A" fill-opacity="0.12"/>
+</pattern>
+<clipPath id="ap-outer"><rect x="4" y="4" width="1192" height="272" rx="3"/></clipPath>
+<clipPath id="ap-cl1"><rect x="52" y="102" width="278.1" height="13"/></clipPath>
+<clipPath id="ap-cl3"><rect x="850" y="105" width="217.6" height="13"/></clipPath>
+<filter id="ap-glow" x="-30%" y="-30%" width="160%" height="160%">
+<feGaussianBlur stdDeviation="2.2" result="blur"/>
+<feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+</filter>
+<path id="ap-spark" d="M0,-7 Q1,-1 7,0 Q1,1 0,7 Q-1,1 -7,0 Q-1,-1 0,-7 Z"/>
+<g id="ap-knot" fill="none" stroke="#080A10" stroke-width="4.2" stroke-linecap="square">
+<polygon points="20,0 30,5 30,15 40,20 40,40 20,50 10,45 10,35 0,30 0,10"/>
+<path d="M20,0 V10 L10,15 V25 L0,30 M20,10 L30,15 L20,20 L10,15 M20,20 V30 L10,35 M10,25 L20,30 M30,15 V35 L10,45 M30,35 L40,40"/>
+</g>
+</defs>
+<style>
+.sans { font-family: 'Space Grotesk', 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif; }
+.mono { font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', 'SFMono-Regular', monospace; }
+@keyframes apPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+@keyframes apShim1 { 0% { transform: translateX(-64px); } 100% { transform: translateX(300px); } }
+@keyframes apShim3 { 0% { transform: translateX(-64px); } 100% { transform: translateX(240px); } }
+.live { animation: apPulse 1.5s ease-in-out infinite; }
+.sh1  { animation: apShim1 2.8s ease-in-out infinite; }
+.sh3  { animation: apShim3 2.8s ease-in-out 0.7s infinite; }
+</style>
+
+<rect x="3" y="3" width="1194" height="274" rx="4" fill="#030408" stroke="#2D354C" stroke-width="1.5"/>
+<g clip-path="url(#ap-outer)">
+<rect x="4" y="4" width="1192" height="272" fill="url(#ap-bg)"/>
+<rect x="4" y="4" width="1192" height="272" fill="url(#ap-bayer)"/>
+
+<g opacity="0.80">
+<rect x="4" y="4" width="4" height="178" fill="#FF1E8A" fill-opacity="0.72"/>
+<rect x="8" y="34" width="3" height="240" fill="#00F0FF" fill-opacity="0.56"/>
+<rect x="11" y="10" width="3" height="140" fill="#CCFF00" fill-opacity="0.52"/>
+<rect x="14" y="164" width="8" height="104" fill="url(#ap-check)"/>
+<rect x="1192" y="12" width="4" height="258" fill="#00F0FF" fill-opacity="0.68"/>
+<rect x="1188" y="4" width="4" height="160" fill="#FF1E8A" fill-opacity="0.66"/>
+<rect x="1184" y="76" width="4" height="196" fill="#CCFF00" fill-opacity="0.50"/>
+<rect x="1178" y="10" width="8" height="104" fill="url(#ap-check)"/>
+<use href="#ap-spark" transform="translate(18, 152) scale(0.85)" fill="#FFFFFF" filter="url(#ap-glow)"/>
+<use href="#ap-spark" transform="translate(1182, 126) scale(0.85)" fill="#7DF9FF" filter="url(#ap-glow)"/>
+</g>
+
+<g transform="translate(14, -10)">
+<rect x="28" y="20" width="1132" height="246" fill="#0B0D18" stroke="#856EA3" stroke-width="1"/>
+<rect x="29" y="21" width="1130" height="18" fill="#2A1030"/>
+<rect x="29" y="21" width="1130" height="18" fill="url(#ap-stripes)"/>
+<rect x="1143" y="24" width="12" height="12" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.8"/>
+<path d="M1146,27 L1152,33 M1152,27 L1146,33" stroke="#FFFFFF" stroke-width="1"/>
+</g>
+
+<g>
+<rect x="28" y="20" width="1132" height="246" fill="#070810" stroke="#C8D6F0" stroke-width="1.3"/>
+<rect x="30" y="22" width="1128" height="242" fill="none" stroke="#1E263D" stroke-width="1"/>
+<rect x="29" y="21" width="1130" height="22" fill="url(#ap-tbar)"/>
+<rect x="29" y="21" width="1130" height="22" fill="url(#ap-stripes)"/>
+<rect x="29" y="21" width="1130" height="1" fill="#FFFFFF" fill-opacity="0.42"/>
+<rect x="29" y="42" width="1130" height="1.5" fill="url(#ap-holo)"/>
+
+<rect x="37" y="25.5" width="13" height="13" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.8"/>
+<rect x="41" y="29.5" width="5" height="5" fill="#070810"/>
+<text x="58" y="36" class="mono" font-size="10.4" font-weight="700" fill="#FFFFFF" letter-spacing="0.7">PERCEPTUAL_PROOFS.EXE</text>
+<text x="228" y="36" class="mono" font-size="9.8" fill="#E8D8F5">// 3 RECORDED JEV-1.14.0 RECEIPTS · ZERO HALLUCINATION</text>
+
+<rect x="896" y="24" width="192" height="16" fill="#0D1E0B" stroke="#CCFF00" stroke-width="1"/>
+<circle class="live" cx="908" cy="32" r="2.8" fill="#CCFF00" filter="url(#ap-glow)"/>
+<text x="918" y="35.3" class="mono" font-size="9.5" font-weight="700" fill="#CCFF00">0 FALSE ALARMS · 48/48</text>
+
+<rect x="1102" y="24.5" width="15" height="15" fill="#181C2E" stroke="#C8D6F0" stroke-width="0.9"/>
+<line x1="1106" y1="35" x2="1113" y2="35" stroke="#FFFFFF" stroke-width="1.4"/>
+<rect x="1120" y="24.5" width="15" height="15" fill="#181C2E" stroke="#C8D6F0" stroke-width="0.9"/>
+<rect x="1123.5" y="28" width="7.5" height="6.5" fill="none" stroke="#FFFFFF" stroke-width="1.2"/>
+<rect x="1138" y="24.5" width="15" height="15" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.9"/>
+<path d="M1142,28 L1149,35 M1149,28 L1142,35" stroke="#FFFFFF" stroke-width="1.5"/>
+
+<g>
+<rect x="40" y="54" width="360" height="198" fill="#090D18" stroke="#7DF9FF" stroke-opacity="0.82" stroke-width="1.15"/>
+<rect x="41" y="55" width="358" height="19" fill="#0B2335"/>
+<circle class="live" cx="53" cy="64.5" r="2.8" fill="#CCFF00" filter="url(#ap-glow)"/>
+<text x="63" y="68" class="mono" font-size="9.8" font-weight="700" fill="#7DF9FF">01 // BLIND ROUND 2 (48 BOARDS)</text>
+<rect x="384" y="59" width="10" height="10" fill="#1B364C" stroke="#7DF9FF" stroke-width="0.7"/>
+<path d="M386.5,61.5 L391.5,66.5 M391.5,61.5 L386.5,66.5" stroke="#FFFFFF" stroke-width="1"/>
+
+<text x="52" y="96" class="mono" font-size="9.6" font-weight="700" fill="#CCFF00">JEV --mode rank <tspan fill="#7DF9FF" font-weight="500">(0 FA)</tspan></text>
+<text x="388" y="96" class="mono" font-size="11.2" font-weight="700" fill="#CCFF00" text-anchor="end">47/48</text>
+<rect x="52" y="102" width="284" height="13" fill="#121B30"/>
+<rect x="52" y="102" width="278.1" height="13" fill="url(#ap-bar-r2)" filter="url(#ap-glow)"/>
+<g clip-path="url(#ap-cl1)"><rect class="sh1" x="52" y="102" width="56" height="13" fill="url(#ap-shim)"/></g>
+<text x="388" y="112" class="mono" font-size="9.0" font-weight="700" fill="#7DF9FF" text-anchor="end">97.9%</text>
+
+<text x="52" y="136" class="mono" font-size="9.4" fill="#A6B8DC">LOCAL TOP-3 + STROKE</text>
+<text x="388" y="136" class="mono" font-size="10.4" font-weight="700" fill="#C4D4F2" text-anchor="end">31/48</text>
+<rect x="52" y="142" width="284" height="11" fill="#121B30"/>
+<rect x="52" y="142" width="183.4" height="11" fill="#6F7DA8"/>
+<text x="388" y="151" class="mono" font-size="8.8" fill="#8EA2C8" text-anchor="end">64.6%</text>
+
+<text x="52" y="173" class="mono" font-size="9.4" fill="#8395BA">WIDE FROZEN NCC <tspan fill="#FF6B91">(3 FA)</tspan></text>
+<text x="388" y="173" class="mono" font-size="10.4" fill="#8EA2C8" text-anchor="end">26/48</text>
+<rect x="52" y="179" width="284" height="11" fill="#121B30"/>
+<rect x="52" y="179" width="153.8" height="11" fill="#465375"/>
+<text x="388" y="188" class="mono" font-size="8.8" fill="#7688AD" text-anchor="end">54.2%</text>
+
+<rect x="52" y="203" width="336" height="39" fill="#071C22" stroke="#CCFF00" stroke-width="1.1"/>
+<circle class="live" cx="65" cy="216.5" r="3.2" fill="#CCFF00" filter="url(#ap-glow)"/>
+<text x="76" y="220" class="mono" font-size="10.6" font-weight="700" fill="#CCFF00">+21 vs NCC · +16 vs LOCAL TOP-3</text>
+<text x="76" y="234.5" class="mono" font-size="8.9" fill="#A8E8FF">144 blind queries · 1 req/query · $0.02047 total</text>
+</g>
+
+<g>
+<rect x="414" y="54" width="360" height="198" fill="#10070D" stroke="#FF2A5F" stroke-width="1.2"/>
+<rect x="415" y="55" width="358" height="19" fill="#3B081B"/>
+<rect x="415" y="55" width="358" height="19" fill="url(#ap-stripes)"/>
+<polygon points="427,59.5 433,69.5 421,69.5" fill="#10070D" stroke="#FF4D79" stroke-width="1.1"/>
+<text x="427" y="68" class="mono" font-size="7.6" font-weight="700" fill="#FF4D79" text-anchor="middle">!</text>
+<text x="439" y="68" class="mono" font-size="9.8" font-weight="700" fill="#FF6B91">02 // DECOY VETO (absent.json)</text>
+<rect x="758" y="59" width="10" height="10" fill="#FF2A5F" stroke="#FFFFFF" stroke-width="0.7"/>
+<path d="M760.5,61.5 L765.5,66.5 M765.5,61.5 L760.5,66.5" stroke="#FFFFFF" stroke-width="1"/>
+
+<rect x="426" y="81" width="336" height="21" fill="#090408" stroke="#4D192B" stroke-width="0.9"/>
+<text x="434" y="94.5" class="mono" font-size="9.0" fill="#F4C8D8">TARGET ERASED · <tspan fill="#FFFFFF" font-weight="700">1,485 proposals</tspan> · 4× 2×2 grids</text>
+
+<text x="426" y="120" class="mono" font-size="9.4" font-weight="700" fill="#FFB347">FORCED choice VOTES <tspan fill="#A88A94" font-weight="500">[1, 6, 1, 0]</tspan></text>
+<text x="762" y="120" class="mono" font-size="10.4" font-weight="700" fill="#FFB347" text-anchor="end">6/8 DECOY</text>
+<rect x="426" y="126" width="260" height="12" fill="#1D0E16"/>
+<rect x="426" y="126" width="195.0" height="12" fill="url(#ap-bar-decoy)"/>
+<text x="762" y="135.5" class="mono" font-size="8.6" fill="#FF9666" text-anchor="end">HALLUCINATES</text>
+
+<line x1="556" y1="150" x2="556" y2="195" stroke="#FF4D79" stroke-opacity="0.72" stroke-dasharray="3 2" stroke-width="1"/>
+<text x="556" y="149" class="mono" font-size="7.8" font-weight="700" fill="#FF6B91" text-anchor="middle">cutoff 0.50</text>
+
+<text x="426" y="164" class="mono" font-size="9.4" font-weight="700" fill="#FF4D79">COMPANION noul <tspan fill="#A88A94" font-weight="500">(median)</tspan></text>
+<text x="762" y="164" class="mono" font-size="11.2" font-weight="700" fill="#FF4D79" text-anchor="end">0.11</text>
+<rect x="426" y="170" width="260" height="13" fill="#1D0E16"/>
+<rect x="426" y="170" width="28.6" height="13" fill="#FF2A5F" filter="url(#ap-glow)"/>
+<rect x="564" y="166" width="122" height="21" fill="#2A0614" stroke="#FF2A5F" stroke-width="0.9"/>
+<text x="625" y="179.5" class="mono" font-size="8.6" font-weight="700" fill="#FFFFFF" text-anchor="middle">0.11 &lt; 0.50 → VETO</text>
+
+<rect x="426" y="203" width="336" height="39" fill="#2B0614" stroke="#FF2A5F" stroke-width="1.2"/>
+<circle class="live" cx="439" cy="216.5" r="3.2" fill="#FF2A5F" filter="url(#ap-glow)"/>
+<text x="450" y="220" class="mono" font-size="10.6" font-weight="700" fill="#FF4D79">VETO: NO MATCH (exit 2)</text>
+<text x="450" y="234.5" class="mono" font-size="8.9" fill="#F2C2D4">6/8 decoy votes overruled · box_xywh: null</text>
+</g>
+
+<g>
+<rect x="788" y="54" width="360" height="198" fill="#0C0816" stroke="#FF1E8A" stroke-opacity="0.88" stroke-width="1.15"/>
+<rect x="789" y="55" width="358" height="19" fill="#3D092A"/>
+<rect x="789" y="55" width="358" height="19" fill="url(#ap-stripes)"/>
+<use href="#ap-spark" transform="translate(801, 64.5) scale(0.75)" fill="#FFFFFF"/>
+<text x="812" y="68" class="mono" font-size="9.8" font-weight="700" fill="#FFFFFF">03 // CAUSAL MASK (pure.json)</text>
+<rect x="1132" y="59" width="10" height="10" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.7"/>
+<path d="M1134.5,61.5 L1139.5,66.5 M1139.5,61.5 L1134.5,66.5" stroke="#FFFFFF" stroke-width="1"/>
+
+<g transform="translate(800, 88)">
+<rect x="0" y="0" width="36" height="44" fill="#060812" stroke="#7DF9FF" stroke-width="1"/>
+<rect x="7" y="7" width="22" height="30" fill="url(#ap-pink)" stroke="#FFFFFF" stroke-width="0.7"/>
+<use href="#ap-knot" transform="translate(10.5, 12.5) scale(0.38)"/>
+</g>
+<text x="850" y="98" class="mono" font-size="9.5" font-weight="700" fill="#FFFFFF">SHOW PREDICTED BOX</text>
+<text x="1136" y="98" class="mono" font-size="11.2" font-weight="700" fill="#7DF9FF" text-anchor="end">0.85</text>
+<rect x="850" y="105" width="256" height="13" fill="#18112B"/>
+<rect x="850" y="105" width="217.6" height="13" fill="url(#ap-bar-cause)" filter="url(#ap-glow)"/>
+<g clip-path="url(#ap-cl3)"><rect class="sh3" x="850" y="105" width="52" height="13" fill="url(#ap-shim)"/></g>
+<text x="850" y="131" class="mono" font-size="8.6" fill="#9BB3D8">unmasked crop around predicted 21×30 target</text>
+
+<g transform="translate(800, 146)">
+<rect x="0" y="0" width="36" height="44" fill="#060812" stroke="#FF2A5F" stroke-width="1"/>
+<rect x="7" y="7" width="22" height="30" fill="#0A0A10" stroke="#FF2A5F" stroke-dasharray="2 2" stroke-width="1"/>
+<path d="M11,14 L25,30 M25,14 L11,30" stroke="#FF2A5F" stroke-width="1.3"/>
+</g>
+<text x="850" y="156" class="mono" font-size="9.5" font-weight="700" fill="#FF7AB8">ERASE ONLY TARGET BOX</text>
+<text x="1136" y="156" class="mono" font-size="11.2" font-weight="700" fill="#FF4D79" text-anchor="end">0.04</text>
+<rect x="850" y="163" width="256" height="13" fill="#18112B"/>
+<rect x="850" y="163" width="10.2" height="13" fill="#FF2A5F"/>
+<rect x="974" y="159" width="132" height="21" fill="#23071B" stroke="#FF1E8A" stroke-width="1"/>
+<text x="1040" y="172.5" class="mono" font-size="9.4" font-weight="700" fill="#CCFF00" text-anchor="middle">Δ −0.81 COLLAPSE</text>
+<text x="850" y="189" class="mono" font-size="8.6" fill="#A090BA">Zero-CV pure verification · counterfactual test</text>
+
+<rect x="800" y="203" width="336" height="39" fill="#1A0922" stroke="#7DF9FF" stroke-width="1.1"/>
+<circle class="live" cx="813" cy="216.5" r="3.2" fill="#7DF9FF" filter="url(#ap-glow)"/>
+<text x="824" y="220" class="mono" font-size="10.6" font-weight="700" fill="#7DF9FF">CAUSAL LOCK CONFIRMED</text>
+<text x="824" y="234.5" class="mono" font-size="8.9" fill="#E6CCFA">0.85 → 0.04 when masked · Zero-CV IoU 0.686</text>
+</g>
+</g>
+</g>
+</svg>

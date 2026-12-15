@@ -9,6 +9,10 @@ CANVAS = 64
 MAX_DISTANCE = CANVAS / 16
 SHORTLIST = 3
 POOL = 12
+CONTEXT_SIDE = 280
+CONTEXT_SCALE = 5.4
+CONTEXT_MAX_ASPECT = 1.5
+ELIGIBLE_THRESHOLD = 0.5
 
 
 def _shape(ink, fit):
@@ -27,21 +31,126 @@ def _distance(a, b):
     return float(max((x * dy).max(), (y * dx).max()))
 
 
-def _location(box, shape):
+def board_position(box, shape):
+    """Return normalized semantic and percentage board-position metadata."""
     x, y, w, h = box
     height, width = shape[:2]
-    u, v = (x + w / 2) / width, (y + h / 2) / height
-    return ("top" if v < 0.5 else "bottom") + (" left" if u < 0.5 else " right")
+    u = (x + w / 2.0) / width
+    v = (y + h / 2.0) / height
+    v_half = "top" if v < 0.5 else "bottom"
+    h_half = "left" if u < 0.5 else "right"
+    v_third = "top" if v < 1 / 3 else ("middle" if v <= 2 / 3 else "bottom")
+    h_third = "left" if u < 1 / 3 else ("center" if u <= 2 / 3 else "right")
+    return {
+        "quadrant": f"{v_half} {h_half}",
+        "horizontal_half": f"{h_half} half",
+        "vertical_half": f"{v_half} half",
+        "region": f"{v_third} {h_third}",
+        "x_pct": round(u * 100.0, 1),
+        "y_pct": round(v * 100.0, 1),
+    }
 
 
-def ask(client, reference, tiles, *, positions=None, where=None):
-    """Each crop has its own Noul. Interpret a location once per occupied quadrant."""
-    assets = {"img-target": encode(reference)}
+def _location(box, shape):
+    return board_position(box, shape)["quadrant"]
+
+
+def context_crop(board, box, *, side=CONTEXT_SIDE, scale=CONTEXT_SCALE):
+    """Extract a clamped visual-context crop around `box` with an achromatic target frame.
+
+    Adapts the context aspect ratio gently to the board's own aspect ratio (up to
+    ``CONTEXT_MAX_ASPECT``) so widescreen or portrait scenes capture generous nearby
+    context without spilling across distant zones. Always returns ``(image_bgr, [x,y,w,h])``
+    with every output image side strictly inside Jev's ``280..1568`` px bounds.
+    """
+    if board.ndim == 2:
+        color = cv.cvtColor(board, cv.COLOR_GRAY2BGR)
+    else:
+        color = board[:, :, :3]
+    height, width = color.shape[:2]
+    x, y, w, h = (int(v) for v in box)
+    board_aspect = width / max(1, height)
+    aspect = max(1.0 / CONTEXT_MAX_ASPECT, min(CONTEXT_MAX_ASPECT, board_aspect))
+    if aspect >= 1.0:
+        out_h = side
+        out_w = max(side, int(round(side * aspect)))
+    else:
+        out_w = side
+        out_h = max(side, int(round(side / aspect)))
+
+    base_span = max(int(round(max(w, h) * scale)), max(w, h), 1)
+    if aspect >= 1.0:
+        target_h = base_span
+        target_w = int(round(base_span * aspect))
+    else:
+        target_w = base_span
+        target_h = int(round(base_span / aspect))
+
+    if target_w <= width and target_h <= height:
+        cw, ch = target_w, target_h
+    else:
+        shrink = min(width / max(1, target_w), height / max(1, target_h))
+        cw = max(w, min(width, int(round(target_w * shrink))))
+        ch = max(h, min(height, int(round(target_h * shrink))))
+
+    cx = x + w / 2.0
+    cy = y + h / 2.0
+    cx0 = max(0, min(width - cw, int(round(cx - cw / 2.0))))
+    cy0 = max(0, min(height - ch, int(round(cy - ch / 2.0))))
+    patch = color[cy0 : cy0 + ch, cx0 : cx0 + cw]
+
+    if abs((cw / max(1, ch)) - (out_w / out_h)) <= 0.08:
+        interp = cv.INTER_AREA if max(cw / out_w, ch / out_h) > 1.0 else cv.INTER_LINEAR
+        canvas = cv.resize(patch, (out_w, out_h), interpolation=interp)
+        sx = out_w / cw
+        sy = out_h / ch
+        ox = oy = 0
+    else:
+        fit_scale = min(out_w / cw, out_h / ch)
+        nw = max(1, min(out_w, round(cw * fit_scale)))
+        nh = max(1, min(out_h, round(ch * fit_scale)))
+        ox = (out_w - nw) // 2
+        oy = (out_h - nh) // 2
+        canvas = np.zeros((out_h, out_w, 3), dtype=np.uint8)
+        interp = cv.INTER_AREA if fit_scale < 1.0 else cv.INTER_LINEAR
+        canvas[oy : oy + nh, ox : ox + nw] = cv.resize(
+            patch, (nw, nh), interpolation=interp
+        )
+        sx = nw / cw
+        sy = nh / ch
+
+    # Achromatic black+white double-outline box avoids chromatic bias on any scene.
+    pad = 4
+    bx0 = max(2, min(out_w - 3, int(round((x - cx0) * sx)) + ox - pad))
+    by0 = max(2, min(out_h - 3, int(round((y - cy0) * sy)) + oy - pad))
+    bx1 = max(bx0 + 1, min(out_w - 3, int(round((x + w - cx0) * sx)) + ox + pad))
+    by1 = max(by0 + 1, min(out_h - 3, int(round((y + h - cy0) * sy)) + oy + pad))
+    cv.rectangle(canvas, (bx0, by0), (bx1, by1), (0, 0, 0), 4, cv.LINE_AA)
+    cv.rectangle(canvas, (bx0, by0), (bx1, by1), (255, 255, 255), 2, cv.LINE_AA)
+    return canvas, [cx0, cy0, cw, ch]
+
+
+def _encode_jpeg(image):
+    rgb = cv.cvtColor(image, cv.COLOR_GRAY2BGR) if image.ndim == 2 else image
+    return encode(rgb, jpeg=True, quality=90)
+
+
+def ask(client, reference, tiles, *, positions=None, where=None, contexts=None):
+    """Ask Jev one visual Noul per crop, plus parallel context/position Nouls when `where` is set."""
+    use_context = bool(where and contexts is not None)
+    if use_context:
+        if len(contexts) != len(tiles):
+            raise ValueError("Expected one context crop per candidate tile")
+        if positions is None or len(positions) != len(tiles):
+            raise ValueError("Expected one board position per candidate tile")
+    enc = _encode_jpeg if use_context else encode
+    assets = {"img-target": enc(reference)}
+    # Keep shared state strictly to `reference` so `--where` never perturbs visual scores.
     state = {"reference": "img-target"}
     questions = {}
     for i, image in enumerate(tiles):
         name = f"img-option-{i:02d}"
-        assets[name] = encode(image)
+        assets[name] = enc(image)
         questions[str(i)] = {
             "type": "noul",
             "instructions": (
@@ -49,7 +158,53 @@ def ask(client, reference, tiles, *, positions=None, where=None):
                 "Ignore blur, but reject mirrored, rotated, or relocated details."
             ),
         }
-    if where:
+    if use_context:
+        quadrants = [p if isinstance(p, str) else p["quadrant"] for p in positions]
+        questions["need_visual"] = {
+            "type": "noul",
+            "instructions": (
+                f'User filter: "{where}". '
+                "Does this filter refer to visual surroundings, colors, cards, text, labels, "
+                "badges, stamps, or nearby objects (rather than only a board side, half, or quadrant)?"
+            ),
+        }
+        questions["need_position"] = {
+            "type": "noul",
+            "instructions": (
+                f'User filter: "{where}". '
+                "Does this filter restrict which side, half, corner, or quadrant of the board "
+                "the target is located in (such as left, right, top, bottom, upper, or lower)?"
+            ),
+        }
+        for quadrant in sorted(set(quadrants)):
+            questions["pos_" + quadrant.replace(" ", "_")] = {
+                "type": "noul",
+                "instructions": (
+                    f'A candidate is in the {quadrant} quadrant of the board. '
+                    f'Does its board position match the user request "{where}"?'
+                ),
+            }
+        for i, ctx_image in enumerate(contexts):
+            ctx_name = f"img-context-{i:02d}"
+            assets[ctx_name] = enc(ctx_image)
+            questions[f"w{i}"] = {
+                "type": "noul",
+                "instructions": (
+                    f"Look at this board crop {ctx_name}. "
+                    f'Does the boxed mark and its surrounding visual context clearly match "{where}"?'
+                ),
+                "criteria": {
+                    "true": (
+                        "The requested surrounding visual elements, objects, or scene "
+                        "context are unmistakably present right around the boxed mark."
+                    ),
+                    "false": (
+                        "Any requested surrounding visual element or object is missing "
+                        "from this crop, even if the mark's own color or background shares a hue."
+                    ),
+                },
+            }
+    elif where:
         state["location_request"] = where
         for position in sorted(set(positions)):
             questions[position.replace(" ", "_")] = {
@@ -67,7 +222,18 @@ def decide(screen):
     order = sorted(range(len(screen)), key=lambda i: -screen[i]["score"])
     for rank, i in enumerate(order, 1):
         screen[i]["rank"] = rank
-    eligible = [i for i in order if screen[i].get("eligible_score", 1) > 0.5]
+    has_elig = any("eligible_score" in row for row in screen)
+    eligible = [
+        i for i in order if screen[i].get("eligible_score", 1) > ELIGIBLE_THRESHOLD
+    ]
+    if has_elig:
+        # Rank eligible candidates by joint probability P(visual) * P(context)
+        # so small visual jitter on identical copies cannot override a context win.
+        eligible.sort(
+            key=lambda i: -(
+                screen[i]["score"] * screen[i].get("eligible_score", 1.0)
+            )
+        )
     shortlist = eligible[:SHORTLIST]
     verified = [i for i in shortlist if screen[i]["stroke_distance"] <= MAX_DISTANCE]
     result = {
@@ -81,9 +247,19 @@ def decide(screen):
     }
     if verified:
         winner = screen[verified[0]]
+        win_key = (
+            winner["score"] * winner.get("eligible_score", 1.0)
+            if has_elig
+            else winner["score"]
+        )
         if any(
             i != verified[0]
-            and screen[i]["score"] == winner["score"]
+            and (
+                screen[i]["score"] * screen[i].get("eligible_score", 1.0)
+                if has_elig
+                else screen[i]["score"]
+            )
+            == win_key
             and screen[i]["stroke_distance"] <= MAX_DISTANCE
             for i in eligible
         ):
@@ -98,14 +274,43 @@ def decide(screen):
     return result
 
 
-def search(client, ref, patches, items, board_shape, where, *, fit, tile):
+def search(client, ref, patches, items, board_shape, where, *, fit, tile, board=None):
     """Keep distances for the full pool so the no-Jev control is auditable."""
     target = _shape(ref, fit)
-    positions = (
-        [_location(c["box_xywh"], board_shape) for c in items] if where else None
+    use_context = bool(where and board is not None)
+    if use_context:
+        pos_details = [board_position(c["box_xywh"], board_shape) for c in items]
+        ctx_pairs = [context_crop(board, c["box_xywh"]) for c in items]
+        ctx_images = [img for img, _ in ctx_pairs]
+        ctx_boxes = [box for _, box in ctx_pairs]
+        answers = ask(
+            client,
+            tile(ref),
+            [tile(p) for p in patches],
+            positions=pos_details,
+            where=where,
+            contexts=ctx_images,
+        )
+    else:
+        positions = (
+            [_location(c["box_xywh"], board_shape) for c in items] if where else None
+        )
+        answers = ask(
+            client,
+            tile(ref),
+            [tile(p) for p in patches],
+            positions=positions,
+            where=where,
+        )
+    need_visual_p = answers["need_visual"]["noul"] if use_context else None
+    need_position_p = answers["need_position"]["noul"] if use_context else None
+    use_visual_gate = (
+        bool(need_visual_p > ELIGIBLE_THRESHOLD or need_position_p <= ELIGIBLE_THRESHOLD)
+        if use_context
+        else False
     )
-    answers = ask(
-        client, tile(ref), [tile(p) for p in patches], positions=positions, where=where
+    use_position_gate = (
+        bool(need_position_p > ELIGIBLE_THRESHOLD) if use_context else False
     )
     screen = []
     for i, (candidate, patch) in enumerate(zip(items, patches, strict=True)):
@@ -114,8 +319,44 @@ def search(client, ref, patches, items, board_shape, where, *, fit, tile):
             "score": answers[str(i)]["noul"],
             "stroke_distance": _distance(target, _shape(patch, fit)),
         }
-        if where:
+        if use_context:
+            quadrant = pos_details[i]["quadrant"]
+            vis_score = answers[f"w{i}"]["noul"]
+            pos_score = answers["pos_" + quadrant.replace(" ", "_")]["noul"]
+            if use_visual_gate and use_position_gate:
+                elig = min(vis_score, pos_score)
+            elif use_visual_gate:
+                elig = vis_score
+            else:
+                elig = pos_score
+            item["eligible_score"] = elig
+            item["visual_context_score"] = vis_score
+            item["position_score"] = pos_score
+            item["position"] = quadrant
+            item["board_position"] = pos_details[i]
+            item["context_box_xywh"] = ctx_boxes[i]
+        elif where:
             item["eligible_score"] = answers[positions[i].replace(" ", "_")]["noul"]
             item["position"] = positions[i]
         screen.append(item)
-    return decide(screen)
+    result = decide(screen)
+    if where:
+        result["where"] = where
+        result["context_mode"] = "visual_context" if use_context else "quadrant"
+        result["eligible_threshold"] = ELIGIBLE_THRESHOLD
+        result["eligible_count"] = sum(
+            1 for row in screen if row.get("eligible_score", 0.0) > ELIGIBLE_THRESHOLD
+        )
+        result["verified_visual_count"] = sum(
+            1 for row in screen if row["stroke_distance"] <= MAX_DISTANCE
+        )
+        if use_context:
+            result["where_routing"] = {
+                "needs_visual": need_visual_p,
+                "needs_position": need_position_p,
+                "active_gates": (
+                    (["visual_context"] if use_visual_gate else [])
+                    + (["board_position"] if use_position_gate else [])
+                ),
+            }
+    return result
