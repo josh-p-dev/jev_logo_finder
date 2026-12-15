@@ -4,19 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
-<title>Same Pixels, Which Copy? · *typesafe logo finder (jev-1.14.0)</title>
+<title>Archived --where Spatial Tie-Break Demo · *typesafe logo finder (jev-1.14.0)</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
-<meta name="description" content="Break identical-pixel logo ties (2.20 px stroke gap, 0.81 vs 0.81 tie) with plain-English --where intent in 1 TypeSafe Jev (jev-1.14.0) call, shared-state packing, and clean exit-2 abstention.">
+<meta name="description" content="Archived --where spatial tie-break demo for *typesafe logo finder on TypeSafe Jev (jev-1.14.0): breaks identical-pixel logo ties in 1 request before Arrangement Mode and 4-primitive --find.">
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/intent.html">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Same Pixels, Which Copy? · *typesafe logo finder (jev-1.14.0)">
-<meta property="og:description" content="Live two-copy tie-break (0.81/0.81 tie to 0.58/0.05 vs 0.03/0.84) in 1 jev-1.14.0 call on real recorded receipts.">
+<meta property="og:title" content="Archived --where Spatial Tie-Break Demo · *typesafe logo finder (jev-1.14.0)">
+<meta property="og:description" content="Archived two-copy spatial tie-break demo (0.58/0.05 vs 0.03/0.84) in 1 jev-1.14.0 call on recorded receipts.">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/intent.html">
-<meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Same Pixels, Which Copy? · *typesafe logo finder">
-<meta name="twitter:description" content="Live two-copy tie-break in 1 jev-1.14.0 request with shared-state packing and clean exit-2 abstention.">
-<meta name="twitter:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Archived --where Spatial Tie-Break Demo · *typesafe logo finder">
+<meta name="twitter:description" content="Archived two-copy spatial tie-break demo in 1 jev-1.14.0 request with shared-state packing and clean exit-2 abstention.">
 <style>
 *,*::before,*::after { box-sizing: border-box; }
 :root {
@@ -87,38 +85,59 @@ code {
   content: ""; display: block; height: 2px;
   background: linear-gradient(90deg, var(--cyan) 0%, var(--pink) 46%, #ffe600 76%, var(--lime) 100%);
 }
-.top-nav {
+.topbar {
   max-width: 1220px; margin: 0 auto; padding: 8px 18px;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
 }
-.brand {
+.brand-tag {
   display: inline-flex; align-items: center; gap: 8px;
   font: 800 12px/1.2 var(--mono); letter-spacing: 0.05em; color: #ffffff;
 }
 .brand-sq {
   display: inline-grid; place-items: center; width: 18px; height: 18px;
-  background: var(--pink); border: 1px solid #ffffff; color: #05060a; font-size: 11px; font-weight: 900;
+  background: var(--pink); border: 1px solid #ffffff; color: #05060a; font-size: 11px; font-weight: 900; flex: 0 0 auto;
 }
-.brand-ver {
-  color: var(--lime); border: 1px solid rgba(214, 255, 42, 0.5);
-  background: rgba(214, 255, 42, 0.09); padding: 2px 6px; font-size: 11px; white-space: nowrap;
+.brand-tag .ver {
+  color: var(--lime); border: 1px solid rgba(204, 255, 0, 0.48);
+  background: rgba(204, 255, 0, 0.11); padding: 2px 6px; font-size: 11px; white-space: nowrap;
 }
-.nav-links { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.nav-pill {
+.suite-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.suite-pill {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 8px; border: 1px solid var(--line); background: var(--panel);
-  color: #e4ecff; font: 700 11px/1.2 var(--mono); white-space: nowrap;
+  padding: 5px 10px; border: 1px solid var(--line); background: var(--panel);
+  color: #e4ecff; font: 700 11.5px/1.2 var(--mono); white-space: nowrap;
   transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
-.nav-pill:hover { border-color: var(--cyan); background: #10172b; color: #ffffff; text-decoration: none; }
-.nav-pill.is-active {
+.suite-pill:hover { border-color: var(--cyan); background: #10172b; color: #ffffff; text-decoration: none; }
+.suite-pill.active {
   background: var(--pink); color: #ffffff; border-color: #ffffff;
   box-shadow: 2px 2px 0 var(--cyan);
 }
-.nav-pill.is-code {
+.suite-pill.cta {
   background: var(--lime-bg); border-color: var(--lime); color: var(--lime);
 }
-.nav-pill.is-code:hover { background: var(--lime); color: #05060a; }
+.suite-pill.cta:hover { background: var(--lime); color: #05060a; }
+
+.archive-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  padding: 10px 14px; margin-bottom: 14px;
+  background: #0c0a06; border: 1px solid var(--amber); border-left: 4px solid var(--amber);
+  box-shadow: 3px 3px 0 var(--pink);
+}
+.archive-banner-copy {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
+  font-size: 13px; color: #e2eaff;
+}
+.archive-badge {
+  font: 800 10.5px/1.2 var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
+  padding: 3px 7px; background: var(--amber); color: #05060a; border: 1px solid #ffffff; white-space: nowrap;
+}
+.archive-cta {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; min-height: 36px;
+  font: 800 11.5px/1.2 var(--mono); background: var(--lime); color: #05060a;
+  border: 1px solid #ffffff; box-shadow: 2px 2px 0 var(--cyan); white-space: nowrap;
+}
+.archive-cta:hover { background: #e8ff7a; color: #05060a; text-decoration: none; }
 
 main {
   max-width: 1220px;
@@ -144,8 +163,8 @@ main {
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65); overflow: hidden;
 }
 .os-shell::before, .os-shell::after {
-  content: ""; position: absolute; top: 34px; bottom: 0; width: 8px; z-index: 2; pointer-events: none;
-  background: repeating-conic-gradient(var(--pink) 0% 25%, #ffffff 0% 50%) 0 0/8px 8px;
+  content: ""; position: absolute; top: 34px; bottom: 0; width: 4px; z-index: 2; pointer-events: none;
+  background: repeating-conic-gradient(var(--pink) 0% 25%, #ffffff 0% 50%) 0 0/4px 4px;
   opacity: 0.92;
 }
 .os-shell::before { left: 0; border-right: 1px solid var(--bg); }
@@ -186,6 +205,7 @@ main {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   margin-bottom: 10px;
 }
+.hero-top > div { min-width: 0; }
 .eyebrow {
   font: 800 10.5px/1.3 var(--mono); letter-spacing: 0.09em; text-transform: uppercase;
   color: var(--pink); margin-bottom: 3px;
@@ -485,8 +505,8 @@ pre.cli {
   .shell-inner { padding: 12px 13px 15px; }
 }
 @media (max-width: 640px) {
-  .top-nav { padding: 8px 12px; }
-  .nav-pill { padding: 4px 8px; font-size: 11px; }
+  .topbar { padding: 8px 12px; }
+  .suite-pill { padding: 4px 8px; font-size: 11px; }
   main { padding: 10px 10px 32px; }
   .win-title .dim { display: none; }
   .hero-logo { width: 42px; height: 42px; }
@@ -543,35 +563,43 @@ pre.cli {
 </head>
 <body>
 <div class="topbar-wrap">
-  <nav class="top-nav" aria-label="Portfolio navigation">
-    <div class="brand">
+  <nav class="topbar" aria-label="Portfolio navigation">
+    <span class="brand-tag">
       <span class="brand-sq" aria-hidden="true">✦</span>
       <span>*typesafe logo finder</span>
-      <span class="brand-ver nowrap">jev-1.14.0</span>
-    </div>
-    <div class="nav-links">
-      <a class="nav-pill" href="./index.html">Interactive Showcase</a>
-      <a class="nav-pill" href="./nightmix.html">Interactive Walkthrough</a>
-      <a class="nav-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
-      <a class="nav-pill is-active" href="./intent.html" aria-current="page">Spatial <span class="nowrap">--where</span></a>
-      <a class="nav-pill is-code" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
-      <a class="nav-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main) ↗</a>
+      <span class="ver nowrap">jev-1.14.0</span>
+    </span>
+    <div class="suite-nav">
+      <a class="suite-pill" href="./">Live Showcase</a>
+      <a class="suite-pill" href="./walkthrough.html">Video Status</a>
+      <a class="suite-pill" href="./challenge.html">48-Board Blind Exam</a>
+      <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
+      <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
   </nav>
 </div>
 
 <main style="--ratio:3342/941">
+  <aside class="archive-banner" aria-label="Archived Demo Notice">
+    <div class="archive-banner-copy">
+      <span class="archive-badge">ARCHIVED DEMO</span>
+      <strong>Archived <code>--where</code> Spatial Tie-Break Demo</strong>
+      <span>Built before the full Arrangement Mode + 4-Primitive <code>--find</code> architecture shipped.</span>
+    </div>
+    <a class="archive-cta" href="./">Open Live Showcase →</a>
+  </aside>
+
   <div class="os-cascade">
     <div class="os-shell">
       <div class="win-titlebar">
-        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> tools/intent_demo.py <span class="dim">// --mode rank --where · jev-1.14.0 · 3342×941 · 2.20 PX TIE</span></span>
+        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> tools/intent_demo.py <span class="dim">// ARCHIVED --where TIE-BREAK · jev-1.14.0 · 3342×941 · 2.20 PX TIE</span></span>
         <span class="win-ctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
       </div>
 
       <div class="shell-inner">
         <header class="hero-top">
           <div>
-            <div class="eyebrow"><span class="sp">✦</span> JEV-1.14.0 // NATURAL-LANGUAGE TIE-BREAK &amp; ABSTENTION</div>
+            <div class="eyebrow"><span class="sp">✦</span> ARCHIVED DEMO // SPATIAL TIE-BREAK (--where)</div>
             <h1>Same pixels. Which copy?</h1>
             <p class="hero-lead">
               Put two exact clones of the same logo on a <code>3342×941</code> board and pixel math hits a dead <strong>2.20 px</strong> / <strong>0.81 vs 0.81</strong> tie. Pass plain English via <code>--where</code> and Jev scores visual match <em>and</em> your hint in <strong>1 single request</strong> — picking the exact copy you meant, or cleanly refusing to guess (<code>exit 2</code>).
@@ -613,11 +641,11 @@ pre.cli {
                 <span class="toggle-sub">0.81 / 0.81 visual tie · Abstained (exit 2)</span>
               </label>
               <label class="toggle-pill" for="opt-left" data-mode="left">
-                <span class="toggle-title"><span>“only the left copy”</span><span class="kbd-chip">2</span></span>
+                <span class="toggle-title"><span>Left-side hint (<code>--where left</code>)</span><span class="kbd-chip">2</span></span>
                 <span class="toggle-sub">Left 0.58 vs Right 0.05 · Found (1186, 614)</span>
               </label>
               <label class="toggle-pill" for="opt-right" data-mode="right">
-                <span class="toggle-title"><span>“in the right half of the board”</span><span class="kbd-chip">3</span></span>
+                <span class="toggle-title"><span>Right-side hint (<code>--where right</code>)</span><span class="kbd-chip">3</span></span>
                 <span class="toggle-sub">Left 0.03 vs Right 0.84 · Found (2857, 614)</span>
               </label>
             </div>
@@ -674,7 +702,7 @@ pre.cli {
             </section>
 
             <!-- VIEW 2: LEFT COPY (example/left.json) -->
-            <section class="view-panel" data-view="left" aria-label="Only the left copy selected">
+            <section class="view-panel" data-view="left" aria-label="Left copy selected">
               <div class="map" role="img" aria-label="Doubled 3342 by 941 board with match selected at 1186, 614">
                 <div class="board-divider" aria-hidden="true"></div>
                 <span class="half-tag left">LEFT HALF · loc 0.58 ✓</span>
@@ -724,7 +752,7 @@ pre.cli {
             </section>
 
             <!-- VIEW 3: RIGHT COPY (example/right.json) -->
-            <section class="view-panel" data-view="right" aria-label="In the right half of the board selected">
+            <section class="view-panel" data-view="right" aria-label="Right copy selected">
               <div class="map" role="img" aria-label="Doubled 3342 by 941 board with match selected at 2857, 614">
                 <div class="board-divider" aria-hidden="true"></div>
                 <span class="half-tag left">LEFT HALF · loc 0.03 ✗</span>
@@ -855,7 +883,7 @@ pre.cli {
               <td data-label="Verified Outcome">Breaks <code>0.81/0.81</code> tie on <code>2.20 px</code> copies: left <code>0.58/0.05</code> vs right <code>0.03/0.84</code> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/left.json" target="_blank" rel="noopener noreferrer">left.json</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/right.json" target="_blank" rel="noopener noreferrer">right.json</a></td>
             </tr>
             <tr>
-              <td><strong><code>--mode hybrid</code> (4× Latin-square)</strong><br><small style="color:var(--muted)">Single <code>1671×941</code> board · 4 parallel grids</small></td>
+              <td><strong><code>--mode hybrid</code> (4-grid rotation)</strong><br><small style="color:var(--muted)">Single <code>1671×941</code> board · 4 parallel grids</small></td>
               <td class="num" data-label="Calls / Waves">4 / 1</td>
               <td class="num" data-label="Wall Time">415.0 ms <small>(521.7 ms med)</small></td>
               <td class="num" data-label="Tokens / Cost">5,720 tok <small>($0.000240)</small></td>
@@ -877,10 +905,10 @@ pre.cli {
     </div>
   </section>
 
-  <!-- FIRST-CLASS ABSTENTION & RADICAL HONESTY -->
+  <!-- CLEAN ABSTENTION & PUBLISHED MISSES -->
   <section class="section-card">
     <div class="sec-bar">
-      <h2>03 // First-Class Abstention &amp; Radical Honesty</h2>
+      <h2>03 // Clean Abstention &amp; Published Misses</h2>
       <span class="sec-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span>
     </div>
     <div class="sec-body">
@@ -907,8 +935,8 @@ pre.cli {
       <div class="cta-row">
         <a class="btn-link primary" href="./challenge.html">Inspect 48-Board Blind Exam (32/48 vs 47/48) →</a>
         <a class="btn-link rose" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">Round 2 Audit (RESEARCH.md) ↗</a>
-        <a class="btn-link" href="./nightmix.html">Watch 60 FPS Walkthrough →</a>
-        <a class="btn-link" href="./index.html">Open Interactive Showcase →</a>
+        <a class="btn-link" href="./walkthrough.html">Video Status →</a>
+        <a class="btn-link" href="./">Open Live Showcase →</a>
       </div>
 
       <pre class="cli"># Zero-key offline replay of these exact recordings (Python 3.10+):
@@ -916,7 +944,7 @@ python tools/intent_demo.py
 python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/left.json replay.html
 
 # Run live --where tie-break OR reference-free --find (requires TYPESAFE_API_KEY):
-python finder.py pair.png assets/typesafeLogo.png --mode rank --where "only the left copy"
+python finder.py pair.png assets/typesafeLogo.png --mode rank --where "left side of the board"
 python finder.py crowd.jpg --find "tiny person in a red-and-white striped shirt and red knit beanie"</pre>
     </div>
   </section>
@@ -924,15 +952,13 @@ python finder.py crowd.jpg --find "tiny person in a red-and-white striped shirt 
   <!-- CROSS-SITE FOOTER -->
   <footer class="site-footer">
     <div>
-      <strong>*typesafe logo finder</strong> · <span class="nowrap">jev-1.14.0</span> · Recorded <code>--mode rank --where</code> runs on <code>3342×941</code> board · Zero CDN
+      <strong>*typesafe logo finder</strong> · <span class="nowrap">jev-1.14.0</span> · Archived <code>--mode rank --where</code> demo on <code>3342×941</code> board · Zero CDN
     </div>
     <div class="footer-links">
-      <a href="./index.html">Interactive Showcase</a>
-      <a href="./nightmix.html">Interactive Walkthrough</a>
-      <a href="./intent.html">Spatial --where Demo</a>
-      <a href="./challenge.html">Round 1 Offline (32/48)</a>
+      <a href="./">Live Showcase</a>
+      <a href="./walkthrough.html">Video Status</a>
+      <a href="./challenge.html">48-Board Blind Exam</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
-      <a href="./walkthrough.mp4">35.5s MP4</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/</a>
@@ -951,8 +977,8 @@ python finder.py crowd.jpg --find "tiny person in a red-and-white striped shirt 
   const hint = document.getElementById("live-status-hint");
   const statusCopy = {
     default: "Active: Default (no --where) — 0.81 / 0.81 tie across 2.20 px twins → abstained (exit 2).",
-    left: "Active: --where \"only the left copy\" — Left 0.58 vs Right 0.05 → Found (1186, 614) in 1 call (386.7 ms, 3,521 tok).",
-    right: "Active: --where \"in the right half of the board\" — Left 0.03 vs Right 0.84 → Found (2857, 614) in 1 call (411.8 ms, 3,524 tok)."
+    left: "Active: Left-side --where hint — Left 0.58 vs Right 0.05 → Found (1186, 614) in 1 call (386.7 ms, 3,521 tok).",
+    right: "Active: Right-side --where hint — Left 0.03 vs Right 0.84 → Found (2857, 614) in 1 call (411.8 ms, 3,524 tok)."
   };
 
   function selectMode(mode) {

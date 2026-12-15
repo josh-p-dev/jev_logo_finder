@@ -3,20 +3,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
-<title>48-Board Blind Exam (Round 1 32/48 vs Jev 1.14.0 47/48) · *typesafe logo finder</title>
+<title>48-Board Blind Exam (32/48 Old CV vs Jev 1.14.0 47/48) · *typesafe logo finder</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/challenge.html">
-<meta name="description" content="Inspect all 48 unseen Round 1 blind exam boards (32/48 offline local CV) side by side with Round 2 live TypeSafe Jev (jev-1.14.0) results (47/48, 0 false alarms).">
+<meta name="description" content="Explore all 48 interactive offline blind exam boards: standard pixel matching scores 32/48 with 14 false alarms, while TypeSafe Jev (jev-1.14.0) clears 47/48 with zero false alarms.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="*typesafe logo finder">
-<meta property="og:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev 1.14.0 47/48">
-<meta property="og:description" content="Inspect all 48 Round 1 offline baseline boards alongside Round 2 live Jev 1.14.0 rank results (47/48, 0 FA vs 26/48 wide NCC), decoy veto (6/8 -> 0.11), and causal mask deletion (0.85 -> 0.04).">
+<meta property="og:title" content="48-Board Blind Exam · Old CV 32/48 vs Jev 1.14.0 47/48">
+<meta property="og:description" content="Explore all 48 interactive offline boards side by side with Jev 1.14.0 Blind Round 2 results (47/48 clean boards, 0 false alarms).">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/challenge.html">
-<meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev 1.14.0 47/48">
-<meta name="twitter:description" content="Round 1 offline control (32/48) vs Round 2 Jev 1.14.0 (47/48, 0 FA), decoy veto (0.11), and single-request shared-state packing.">
-<meta name="twitter:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="48-Board Blind Exam · Old CV 32/48 vs Jev 1.14.0 47/48">
+<meta name="twitter:description" content="Explore all 48 interactive offline boards: old CV (32/48, 14 false alarms) vs Jev 1.14.0 (47/48, 0 false alarms).">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 :root{
@@ -112,8 +110,8 @@ main{max-width:1260px;margin:0 auto;padding:12px 18px 36px}
   box-shadow:0 16px 40px rgba(0,0,0,.65);overflow:hidden;
 }
 .os-window::before,.os-window::after{
-  content:"";position:absolute;top:32px;bottom:0;width:8px;z-index:2;pointer-events:none;
-  background:repeating-conic-gradient(var(--pink) 0% 25%, var(--white) 0% 50%) 0 0/8px 8px;
+  content:"";position:absolute;top:32px;bottom:0;width:4px;z-index:2;pointer-events:none;
+  background:repeating-conic-gradient(var(--pink) 0% 25%, var(--white) 0% 50%) 0 0/4px 4px;
   opacity:.92;
 }
 .os-window::before{left:0;border-right:1px solid var(--bg)}
@@ -173,7 +171,7 @@ main{max-width:1260px;margin:0 auto;padding:12px 18px 36px}
   background:#060811;border:1px solid var(--line);padding:8px 11px;
 }
 .sbar-item{display:flex;flex-direction:column;gap:4px;min-width:0}
-.sbar-hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font:700 11px/1.2 var(--mono)}
+.sbar-hd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 8px;font:700 11px/1.2 var(--mono)}
 .sbar-hd span{color:var(--muted)}
 .sbar-hd b.cv{color:var(--pink)}
 .sbar-hd b.jev{color:var(--lime)}
@@ -303,7 +301,7 @@ dd{margin:0;text-align:right;color:var(--white)}
 }
 .panel-ctl b.x{background:var(--pink);border-color:var(--white);color:var(--white)}
 .panel-inner{padding:11px 13px}
-.panel-sub{display:block;font:600 11px/1.3 var(--mono);color:var(--muted);margin-bottom:8px}
+.panel-sub{display:block;font:600 11px/1.3 var(--mono);color:var(--muted);margin-bottom:8px;overflow-wrap:anywhere}
 .table-wrap{overflow-x:auto;max-width:100%;border:1px solid var(--line)}
 table{width:100%;border-collapse:collapse;font-size:12px}
 th,td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
@@ -317,7 +315,7 @@ tr.row-win b{color:var(--lime)}
 tr.row-ablation td{background:rgba(255,184,0,.07)}
 .miss-box{
   margin-top:10px;padding:10px 12px;background:#060811;
-  border:1px solid var(--line);border-left:3px solid var(--pink);font-size:12px;color:#d6e0f5;
+  border:1px solid var(--line);border-left:3px solid var(--pink);font-size:12px;color:#d6e0f5;overflow-wrap:anywhere;
 }
 .miss-box strong{color:var(--white)}
 .miss-box p{margin-top:4px;color:var(--muted)}
@@ -342,6 +340,7 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
   .os-window::before,.os-window::after{width:4px;background-size:4px 4px}
   .win-body{padding:10px 12px 14px}
   .grid{display:flex;flex-direction:column;gap:12px}
+  figure,.side-card{width:100%;max-width:100%;min-width:0}
   .query{order:-1}
   .refset button{flex-direction:row;justify-content:space-evenly;padding:5px}
   .refset img{width:min(14vw,64px)}
@@ -396,11 +395,11 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
   <nav class="topbar" aria-label="Portfolio Navigation">
     <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver nowrap">jev-1.14.0</span></span>
     <div class="suite-nav">
-      <a class="suite-pill" href="./index.html">Interactive Showcase</a>
-      <a class="suite-pill" href="./nightmix.html">Interactive Walkthrough</a>
-      <a class="suite-pill active" href="./challenge.html" aria-current="page">Round 1 Offline (32/48)</a>
+      <a class="suite-pill" href="./">Live Showcase</a>
+      <a class="suite-pill" href="./walkthrough.html">Video Status</a>
+      <a class="suite-pill active" href="./challenge.html" aria-current="page">48-Board Blind Exam</a>
       <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
-      <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main) ↗</a>
+      <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
   </nav>
 </div>
@@ -416,24 +415,24 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
   <div class="win-body">
     <header class="exam-hero" aria-label="Blind exam headline comparison">
       <div class="hero-top">
-        <h1>Classical CV stalls at 32/48. Jev 1.14.0 clears 47/48 (0 false alarms).</h1>
+        <h1>Old pixel matching gets 32/48 boards right. Jev 1.14.0 clears 47/48 with zero false alarms.</h1>
         <a class="hero-miss-link" href="#replay-miss">Inspect the 1 miss &darr;</a>
       </div>
       <p class="hero-subline">
-        Every test board hides <strong>2 real marks and 1 blank decoy query</strong> in a crowd of lookalikes. Browse all 48 Round 1 boards below to see where fixed pixel cutoffs trip up (<code>14</code> false alarms), then see Jev <code>1.14.0</code> clear <strong>47/48 with zero false alarms</strong> in Round 2 (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/README.md</a>).
+        Each crowded board hides <strong>two real symbols and asks about one decoy that isn't there at all</strong>. Click through all 48 offline boards below to see standard pixel matching get fooled into 14 false alarms (32/48 passing), while Jev <code>1.14.0</code> finds the hidden targets and refuses every decoy to pass <strong>47/48 boards</strong> (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">exam rules</a>).
       </p>
-      <div class="score-bar-strip" aria-label="Round 1 offline CV vs Round 2 Jev 1.14.0 comparison">
+      <div class="score-bar-strip" aria-label="Old pixel matching vs Jev 1.14.0 comparison">
         <div class="sbar-item">
-          <div class="sbar-hd"><span>ROUND 1 OFFLINE CV (LOADED BELOW)</span><b class="cv">32/48 · 14/48 FA</b></div>
+          <div class="sbar-hd"><span>OLD PIXEL MATCHING (LOADED BELOW)</span><b class="cv">32/48 · 14 false alarms</b></div>
           <div class="sbar-track"><div class="sbar-fill-cv"></div></div>
         </div>
         <div class="sbar-item">
-          <div class="sbar-hd"><span>ROUND 2 LIVE JEV --mode rank (144 QUERIES)</span><b class="jev">47/48 · 0 FA (+21 vs wide NCC)</b></div>
+          <div class="sbar-hd"><span>JEV 1.14.0 BLIND ROUND 2 (144 QUERIES)</span><b class="jev">47/48 · 0 false alarms (+21 vs wide)</b></div>
           <div class="sbar-track"><div class="sbar-fill-jev"></div></div>
         </div>
         <div class="sbar-meta">
-          <strong>2 present + 1 absent</strong> / board<br>
-          1 req/query · ~$0.02047 total
+          <strong>2 hidden + 1 absent</strong> / board<br>
+          144 calls · ~$0.02047 total
         </div>
       </div>
     </header>
@@ -612,12 +611,11 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
 <footer class="site-foot">
   <div><b>*typesafe logo finder</b> · <code>jev-1.14.0</code> · <code>TypeSafe-Danger-Zone-Images: true</code> · zero-CDN offline receipts</div>
   <div class="site-foot-links">
-    <a href="./index.html">Interactive Showcase</a>
-    <a href="./nightmix.html">Interactive Walkthrough</a>
-    <a href="./intent.html">Spatial --where Demo</a>
+    <a href="./">Live Showcase</a>
+    <a href="./walkthrough.html">Video Status</a>
+    <a href="./intent.html">Archived --where Demo</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main)</a>
-    <a href="./walkthrough.mp4">35.5s MP4</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/</a>
     <a href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>

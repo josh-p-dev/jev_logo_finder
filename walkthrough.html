@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
+<title>Video Status · Under Construction — *typesafe logo finder (jev-1.14.0)</title>
+<link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">
+<meta name="description" content="New showcase video incoming for *typesafe logo finder on TypeSafe AI Jev (jev-1.14.0). Day 1 video is deprecated; explore the Live Showcase in your browser or download v1.0.0.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">
+<meta property="og:title" content="Video Status · Under Construction — *typesafe logo finder (jev-1.14.0)">
+<meta property="og:description" content="New showcase video incoming. Day 1 clip is retired; try the Live Toys Showcase, 4-Primitive Jev 1.14.0, 60 FPS Arrangement Mode, and native Rust jev_fast.">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Video Status · Under Construction — *typesafe logo finder">
+<meta name="twitter:description" content="New showcase video incoming for *typesafe logo finder (jev-1.14.0). Play the Live Toys Showcase in your browser now.">
+<style>
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  color-scheme:dark;
+  --bg:#05060a;
+  --panel:#090b12;
+  --panel-alt:#0d101b;
+  --chrome:#131728;
+  --pink:#ff1e8a;
+  --cyan:#00f0ff;
+  --lime:#ccff00;
+  --yellow:#ffe600;
+  --white:#ffffff;
+  --text:#f2f6ff;
+  --muted:#9aa7c4;
+  --line:#2b334f;
+  --mono:'JetBrains Mono','Cascadia Mono',ui-monospace,SFMono-Regular,Consolas,monospace;
+  --sans:'Space Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,Arial,sans-serif;
+}
+html,body{margin:0;padding:0;overflow-x:hidden;background:var(--bg);color:var(--text);font-family:var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body{
+  min-height:100svh;
+  background-color:var(--bg);
+  background-image:
+    radial-gradient(ellipse 55% 40% at 14% 0%, rgba(255,30,138,.15), transparent 62%),
+    radial-gradient(ellipse 50% 42% at 88% 8%, rgba(0,240,255,.11), transparent 60%),
+    radial-gradient(rgba(255,255,255,.075) 1px, transparent 1px);
+  background-size:100% 100%, 100% 100%, 20px 20px;
+}
+a{color:var(--cyan);text-decoration:none}
+a:hover{text-decoration:underline;color:var(--white)}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--white);outline-offset:2px}
+code{font-family:var(--mono);font-size:.9em;color:var(--cyan);font-weight:700}
+.nowrap{white-space:nowrap}
+
+/* Unified 5-Item Top Navigation */
+.topbar-wrap{
+  position:relative;z-index:3;
+  background:rgba(8,10,18,.96);
+  border-bottom:1px solid var(--line);
+}
+.topbar-wrap::after{
+  content:"";display:block;height:2px;
+  background:linear-gradient(90deg,var(--cyan) 0%,var(--pink) 46%,var(--yellow) 76%,var(--lime) 100%);
+}
+.topbar{
+  max-width:1180px;margin:0 auto;padding:8px 18px;
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;
+}
+.brand-tag{
+  display:inline-flex;align-items:center;gap:8px;
+  font:800 12px/1.2 var(--mono);letter-spacing:.05em;color:var(--white);
+}
+.brand-sq{
+  display:inline-grid;place-items:center;width:18px;height:18px;
+  background:var(--pink);border:1px solid var(--white);color:#05060a;font-size:11px;font-weight:900;flex:0 0 auto;
+}
+.brand-tag .ver{
+  color:var(--lime);border:1px solid rgba(204,255,0,.48);background:rgba(204,255,0,.1);
+  padding:2px 6px;font-size:11px;white-space:nowrap;
+}
+.suite-nav{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.suite-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:5px 10px;border:1px solid var(--line);background:var(--panel);
+  color:#e4ecff;text-decoration:none;font:700 11.5px/1.2 var(--mono);white-space:nowrap;
+  transition:border-color .12s,background .12s,color .12s;
+}
+.suite-pill:hover{border-color:var(--cyan);color:var(--white);text-decoration:none;background:#10172b}
+.suite-pill.active{
+  border-color:var(--white);background:var(--pink);color:var(--white);
+  box-shadow:2px 2px 0 var(--cyan);
+}
+.suite-pill.cta{border-color:var(--lime);background:rgba(204,255,0,.11);color:var(--lime)}
+.suite-pill.cta:hover{background:var(--lime);color:#05060a}
+
+/* Main Cascading '07 OS Window Shell */
+.shell-outer{position:relative;max-width:1180px;margin:16px auto 28px;padding:0 18px}
+.os-cascade{position:relative;isolation:isolate}
+.os-cascade::before,.os-cascade::after{content:"";position:absolute;inset:0;pointer-events:none}
+.os-cascade::before{transform:translate(8px,-7px);z-index:-2;background:#070811;border:1px solid rgba(0,240,255,.32)}
+.os-cascade::after{transform:translate(4px,-3px);z-index:-1;background:#0a0a16;border:1px solid rgba(255,30,138,.55)}
+.os-window{
+  position:relative;background:var(--panel);border:1px solid var(--white);
+  box-shadow:0 18px 46px rgba(0,0,0,.65);overflow:hidden;
+}
+.os-window::before,.os-window::after{
+  content:"";position:absolute;top:34px;bottom:0;width:4px;z-index:2;pointer-events:none;
+  background:repeating-conic-gradient(var(--pink) 0% 25%, var(--white) 0% 50%) 0 0/4px 4px;
+  opacity:.92;
+}
+.os-window::before{left:0;border-right:1px solid var(--bg)}
+.os-window::after{right:0;border-left:1px solid var(--bg)}
+
+.win-titlebar{
+  position:relative;z-index:3;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:6px 12px;min-height:34px;
+  background:
+    repeating-linear-gradient(-45deg,rgba(255,30,138,.28) 0 6px,rgba(12,15,28,.88) 6px 12px),
+    linear-gradient(90deg,#2a0922 0%,#0b0f1e 65%,#0a1924 100%);
+  border-bottom:1px solid var(--white);
+}
+.win-titlebar::after{
+  content:"";position:absolute;left:0;right:0;bottom:-3px;height:2px;
+  background:linear-gradient(90deg,var(--pink) 0%,var(--yellow) 45%,var(--lime) 72%,var(--cyan) 100%);
+}
+.win-title{
+  display:inline-flex;align-items:center;gap:8px;min-width:0;
+  font:800 11.5px/1.2 var(--mono);letter-spacing:.07em;color:var(--white);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.win-dot{width:11px;height:11px;background:var(--yellow);border:1.5px solid var(--white);flex:0 0 auto}
+.win-title .dim{color:#c9d6f4;font-weight:600}
+.win-ctls{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto}
+.win-ctls span{
+  display:inline-grid;place-items:center;width:19px;height:19px;
+  border:1px solid var(--white);background:#070912;color:var(--white);
+  font:800 11px/1 var(--mono);user-select:none;
+}
+.win-ctls span.x{background:var(--pink)}
+
+main{position:relative;z-index:1;padding:18px 22px 22px}
+
+/* Construction Hazard Banner */
+.hazard-tape{
+  height:8px;width:100%;margin-bottom:12px;border:1px solid var(--white);
+  background:repeating-linear-gradient(-45deg,var(--yellow) 0 10px,#070912 10px 20px);
+}
+.status-strip{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;
+  margin-bottom:12px;padding:8px 12px;
+  background:#070a13;border:1px solid var(--yellow);border-left:4px solid var(--yellow);
+}
+.status-badge{
+  display:inline-flex;align-items:center;gap:6px;
+  font:800 11.5px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--yellow);
+}
+.status-tag{
+  font:800 10.5px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;
+  color:#05060a;background:var(--pink);border:1px solid var(--white);padding:3px 7px;white-space:nowrap;
+}
+
+h1{
+  margin:0 0 10px;
+  font:900 clamp(26px,4vw,44px)/1.02 var(--sans);
+  letter-spacing:-.035em;color:var(--white);
+  text-shadow:-2px 0 var(--pink), 2px 0 var(--cyan);
+}
+.lead{
+  margin:0 0 14px;max-width:78ch;
+  font-size:15px;line-height:1.52;color:#e0e9ff;
+}
+.lead strong{color:var(--white)}
+
+.cta-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 16px}
+.btn-cta{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:44px;padding:10px 16px;
+  font:800 13px/1.2 var(--mono);letter-spacing:.03em;text-decoration:none;
+  background:var(--lime);color:#05060a;border:1px solid var(--white);
+  box-shadow:4px 4px 0 var(--pink);
+  transition:transform .08s,background .12s;
+}
+.btn-cta:hover{background:#e7ff75;color:#05060a;text-decoration:none}
+.btn-cta:active{transform:translateY(1px)}
+.btn-sec{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:44px;padding:10px 14px;
+  font:800 12.5px/1.2 var(--mono);text-decoration:none;
+  background:#0a0e1b;color:var(--cyan);border:1px solid var(--cyan);
+  box-shadow:3px 3px 0 #000;
+  transition:background .12s,color .12s;
+}
+.btn-sec:hover{background:var(--cyan);color:#05060a;text-decoration:none}
+.btn-ghost{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:44px;padding:10px 14px;
+  font:700 12px/1.2 var(--mono);text-decoration:none;
+  background:#070a13;color:#dbe4f7;border:1px solid var(--line);
+}
+.btn-ghost:hover{border-color:var(--white);color:var(--white);text-decoration:none}
+
+.glitch-rail{position:relative;height:16px;margin:14px 0 12px;display:flex;align-items:center;gap:8px}
+.glitch-rail::before,.glitch-rail::after{content:"";flex:1 1 auto;height:2px}
+.glitch-rail::before{background:linear-gradient(90deg,var(--cyan),var(--pink))}
+.glitch-rail::after{background:linear-gradient(90deg,var(--lime),var(--cyan))}
+.rail-badge{display:inline-flex;align-items:center;gap:6px;font:800 10.5px/1 var(--mono);letter-spacing:.08em;color:var(--white);white-space:nowrap}
+.rail-check{
+  display:inline-block;width:20px;height:8px;border:1px solid var(--white);
+  background:repeating-conic-gradient(var(--pink) 0% 25%,var(--white) 0% 50%) 0 0/4px 4px;
+}
+
+.section-hd{
+  margin:0 0 10px;
+  font:800 13px/1.25 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--cyan);
+}
+.build-list{
+  list-style:none;margin:0;padding:0;display:grid;gap:8px;
+}
+.build-item{
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;align-items:start;
+  padding:10px 12px;background:#070a13;border:1px solid var(--line);border-left:3px solid var(--cyan);
+  box-shadow:3px 3px 0 #000;
+}
+.build-item.b-lime{border-left-color:var(--lime)}
+.build-item.b-pink{border-left-color:var(--pink)}
+.build-item.b-yellow{border-left-color:var(--yellow)}
+.build-num{
+  font:800 11px/1.2 var(--mono);color:#05060a;background:var(--cyan);
+  border:1px solid var(--white);padding:3px 6px;white-space:nowrap;
+}
+.build-item.b-lime .build-num{background:var(--lime)}
+.build-item.b-pink .build-num{background:var(--pink);color:var(--white)}
+.build-item.b-yellow .build-num{background:var(--yellow)}
+.build-copy{min-width:0;font-size:13.5px;line-height:1.45;color:#dbe4f7}
+.build-copy strong{color:var(--white);display:block;margin-bottom:2px}
+
+/* Collapsed Day 1 Archive Video */
+.archive-details{
+  margin-top:16px;background:#060811;border:1px solid var(--line);
+}
+.archive-details summary{
+  cursor:pointer;padding:10px 12px;
+  font:700 12px/1.35 var(--mono);color:var(--muted);
+  list-style-position:inside;
+}
+.archive-details summary:hover{color:var(--white);background:#0c1020}
+.archive-details[open] summary{border-bottom:1px solid var(--line);color:var(--yellow)}
+.archive-body{padding:12px;display:grid;gap:10px}
+.archive-note{margin:0;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.archive-video{
+  display:block;width:100%;max-width:400px;height:auto;
+  border:1px solid var(--white);background:#040509;box-shadow:4px 4px 0 var(--pink);
+}
+
+/* PhD Math & Receipts Footer */
+.receipts-footer{
+  max-width:1180px;margin:0 auto 32px;padding:0 18px;
+}
+.receipts-card{
+  background:var(--panel);border:1px solid var(--line);box-shadow:4px 4px 0 #000;
+}
+.receipts-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 12px;background:var(--chrome);border-bottom:1px solid var(--line);
+}
+.receipts-bar h2{
+  margin:0;font:800 11.5px/1.2 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--lime);
+}
+.r-ctl{display:inline-flex;gap:3px}
+.r-ctl b{
+  display:inline-grid;place-items:center;width:14px;height:14px;
+  border:1px solid #56638b;background:#070912;font:700 9px/1 var(--mono);color:var(--muted);
+}
+.r-ctl b.x{background:var(--pink);border-color:var(--white);color:var(--white)}
+.receipts-body{
+  padding:12px 14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 18px;
+}
+.receipts-desc{margin:0;font-size:12.5px;color:#d6e0f5}
+.receipts-links{display:flex;flex-wrap:wrap;gap:6px}
+.receipt-link{
+  display:inline-flex;align-items:center;padding:4px 9px;
+  border:1px solid var(--line);background:#070a13;color:var(--cyan);
+  font:700 11.5px/1.2 var(--mono);
+}
+.receipt-link:hover{border-color:var(--cyan);background:#10172b;color:var(--white);text-decoration:none}
+
+@media(max-width:720px){
+  .topbar{padding:8px 12px}
+  .shell-outer,.receipts-footer{padding:0 10px}
+  .os-cascade::before,.os-cascade::after{display:none}
+  main{padding:14px 12px 16px}
+  .win-title .dim{display:none}
+  .suite-pill{padding:5px 8px;font-size:11px}
+  .build-item{grid-template-columns:1fr;gap:6px}
+  .build-num{justify-self:start}
+  .btn-cta,.btn-sec,.btn-ghost{width:100%}
+}
+</style>
+</head>
+<body>
+<div class="topbar-wrap">
+  <nav class="topbar" aria-label="Portfolio Navigation">
+    <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver nowrap">jev-1.14.0</span></span>
+    <div class="suite-nav">
+      <a class="suite-pill" href="./">Live Showcase</a>
+      <a class="suite-pill active" href="./walkthrough.html" aria-current="page">Video Status</a>
+      <a class="suite-pill" href="./challenge.html">48-Board Blind Exam</a>
+      <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
+      <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </div>
+  </nav>
+</div>
+
+<div class="shell-outer">
+  <div class="os-cascade">
+    <div class="os-window">
+      <div class="win-titlebar">
+        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> walkthrough.status <span class="dim">// UNDER CONSTRUCTION · NEW SHOWCASE VIDEO INCOMING</span></span>
+        <span class="win-ctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
+      </div>
+
+      <main>
+        <div class="hazard-tape" aria-hidden="true"></div>
+        <div class="status-strip">
+          <span class="status-badge">⚠ UNDER CONSTRUCTION // NEW SHOWCASE VIDEO INCOMING</span>
+          <span class="status-tag">DAY 1 VIDEO DEPRECATED</span>
+        </div>
+
+        <h1>NEW SHOWCASE VIDEO INCOMING</h1>
+        <p class="lead">
+          We retired the old Day 1 video because the project outgrew it fast. The original clip only showed single-logo matching—long before text-only multi-category <code>--find --all</code>, the 60 FPS Arrangement Mode studio, and native Rust speedups landed. While the new showcase video is being cut, you can test the entire finished system interactively right in your browser.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn-cta" href="./">Play the Live Toys Showcase in Your Browser Now →</a>
+          <a class="btn-sec" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0 ↗</a>
+          <a class="btn-ghost" href="./challenge.html">Inspect 48-Board Blind Exam →</a>
+        </div>
+
+        <div class="glitch-rail" aria-hidden="true">
+          <span class="rail-badge"><span class="rail-check"></span> BUILT SINCE DAY 1 <span class="rail-check"></span></span>
+        </div>
+
+        <h2 class="section-hd">Everything Built Since the Retired Day 1 Clip</h2>
+        <ul class="build-list">
+          <li class="build-item b-lime">
+            <span class="build-num">01</span>
+            <div class="build-copy">
+              <strong>4-Primitive Jev 1.14.0 Verification (<code>7/7</code>, zero false positives on Toys spread)</strong>
+              Pairs counterfactual <code>noul</code> erase checks, <code>choice</code> exact-vs-decoy discrimination, <code>score</code> 0–3 match grading, and tight <code>box</code> localization so lookalikes get filtered out instead of guessed.
+            </div>
+          </li>
+          <li class="build-item">
+            <span class="build-num">02</span>
+            <div class="build-copy">
+              <strong>Comma Multi-Category <code>--find</code> + <code>--all</code> Batching (<code>1 Call / multi-target</code>)</strong>
+              Skip the reference PNG and pass comma-separated plain-English descriptions in one run, finding every instance across categories with clean absent veto when a target isn't there.
+            </div>
+          </li>
+          <li class="build-item b-pink">
+            <span class="build-num">03</span>
+            <div class="build-copy">
+              <strong>60 FPS Tight Isolated Arrangement Mode + Whip-Snap Navigation (<code>[I]</code> + <code>[←]/[→]</code>)</strong>
+              Hit <code>[I]</code> to isolate detections by category into tight side-by-side cards, then step smoothly between hits across the scene with <code>[←]</code> / <code>[→]</code> at locked 60 FPS.
+            </div>
+          </li>
+          <li class="build-item b-yellow">
+            <span class="build-num">04</span>
+            <div class="build-copy">
+              <strong>Zero-Dep Native Rust <code>jev_fast</code> Accelerator (automatic Python fallback)</strong>
+              Standalone Rust kernels with zero external crate dependencies hit <code>77×</code> faster 4K ink layers, <code>23.9×</code> NMS box dedupe, <code>18.6×</code> halftone dithering, and <code>5.6×</code> Sixel encoding—falling back cleanly to Python if uncompiled.
+            </div>
+          </li>
+          <li class="build-item b-lime">
+            <span class="build-num">05</span>
+            <div class="build-copy">
+              <strong>4/4 on Real 8MP 4K Where's Waldo</strong>
+              Locks Waldo at <code>3.4 px</code> center error, resolves Giant Chessboard, recovers occluded <code>36×49 px</code> Odlaw (<code>.88 → 0.09</code> erase drop), and cleanly vetoes an absent shuttle query.
+            </div>
+          </li>
+        </ul>
+
+        <details class="archive-details">
+          <summary>Deprecated Day 1 Archive Clip — superseded by final architecture; for historical reference only</summary>
+          <div class="archive-body">
+            <p class="archive-note">
+              Historical Day 1 recording (does not show 4-primitive verification, comma multi-category <code>--find --all</code>, Arrangement Mode, or Rust <code>jev_fast</code>). Loaded only when you press play.
+            </p>
+            <video class="archive-video" controls preload="none" playsinline src="./walkthrough.mp4" aria-label="Deprecated Day 1 archive clip for historical reference only"></video>
+          </div>
+        </details>
+      </main>
+    </div>
+  </div>
+</div>
+
+<footer class="receipts-footer">
+  <div class="receipts-card">
+    <div class="receipts-bar">
+      <h2>Want the PhD Math &amp; Receipts?</h2>
+      <span class="r-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span>
+    </div>
+    <div class="receipts-body">
+      <p class="receipts-desc">Full benchmark logs, blind-exam protocols, ranking rules, and System One verification scripts on <code>main</code>:</p>
+      <div class="receipts-links">
+        <a class="receipt-link" href="./challenge.html">48-Board Blind Exam</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/README.md</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/ecoc.py" target="_blank" rel="noopener noreferrer">ecoc.py</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_gate.py" target="_blank" rel="noopener noreferrer">jev_gate.py</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_metacog.py" target="_blank" rel="noopener noreferrer">jev_metacog.py</a>
+      </div>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
