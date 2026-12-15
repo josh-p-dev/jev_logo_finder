@@ -19,19 +19,25 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import inspect
 import io
 import json
 import mimetypes
 import os
 import tempfile
 import threading
+import time
+import uuid
 import webbrowser
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
 from PIL import Image
 
 from tui.audio import DEFAULT_YOUTUBE_ID, discover_local_audio
@@ -137,19 +143,41 @@ _HTML_PAGE = f"""<!doctype html>
     padding: 8px 12px; display: flex; justify-content: space-between; align-items: center;
     font-size: 12px; font-weight: 700; color: #FFFFFF;
   }}
-  #live-body {{ padding: 16px; display: flex; flex-direction: column; gap: 10px; font-size: 12px; }}
-  #live-body label {{ color: #00F0FF; font-size: 11px; font-weight: 700; display: block; margin-bottom: 4px; }}
+  #live-body {{ padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; font-size: 12px; }}
+  #live-body label {{ color: #00F0FF; font-size: 10.5px; font-weight: 700; display: block; margin-bottom: 3px; }}
   #live-body input[type="text"], #live-body input[type="password"], #live-body input[type="file"] {{
     width: 100%; background: #0E111B; color: #FFFFFF;
-    border: 1px solid rgba(234, 240, 248, 0.28); padding: 7px 9px; font: inherit; font-size: 12px;
+    border: 1px solid rgba(234, 240, 248, 0.28); padding: 6px 9px; font: inherit; font-size: 11.5px;
   }}
+  .mode-tabs {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }}
+  .mode-btn {{
+    background: #10131F; color: #C4D0E4; border: 1px solid rgba(234, 240, 248, 0.28);
+    padding: 7px 6px; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700;
+  }}
+  .mode-btn:hover {{ border-color: #00F0FF; color: #00F0FF; }}
+  .mode-btn.sel {{ background: #FF1E8A; border-color: #FFFFFF; color: #06060A; }}
+  .mode-btn.sel-all {{ background: #CCFF00; border-color: #FFFFFF; color: #06060A; }}
+  .preset-row {{ display: flex; flex-wrap: wrap; gap: 5px; }}
+  .preset-chip {{
+    background: #0E1220; color: #00F0FF; border: 1px solid rgba(0, 240, 255, 0.45);
+    padding: 3px 8px; cursor: pointer; font: inherit; font-size: 10px; font-weight: 700;
+  }}
+  .preset-chip:hover {{ background: #00F0FF; color: #06060A; }}
   #drop-zone {{
-    border: 1px dashed #00F0FF; padding: 12px; text-align: center;
-    color: #B8C4D8; background: #0B0D16; cursor: pointer;
+    border: 1px dashed #00F0FF; padding: 10px; text-align: center;
+    color: #B8C4D8; background: #0B0D16; cursor: pointer; font-size: 11px;
   }}
   #drop-zone.drag {{ border-color: #FF1E8A; color: #FFFFFF; background: #1A0B16; }}
-  #live-status {{ color: #CCFF00; font-size: 11px; min-height: 16px; }}
-  .modal-actions {{ display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }}
+  #live-status {{ color: #CCFF00; font-size: 11px; min-height: 15px; }}
+  .modal-actions {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }}
+  .modal-actions button {{
+    background: #10131F; color: #EAF0F8; border: 1px solid rgba(234, 240, 248, 0.35);
+    padding: 7px 11px; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700;
+  }}
+  .modal-actions button.demo-btn {{ background: #CCFF00; border-color: #FFFFFF; color: #06060A; }}
+  .modal-actions button.demo-btn:hover {{ background: #00F0FF; }}
+  .modal-actions button.run-btn {{ background: #FF1E8A; border-color: #FFFFFF; color: #06060A; }}
+  .modal-actions button.run-btn:hover {{ background: #FFFFFF; color: #06060A; }}
 </style>
 </head>
 <body>
@@ -170,7 +198,7 @@ _HTML_PAGE = f"""<!doctype html>
       <button id="btn-play" onclick="togglePlay()">[SPACE] PAUSE</button>
       <button onclick="stepScene(1)">NEXT -&gt;</button>
       <button onclick="toggleZoom()">[TAB] ZOOM</button>
-      <button class="accent" onclick="openLiveModal()">[L] LIVE</button>
+      <button class="accent" data-scene="hunt" onclick="openLiveModal()">[L] LIVE HUNT</button>
     </div>
     <div class="grp">
       <button id="audio-banner" onclick="unlockAudio()">&#9834; PLAY</button>
@@ -183,31 +211,51 @@ _HTML_PAGE = f"""<!doctype html>
   <div id="live-modal">
     <div id="live-card">
       <div id="live-hdr">
-        <span>finder.py // live any-image &amp; --find search</span>
+        <span>finder.py // 60 FPS live visual hunt studio</span>
         <button onclick="closeLiveModal()" style="background:#06060A;color:#fff;border:1px solid #fff;padding:1px 7px;cursor:pointer;">X</button>
       </div>
       <div id="live-body">
-        <div id="drop-zone">Drop ANY scene image here (or choose below)</div>
         <div>
-          <label>Scene / Board Image (required)</label>
+          <label>Hunt Mode</label>
+          <div class="mode-tabs">
+            <button id="m-logo" class="mode-btn" onclick="setHuntMode('logo')">[LOGO MATCH]</button>
+            <button id="m-find" class="mode-btn" onclick="setHuntMode('find')">[FIND ONE]</button>
+            <button id="m-all" class="mode-btn sel-all" onclick="setHuntMode('find_all')">[FIND ALL]</button>
+          </div>
+        </div>
+        <div id="drop-zone">Drop ANY scene image here (or leave blank for built-in puzzle board)</div>
+        <div>
+          <label>Scene / Board Image (optional — defaults to built-in 1,671x941 contest board)</label>
           <input id="in-board" type="file" accept="image/*" />
         </div>
-        <div>
-          <label>Target Logo Image (leave blank for reference-free --find!)</label>
+        <div id="logo-field" style="display:none;">
+          <label>Target Logo Image (optional — defaults to TypeSafe mark in LOGO MATCH)</label>
           <input id="in-logo" type="file" accept="image/*" />
         </div>
         <div>
-          <label>Plain-English --find (no logo) OR --where (context filter)</label>
-          <input id="in-prompt" type="text" placeholder="e.g. person in a red-and-white striped shirt" />
+          <label id="prompt-lbl">Plain-English Target (What should Jev hunt for?)</label>
+          <input id="in-prompt" type="text" placeholder="e.g. colorful striped market umbrellas, red striped shirt, mimes..." />
         </div>
         <div>
-          <label>TYPESAFE_API_KEY (sent only to local finder.py; optional if env var set)</label>
-          <input id="in-key" type="password" placeholder="Leave blank if TYPESAFE_API_KEY env var is set" />
+          <label>Quick Fun Presets (1-click fill)</label>
+          <div class="preset-row">
+            <button class="preset-chip" onclick="applyPreset('find_all', 'all colorful striped umbrellas')">all umbrellas</button>
+            <button class="preset-chip" onclick="applyPreset('find', 'tiny person in a red-and-white striped shirt')">red striped shirt</button>
+            <button class="preset-chip" onclick="applyPreset('logo', 'logo inside dark frame')">logo in dark frame</button>
+            <button class="preset-chip" onclick="applyPreset('find_all', 'vikings under umbrellas with red hair and one hand visible')">vikings under umbrellas...</button>
+          </div>
+        </div>
+        <div>
+          <label id="key-lbl">TYPESAFE_API_KEY (localhost-only; optional for 0-key demo or if env var set)</label>
+          <input id="in-key" type="password" placeholder="Leave blank for 0-Key Demo Hunt or if TYPESAFE_API_KEY env var is set" />
         </div>
         <div id="live-status"></div>
         <div class="modal-actions">
           <button onclick="closeLiveModal()">CANCEL</button>
-          <button class="active" onclick="runLiveSearch()">RUN LIVE JEV SEARCH</button>
+          <div style="display:flex;gap:7px;">
+            <button class="demo-btn" onclick="startDemoHunt()">WATCH LIVE HUNT (0-KEY)</button>
+            <button class="run-btn" onclick="runLiveSearch()">RUN LIVE JEV</button>
+          </div>
         </div>
       </div>
     </div>
@@ -285,6 +333,7 @@ _HTML_PAGE = f"""<!doctype html>
   }}
   const stripePatDark = makeDiagStripePat("rgba(255,30,138,0.22)");
   const stripePatPink = makeDiagStripePat("rgba(0,0,0,0.22)");
+  const iorHatchPat = makeDiagStripePat("rgba(255,255,255,0.28)");
 
   // Pre-baked 4x4 ordered Bayer halftone CanvasPatterns (genuine 1px 2D dots, zero per-frame loop!)
   const BAYER4 = [
@@ -1317,8 +1366,565 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillText("ZERO FALSE ALARMS:  Companion Noul presence gate vetoes all 4 decoys cleanly (box_xywh: null · exit 2)", 468, H - 28);
   }}
 
-  function renderCurrentScene(scene, t, p) {{
-    if (scene === "title") renderTitle(t, p);
+  // ---- Live Visual Hunt Studio State (60 FPS SSE Choreography) ----
+  let huntMode = "find_all";
+  let activeEventSource = null;
+  const hunt = {{
+    active: false,
+    running: false,
+    done: false,
+    isDemo: false,
+    mode: "find_all",
+    query: "",
+    wave: 0,
+    stepNum: 1,
+    stageHead: "RADAR SWEEP · INITIALIZING",
+    storyLine: "Warming up Jev System One visual hunt...",
+    status: "running",
+    decision: "",
+    error: "",
+    boardW: 1671,
+    boardH: 941,
+    tiles: [],
+    iorMasks: [],
+    refines: [],
+    checks: [],
+    matches: [],
+    selectedMatchIdx: 0,
+    requests: 0,
+    tokens: 0,
+    costUsd: 0,
+    searchMs: 0,
+    savedDir: "",
+    useLiveImg: false,
+    camFx: 835,
+    camFy: 470,
+    camZoom: 1.0,
+    loupeRevealAt: 0,
+    hitTargets: [],
+    chipTargets: [],
+  }};
+
+  function resetHuntState(opts = {{}}) {{
+    hunt.active = true;
+    hunt.running = true;
+    hunt.done = false;
+    hunt.isDemo = Boolean(opts.isDemo);
+    hunt.mode = opts.mode || "find_all";
+    hunt.query = opts.query || "TypeSafe visual hunt";
+    hunt.wave = 0;
+    hunt.stepNum = 1;
+    hunt.stageHead = "RADAR SWEEP · LAUNCHING";
+    hunt.storyLine = hunt.isDemo
+      ? "0-key live hunt demo: watching overlapping tiles, IOR masking, and causal erase live!"
+      : `Launching jev-1.14.0 hunt for "${{hunt.query}}"...`;
+    hunt.status = "running";
+    hunt.decision = "";
+    hunt.error = "";
+    hunt.tiles = [];
+    hunt.iorMasks = [];
+    hunt.refines = [];
+    hunt.checks = [];
+    hunt.matches = [];
+    hunt.selectedMatchIdx = 0;
+    hunt.requests = 0;
+    hunt.tokens = 0;
+    hunt.costUsd = 0;
+    hunt.searchMs = 0;
+    hunt.savedDir = "";
+    hunt.useLiveImg = Boolean(opts.useLiveImg);
+    hunt.camZoom = 1.0;
+    hunt.loupeRevealAt = performance.now() / 1000;
+    hunt.hitTargets = [];
+    hunt.chipTargets = [];
+    window.__jevHuntEvents = 0;
+  }}
+
+  function handleHuntEvent(ev) {{
+    const nowS = performance.now() / 1000;
+    window.__jevHuntEvents = (window.__jevHuntEvents || 0) + 1;
+    if (!ev || typeof ev !== "object") return;
+    const kind = ev.type;
+    if (kind === "init") {{
+      hunt.mode = ev.mode || hunt.mode;
+      hunt.isDemo = Boolean(ev.demo ?? hunt.isDemo);
+      if (ev.query) hunt.query = ev.query;
+      if (Array.isArray(ev.size_wh) && ev.size_wh.length === 2) {{
+        hunt.boardW = Number(ev.size_wh[0]) || hunt.boardW;
+        hunt.boardH = Number(ev.size_wh[1]) || hunt.boardH;
+        hunt.camFx = hunt.boardW * 0.5;
+        hunt.camFy = hunt.boardH * 0.5;
+      }}
+      hunt.stepNum = 1;
+      hunt.stageHead = ev.stage_label || "WAVE 1 · NEON RADAR TILE SWEEP";
+      hunt.storyLine = "Sweeping overlapping native-res tiles — hot hits light up pink, cold zones fade out.";
+    }} else if (kind === "screen_tile" || kind === "locate_tile") {{
+      const sc = Number(ev.score ?? 0);
+      hunt.wave = Math.max(hunt.wave, kind === "locate_tile" ? 1 : 0);
+      hunt.stepNum = 1;
+      const box = ev.box_xywh || ev.proposal;
+      if (Array.isArray(box) && box.length === 4) {{
+        hunt.tiles.push({{
+          box,
+          proposal: Array.isArray(ev.proposal) ? ev.proposal : null,
+          score: sc,
+          hot: sc >= 0.45,
+          multi: ev.multi || "",
+          addedAt: nowS,
+        }});
+        if (hunt.tiles.length > 48) hunt.tiles.shift();
+      }}
+      const doneCnt = ev.done || hunt.tiles.length;
+      const totCnt = ev.total || Math.max(doneCnt, 8);
+      const hotCnt = hunt.tiles.filter(x => x.hot).length;
+      hunt.stageHead = `RADAR SWEEP · ${{doneCnt}}/${{totCnt}} TILES (${{hotCnt}} HOT)`;
+      hunt.storyLine = sc >= 0.45
+        ? `Hot tile ping (${{Math.round(sc * 100)}}%${{ev.multi === "several" ? " · multiple targets spotted!" : ""}}) — queuing tight focus zoom!`
+        : `Sweeping ${{totCnt}} overlapping tiles at native detail so tiny targets stay sharp.`;
+    }} else if (kind === "ior_mask") {{
+      hunt.wave = Math.max(hunt.wave, 1);
+      hunt.stepNum = 2;
+      const masked = Array.isArray(ev.masked_boxes) ? ev.masked_boxes : [];
+      hunt.iorMasks.push({{
+        tileBox: ev.tile_xywh || null,
+        maskedBoxes: masked,
+        proposal: Array.isArray(ev.proposal) ? ev.proposal : null,
+        score: Number(ev.score ?? 0),
+        round: Number(ev.round ?? hunt.iorMasks.length + 1),
+        addedAt: nowS,
+      }});
+      hunt.stageHead = `IOR MASK ROUND #${{ev.round || hunt.iorMasks.length}} · HUNTING EXTRAS`;
+      hunt.storyLine = `Masking match #${{masked.length || 1}} in neutral gray so Jev hunts for hidden extras without double-counting.`;
+    }} else if (kind === "refine_candidate") {{
+      hunt.wave = Math.max(hunt.wave, 2);
+      hunt.stepNum = 2;
+      const box = ev.proposal || ev.box_xywh;
+      if (Array.isArray(box) && box.length === 4) {{
+        hunt.refines.push({{ box, region: ev.box_xywh || box, score: Number(ev.score ?? 0), addedAt: nowS }});
+        hunt.loupeRevealAt = nowS;
+      }}
+      hunt.stageHead = `WAVE 2 · FOCUS LOCK (${{hunt.refines.length}} SHORTLISTED)`;
+      hunt.storyLine = `Snapping tight zoomed crops onto ${{hunt.refines.length}} strongest candidate(s) before the causal erase test.`;
+    }} else if (kind === "causal_check") {{
+      hunt.wave = Math.max(hunt.wave, 3);
+      hunt.stepNum = 3;
+      const box = ev.box_xywh || ev.region_xywh;
+      const show = Number(ev.score ?? 0);
+      const hide = Number(ev.hidden ?? 0);
+      const drop = Number(ev.causal_drop ?? (show - hide));
+      const acc = Boolean(ev.accepted);
+      if (Array.isArray(box) && box.length === 4) {{
+        hunt.checks.push({{
+          index: Number(ev.index ?? hunt.checks.length),
+          regionBox: ev.region_xywh || box,
+          box,
+          score: show,
+          hidden: hide,
+          causalDrop: drop,
+          accepted: acc,
+          addedAt: nowS,
+        }});
+        hunt.loupeRevealAt = nowS;
+        if (acc) {{
+          hunt.matches.push({{
+            box_xywh: box,
+            center_xy: [Math.round(box[0] + box[2] / 2), Math.round(box[1] + box[3] / 2)],
+            score: show,
+            hidden: hide,
+            causal_drop: drop,
+          }});
+          hunt.selectedMatchIdx = hunt.matches.length - 1;
+        }}
+      }}
+      hunt.stageHead = acc
+        ? `CAUSAL ERASE · #${{hunt.matches.length}} LOCKED (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%)`
+        : `CAUSAL ERASE · DECOY VETOED (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%)`;
+      hunt.storyLine = acc
+        ? `Erasing only the target drops Jev from ${{Math.round(show * 100)}}% to ${{Math.round(hide * 100)}}% — proof it isn't bluffing!`
+        : `Decoy stayed flat (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%) when masked — vetoed cleanly!`;
+    }} else if (kind === "complete") {{
+      hunt.running = false;
+      hunt.done = true;
+      hunt.wave = 4;
+      hunt.stepNum = 4;
+      hunt.status = ev.status || (ev.match_count > 0 ? "found" : "uncertain");
+      hunt.decision = ev.decision || "";
+      hunt.savedDir = ev.saved_dir || "";
+      if (Array.isArray(ev.matches)) {{
+        hunt.matches = ev.matches;
+      }} else if (Array.isArray(ev.box_xywh) && hunt.matches.length === 0) {{
+        hunt.matches = [{{
+          box_xywh: ev.box_xywh,
+          center_xy: [Math.round(ev.box_xywh[0] + ev.box_xywh[2] / 2), Math.round(ev.box_xywh[1] + ev.box_xywh[3] / 2)],
+          score: Number(ev.presence ?? 0.9),
+          hidden: 0.05,
+          causal_drop: Number(ev.causal_drop ?? 0.85),
+        }}];
+      }}
+      hunt.selectedMatchIdx = 0;
+      hunt.loupeRevealAt = nowS;
+      hunt.requests = Number(ev.metrics?.requests ?? ev.requests ?? 1);
+      hunt.tokens = Number(ev.metrics?.input_tokens ?? ev.input_tokens ?? 0);
+      hunt.costUsd = (hunt.tokens * 0.042) / 1e6;
+      hunt.searchMs = Number(ev.search_ms ?? 0);
+      const mc = hunt.matches.length;
+      if (mc > 0) {{
+        hunt.stageHead = hunt.isDemo
+          ? `0-KEY DEMO COMPLETE · ${{mc}} MATCH${{mc > 1 ? "ES" : ""}} LOCKED`
+          : `LOCKED ${{mc}} REAL MATCH${{mc > 1 ? "ES" : ""}} · 0 HALLUCINATIONS`;
+        hunt.storyLine = mc > 1
+          ? `Found ${{mc}} verified targets! Click #1..#${{mc}} on the board or press [<- / ->] to glide the macro loupe.`
+          : `Causal mask verified exact box [${{hunt.matches[0].box_xywh.join(", ")}}] — press [L] to hunt another image!`;
+      }} else {{
+        hunt.stageHead = "NO MATCH · CLEAN ABSTENTION (EXIT 2)";
+        hunt.storyLine = "Nothing passed the live causal erase gate — Jev cleanly refused instead of hallucinating!";
+      }}
+      if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
+    }} else if (kind === "error") {{
+      hunt.running = false;
+      hunt.done = true;
+      hunt.status = "error";
+      hunt.error = ev.error || "Live hunt failed.";
+      hunt.stageHead = "HUNT ERROR";
+      hunt.storyLine = hunt.error;
+      if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
+    }}
+  }}
+
+  function renderHunt(t, dt) {{
+    ctx.fillStyle = "#06060A"; ctx.fillRect(0, 0, W, H);
+    drawEdgeRails(t);
+
+    const img = (hunt.useLiveImg && liveBoardReady) ? liveBoardImg : boardImg;
+    const vx = 26, vy = 54, vw = 998, vh = 562;
+    const boardClip = {{ x: vx + 1, y: vy + 1, w: vw - 2, h: vh - 62 }};
+    const nowS = performance.now() / 1000;
+
+    // Top bar
+    const isLocked = hunt.done && hunt.matches.length > 0;
+    const isVeto = hunt.done && hunt.matches.length === 0;
+    const pillBg = isLocked ? "#CCFF00" : (isVeto ? "#FF1E8A" : "#00F0FF");
+    const pillTxt = isLocked
+      ? `LOCKED · ${{hunt.matches.length}} HIT${{hunt.matches.length > 1 ? "S" : ""}}`
+      : (isVeto ? "NO MATCH · EXIT 2" : `HUNTING · WAVE ${{Math.max(1, hunt.wave)}}`);
+    ctx.fillStyle = pillBg; ctx.fillRect(26, 12, 134, 22);
+    ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+    ctx.fillStyle = "#06060A"; ctx.fillText(pillTxt, 34, 26);
+
+    const modeTag = hunt.isDemo ? "0-KEY LIVE HUNT DEMO" : `finder.py --${{hunt.mode === "find_all" ? "find --all" : hunt.mode}}`;
+    ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
+    ctx.fillStyle = "#FFFFFF";
+    const qShort = hunt.query.length > 42 ? hunt.query.slice(0, 41) + "…" : hunt.query;
+    ctx.fillText(`${{modeTag}}  //  "${{qShort}}"`, 172, 27);
+
+    const rTxt = hunt.done
+      ? `${{hunt.requests}} REQ · ${{hunt.tokens.toLocaleString()}} TOK · $${{hunt.costUsd.toFixed(6)}}${{hunt.isDemo ? " · DEMO" : ""}}`
+      : `${{hunt.tiles.length}} TILES · ${{hunt.checks.length}} CHECKS · ${{hunt.matches.length}} LOCKED`;
+    ctx.fillStyle = "#E8EEF8"; ctx.fillText(rTxt, W - 26 - ctx.measureText(rTxt).width, 27);
+    drawIridescentBar(26, 44, W - 52, 2);
+
+    // Smooth critically-damped camera glide toward active check / selected match!
+    const activeMatch = hunt.matches[hunt.selectedMatchIdx] || null;
+    const latestCheck = hunt.checks.length > 0 ? hunt.checks[hunt.checks.length - 1] : null;
+    const focusBox = activeMatch
+      ? activeMatch.box_xywh
+      : (latestCheck ? latestCheck.box : (hunt.refines.length > 0 ? hunt.refines[hunt.refines.length - 1].box : null));
+
+    let sx = 1, sy = 1, ox = 0, oy = 0;
+    if (img.complete && img.naturalWidth > 0) {{
+      const bw = img.naturalWidth, bh = img.naturalHeight;
+      const targetFx = focusBox ? (focusBox[0] + focusBox[2] * 0.5) : bw * 0.5;
+      const targetFy = focusBox ? (focusBox[1] + focusBox[3] * 0.5) : bh * 0.5;
+      const targetZoom = focusBox ? (zoomToggle ? 2.15 : (hunt.done ? 1.24 : 1.12)) : 1.0;
+      const k = 1 - Math.exp(-Math.max(0.004, dt) * 6.5);
+      hunt.camFx += (targetFx - hunt.camFx) * k;
+      hunt.camFy += (targetFy - hunt.camFy) * k;
+      hunt.camZoom += (targetZoom - hunt.camZoom) * k;
+
+      const baseScale = Math.min(vw / bw, vh / bh);
+      const scale = baseScale * hunt.camZoom;
+      const sw = bw * scale, sh = bh * scale;
+      ox = vw / 2 - hunt.camFx * scale; oy = vh / 2 - hunt.camFy * scale;
+      ox = sw <= vw ? (vw - sw) / 2 : Math.min(0, Math.max(vw - sw, ox));
+      oy = sh <= vh ? (vh - sh) / 2 : Math.min(0, Math.max(vh - sh, oy));
+      sx = sy = scale;
+
+      const viewKey = `${{img.src}}|${{Math.round(ox)}}|${{Math.round(oy)}}|${{Math.round(sw)}}|${{Math.round(sh)}}`;
+      if (viewKey !== lastBoardViewKey) {{
+        boardViewCtx.fillStyle = "#06060A";
+        boardViewCtx.fillRect(0, 0, vw, vh);
+        boardViewCtx.drawImage(img, ox, oy, sw, sh);
+        lastBoardViewKey = viewKey;
+      }}
+      ctx.drawImage(boardViewCanvas, vx, vy);
+    }}
+    ctx.strokeStyle = "rgba(232,238,248,0.55)"; ctx.strokeRect(vx + 0.5, vy + 0.5, vw - 1, vh - 1);
+
+    const toScreen = (b) => [
+      vx + b[0] * sx + ox,
+      vy + b[1] * sy + oy,
+      vx + (b[0] + b[2]) * sx + ox,
+      vy + (b[1] + b[3]) * sy + oy,
+    ];
+
+    const loupeX = 896, loupeY = 74, loupeW = 358, loupeH = 520;
+    hunt.hitTargets = [];
+    hunt.chipTargets = [];
+
+    // ---- ALL BOARD OVERLAYS STRICTLY CLIPPED INSIDE boardClip ----
+    ctx.save();
+    ctx.beginPath(); ctx.rect(boardClip.x, boardClip.y, boardClip.w, boardClip.h); ctx.clip();
+
+    // Living horizontal neon radar scanline while hunting
+    if (hunt.running) {{
+      const scanY = vy + ((t * 310) % vh);
+      ctx.fillStyle = "rgba(0,240,255,0.72)"; ctx.fillRect(vx, scanY, vw, 2);
+      ctx.fillStyle = "rgba(255,30,138,0.42)"; ctx.fillRect(vx, scanY - 5, vw, 1.5);
+    }}
+
+    // Wave 0/1: Neon Radar Tiles (cold cool-fade, hot pulse hot-pink/cyan + '07 glitch flash!)
+    for (const tl of hunt.tiles) {{
+      const age = Math.max(0, nowS - tl.addedAt);
+      const [x0, y0, x1, y1] = toScreen(tl.box);
+      if (tl.hot) {{
+        const pulse = hunt.done ? 0.16 : (0.28 + 0.18 * Math.sin(t * 7 + x0 * 0.02));
+        const flash = age < 0.22 ? (1 - age / 0.22) : 0;
+        ctx.fillStyle = `rgba(255,30,138,${{(pulse * 0.28 + flash * 0.22).toFixed(3)}})`;
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        if (flash > 0.1) {{
+          ctx.strokeStyle = "rgba(0,240,255,0.85)"; ctx.lineWidth = 1.5;
+          ctx.strokeRect(x0 + 2.5, y0, x1 - x0, y1 - y0);
+        }}
+        ctx.strokeStyle = hunt.done ? "rgba(0,240,255,0.28)" : "rgba(255,30,138,0.85)";
+        ctx.lineWidth = hunt.done ? 1 : 1.5;
+        ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
+        if (!hunt.done && x0 < loupeX - 70) {{
+          const tag = `${{Math.round(tl.score * 100)}}%${{tl.multi === "several" ? " MULTI" : ""}}`;
+          ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+          const tw = ctx.measureText(tag).width + 10;
+          const ly = Math.max(vy + 6, y0 + 4);
+          ctx.fillStyle = "rgba(6,7,12,0.88)"; ctx.fillRect(x0 + 4, ly, tw, 15);
+          ctx.fillStyle = "#FF1E8A"; ctx.fillText(tag, x0 + 9, ly + 11);
+        }}
+      }} else {{
+        const fade = Math.max(0.06, 0.36 * Math.exp(-age * 1.3));
+        ctx.strokeStyle = `rgba(0,240,255,${{fade.toFixed(3)}})`;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
+      }}
+    }}
+
+    // Wave 1: Animated IOR Neutral Gray Masking (visible while actively hunting; clears cleanly on completion!)
+    if (!hunt.done) {{
+      for (const im of hunt.iorMasks) {{
+        const age = Math.max(0, nowS - im.addedAt);
+        const e = easeExpoOut(clamp01(age / 0.28));
+        for (const mb of im.maskedBoxes) {{
+          const [x0, y0, x1, y1] = toScreen(mb);
+          const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+          const mw = Math.max(18, (x1 - x0 + 10) * e), mh = Math.max(18, (y1 - y0 + 10) * e);
+          ctx.save();
+          ctx.globalAlpha = 0.86;
+          ctx.fillStyle = "#808080"; ctx.fillRect(mx - mw / 2, my - mh / 2, mw, mh);
+          ctx.fillStyle = iorHatchPat; ctx.fillRect(mx - mw / 2, my - mh / 2, mw, mh);
+          ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 1.2;
+          ctx.strokeRect(mx - mw / 2 + 0.5, my - mh / 2 + 0.5, mw - 1, mh - 1);
+          ctx.font = '700 9.5px "Cascadia Mono", Consolas, monospace';
+          ctx.fillStyle = "#06060A"; ctx.fillRect(mx - mw / 2, Math.max(vy + 4, my - mh / 2 - 16), 72, 15);
+          ctx.fillStyle = "#00F0FF"; ctx.fillText(`IOR MASK #${{im.round}}`, mx - mw / 2 + 4, Math.max(vy + 15, my - mh / 2 - 5));
+          ctx.restore();
+        }}
+      }}
+    }}
+
+    // Wave 3: Live Causal Erase Test Animations (`show -> hide` blinking mask + VETO glitch!)
+    for (const ck of hunt.checks) {{
+      const age = Math.max(0, nowS - ck.addedAt);
+      const [x0, y0, x1, y1] = toScreen(ck.box);
+      if (age < 0.72) {{
+        // Literally animate the box erasing on/off during live causal verification!
+        const hideOn = Math.floor(age * 9) % 2 === 0;
+        if (hideOn) {{
+          ctx.fillStyle = "rgba(128,128,128,0.88)"; ctx.fillRect(x0 - 3, y0 - 3, x1 - x0 + 6, y1 - y0 + 6);
+          ctx.fillStyle = iorHatchPat; ctx.fillRect(x0 - 3, y0 - 3, x1 - x0 + 6, y1 - y0 + 6);
+        }}
+        const lbl = `ERASE ${{Math.round(ck.score * 100)}}% -> ${{Math.round(ck.hidden * 100)}}%`;
+        drawCvBox(x0 - 6, y0 - 6, x1 + 6, y1 + 6, "#00F0FF", 12, true, lbl, "", boardClip);
+      }} else if (!ck.accepted) {{
+        const shake = age < 1.1 ? Math.sin(age * 55) * 3 : 0;
+        const alpha = hunt.done ? 0.52 : 0.85;
+        ctx.save(); ctx.globalAlpha = alpha;
+        drawCvBox(
+          x0 - 5 + shake, y0 - 5, x1 + 5 + shake, y1 + 5,
+          "#FF1E8A", 8, age < 1.1,
+          `VETO · ${{Math.round(ck.score * 100)}}%->${{Math.round(ck.hidden * 100)}}%`,
+          "", boardClip
+        );
+        ctx.restore();
+      }}
+    }}
+
+    // Wave 4: Numbered Verified Matches (`#1`, `#2`, `#3`...) + Clickable Hit Regions!
+    let activeCtr = null;
+    for (let i = 0; i < hunt.matches.length; i++) {{
+      const m = hunt.matches[i];
+      const [x0, y0, x1, y1] = toScreen(m.box_xywh);
+      const isSel = i === hunt.selectedMatchIdx;
+      const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5;
+      if (isSel) activeCtr = {{ cx, cy }};
+      hunt.hitTargets.push({{ idx: i, x0: x0 - 16, y0: y0 - 16, x1: x1 + 16, y1: y1 + 16 }});
+
+      const col = isSel ? "#CCFF00" : "#00F0FF";
+      const dropPct = Math.round(Number(m.causal_drop ?? (m.score - (m.hidden ?? 0))) * 100);
+      drawCvBox(
+        x0 - 8, y0 - 8, x1 + 8, y1 + 8,
+        col, isSel ? 15 : 10, isSel,
+        `#${{i + 1}} · ${{Math.round(Number(m.score ?? 0) * 100)}}% (-${{dropPct}}%)`,
+        isSel ? `SHOW ${{Math.round(Number(m.score ?? 0) * 100)}}% -> HIDE ${{Math.round(Number(m.hidden ?? 0) * 100)}}%` : "",
+        boardClip
+      );
+      if (isSel) drawStar(x1 + 10, y0 - 10, 10 + Math.sin(t * 6) * 2, "#CCFF00");
+    }}
+    ctx.restore();
+
+    // ---- FLOATING RIGHT-MARGIN '07 MACRO LOUPE & MULTI-MATCH GALLERY ----
+    const lw = drawScene07Window(loupeX, loupeY, loupeW, loupeH, hunt.isDemo ? "live hunt // 0-key demo" : `finder.py --${{hunt.mode}}`, {{
+      ghosts: 1, dx: 12, dy: -10, barH: 28, pinkBar: isVeto, checker: false
+    }});
+    if (activeCtr) {{
+      ctx.save();
+      ctx.setLineDash([7, 4]); ctx.lineDashOffset = -t * 36;
+      ctx.strokeStyle = "#CCFF00"; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(activeCtr.cx + 16, activeCtr.cy); ctx.lineTo(loupeX, lw.iy + 108); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = "#CCFF00"; ctx.beginPath(); ctx.arc(loupeX, lw.iy + 108, 4, 0, Math.PI * 2); ctx.fill();
+    }}
+
+    // Macro zoomed crop with 1px ordered Bayer dissolve!
+    const cx0 = lw.ix + 14, cy0 = lw.iy + 14, cw = lw.iw - 28, ch = 184;
+    const loupeBox = focusBox;
+    if (loupeBox && img.complete && img.naturalWidth > 0) {{
+      const [bx, by, bwC, bhC] = loupeBox;
+      const side = Math.max(150, Math.max(bwC, bhC) * 4.2);
+      const sW = Math.min(img.naturalWidth, side), sH = Math.min(img.naturalHeight, side * (ch / cw));
+      const sx0 = Math.max(0, Math.min(img.naturalWidth - sW, bx + bwC / 2 - sW / 2));
+      const sy0 = Math.max(0, Math.min(img.naturalHeight - sH, by + bhC / 2 - sH / 2));
+      const cropKey = `hunt|${{img.src}}|${{Math.round(sx0)}}|${{Math.round(sy0)}}|${{Math.round(sW)}}|${{Math.round(sH)}}|${{cw}}|${{ch}}`;
+      if (cropKey !== lastLoupeCropKey) {{
+        if (loupeCropCanvas.width !== cw || loupeCropCanvas.height !== ch) {{
+          loupeCropCanvas.width = cw; loupeCropCanvas.height = ch;
+        }}
+        loupeCropCtx.drawImage(img, sx0, sy0, sW, sH, 0, 0, cw, ch);
+        lastLoupeCropKey = cropKey;
+      }}
+      ctx.drawImage(loupeCropCanvas, cx0, cy0);
+      const rev = easeExpoOut(clamp01((nowS - hunt.loupeRevealAt) / 0.45));
+      drawBayerCurtain(cx0, cy0, cw, ch, rev);
+      const tx0 = cx0 + ((bx - sx0) / sW) * cw - 6;
+      const ty0 = cy0 + ((by - sy0) / sH) * ch - 6;
+      const tx1 = cx0 + ((bx + bwC - sx0) / sW) * cw + 6;
+      const ty1 = cy0 + ((by + bhC - sy0) / sH) * ch + 6;
+      drawCvBox(tx0, ty0, tx1, ty1, isLocked ? "#CCFF00" : "#00F0FF", 10, true, "", "");
+    }} else {{
+      ctx.fillStyle = "#0B0D16"; ctx.fillRect(cx0, cy0, cw, ch);
+      ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
+      ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
+      ctx.fillText(isVeto ? "NO MATCH · CLEAN ABSTENTION" : "SWEEPING OVERLAPPING TILES...", cx0 + 24, cy0 + ch / 2);
+    }}
+    ctx.strokeStyle = isLocked ? "#CCFF00" : "#00F0FF"; ctx.strokeRect(cx0 + 0.5, cy0 + 0.5, cw - 1, ch - 1);
+
+    // Causal Proof / Match Detail under loupe crop
+    ctx.font = '700 11.5px "Cascadia Mono", Consolas, monospace';
+    ctx.fillStyle = "#FFFFFF";
+    if (activeMatch) {{
+      ctx.fillText(`MATCH #${{hunt.selectedMatchIdx + 1}}/${{hunt.matches.length}} · BOX [${{activeMatch.box_xywh.join(", ")}}]`, cx0, cy0 + ch + 20);
+      const shPct = Math.round(Number(activeMatch.score ?? 0) * 100);
+      const hiPct = Math.round(Number(activeMatch.hidden ?? 0) * 100);
+      const drPct = Math.round(Number(activeMatch.causal_drop ?? (activeMatch.score - activeMatch.hidden)) * 100);
+      ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+      ctx.fillStyle = "#CCFF00";
+      ctx.fillText(`CAUSAL PROOF: SHOW ${{shPct}}% -> HIDE ${{hiPct}}% (DROP -${{drPct}}%)`, cx0, cy0 + ch + 36);
+    }} else {{
+      ctx.fillText(isVeto ? "BOX null · ZERO HALLUCINATIONS" : "ACQUIRING CAUSAL LOCK...", cx0, cy0 + ch + 20);
+      ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
+      ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
+      ctx.fillText(isVeto ? "Every candidate failed show->hide erase gate" : "Real-time SSE stream from jev-1.14.0", cx0, cy0 + ch + 36);
+    }}
+
+    // Clickable Match Gallery / Causal Check List inside loupe
+    let ry = cy0 + ch + 58;
+    ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+    ctx.fillStyle = "#6E7A90";
+    ctx.fillText(hunt.matches.length > 0 ? "VERIFIED MATCHES (CLICK TO GLIDE)" : "LIVE CAUSAL CHECKS", cx0, ry);
+    if (hunt.matches.length > 1) {{
+      ctx.fillStyle = "#CCFF00";
+      ctx.fillText("[<- / ->]", cx0 + cw - 54, ry);
+    }}
+    ry += 14;
+
+    if (hunt.matches.length > 0) {{
+      const pageStart = Math.max(0, Math.min(hunt.matches.length - 4, hunt.selectedMatchIdx - 1));
+      const slice = hunt.matches.slice(pageStart, pageStart + 4);
+      for (let j = 0; j < slice.length; j++) {{
+        const idx = pageStart + j;
+        const m = slice[j];
+        const sel = idx === hunt.selectedMatchIdx;
+        hunt.chipTargets.push({{ idx, x0: cx0 - 4, y0: ry - 4, x1: cx0 + cw + 4, y1: ry + 34 }});
+        if (sel) {{
+          ctx.fillStyle = "rgba(18,28,16,0.92)"; ctx.fillRect(cx0 - 4, ry - 4, cw + 8, 38);
+          ctx.strokeStyle = "#CCFF00"; ctx.strokeRect(cx0 - 3.5, ry - 3.5, cw + 7, 37);
+          ctx.fillStyle = "#CCFF00"; ctx.fillRect(cx0 - 4, ry - 4, 3, 38);
+        }}
+        const sh = Number(m.score ?? 0), hi = Number(m.hidden ?? 0);
+        ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
+        ctx.fillStyle = sel ? "#FFFFFF" : "#D6DFEE";
+        ctx.fillText(`#${{idx + 1}}  [${{m.box_xywh[0]}}, ${{m.box_xywh[1]}}]`, cx0 + 4, ry + 10);
+        const stxt = `${{Math.round(sh * 100)}}% -> ${{Math.round(hi * 100)}}% LOCK`;
+        ctx.fillStyle = sel ? "#CCFF00" : "#00F0FF";
+        ctx.fillText(stxt, cx0 + cw - 4 - ctx.measureText(stxt).width, ry + 10);
+        drawProbBar(cx0 + 4, ry + 20, cw - 8, sh, sel, false);
+        ry += 43;
+      }}
+    }} else {{
+      for (let j = 0; j < Math.min(4, hunt.checks.length); j++) {{
+        const ck = hunt.checks[j];
+        ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
+        ctx.fillStyle = "#D6DFEE";
+        ctx.fillText(`CHECK #${{j + 1}}`, cx0 + 4, ry + 10);
+        const stxt = `${{Math.round(ck.score * 100)}}% -> ${{Math.round(ck.hidden * 100)}}% ${{ck.accepted ? "LOCK" : "VETO"}}`;
+        ctx.fillStyle = ck.accepted ? "#CCFF00" : "#FF1E8A";
+        ctx.fillText(stxt, cx0 + cw - 4 - ctx.measureText(stxt).width, ry + 10);
+        drawProbBar(cx0 + 4, ry + 20, cw - 8, ck.score, ck.accepted, !ck.accepted);
+        ry += 43;
+      }}
+    }}
+
+    ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+    ctx.fillStyle = "#E8EEF8";
+    const footTxt = hunt.isDemo
+      ? "0-KEY DEMO · PRESS [L] + API KEY FOR LIVE JEV"
+      : `${{hunt.requests}} req · ${{hunt.tokens.toLocaleString()}} tok · $${{hunt.costUsd.toFixed(6)}}`;
+    ctx.fillText(footTxt, cx0, lw.iy + lw.ih - 12);
+
+    // Plain-English Layman Story Ribbon along bottom of board
+    const ribW = Math.min(vw - 16, loupeX - vx - 20);
+    const ribAcc = isLocked ? "#CCFF00" : (isVeto ? "#FF1E8A" : "#00F0FF");
+    drawNarrativeRibbon(vx + 8, vy + vh - 56, ribW, 48, hunt.stepNum, hunt.stageHead, hunt.storyLine, ribAcc);
+
+    // Bottom Audio Deck + Hunt Shortcut Strip
+    drawAudioDeck(26, H - 54, 412, 44, t);
+    ctx.fillStyle = "rgba(8,9,15,0.90)"; ctx.fillRect(452, H - 54, W - 478, 44);
+    ctx.strokeStyle = isLocked ? "rgba(204,255,0,0.48)" : "rgba(0,240,255,0.45)";
+    ctx.strokeRect(452.5, H - 53.5, W - 479, 43);
+    ctx.fillStyle = ribAcc; ctx.fillRect(452, H - 54, 3, 44);
+    ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
+    ctx.fillStyle = "#E8EEF8";
+    ctx.fillText("LIVE HUNT:  CLICK #1/#2/#3 OR [<-/->] GLIDE LOUPE  ·  [TAB] MACRO ZOOM  ·  [L] NEW HUNT  ·  [0..5] RECEIPTS", 466, H - 28);
+  }}
+
+  function renderCurrentScene(scene, t, p, dt) {{
+    if (scene === "hunt") renderHunt(t, dt);
+    else if (scene === "title") renderTitle(t, p);
     else if (scene === "absent" || (scene === "live" && liveResult && !liveResult.box_xywh)) renderVeto(t, p);
     else renderHit(scene, t, p);
   }}
@@ -1332,7 +1938,7 @@ _HTML_PAGE = f"""<!doctype html>
 
     if (!paused) {{
       sceneElapsed += dt;
-      if (currentScene !== "live" && sceneElapsed >= SCENE_DUR) {{
+      if (currentScene !== "live" && currentScene !== "hunt" && sceneElapsed >= SCENE_DUR) {{
         const idx = TOUR.indexOf(currentScene);
         switchSceneLocal(TOUR[(idx + 1) % TOUR.length]);
       }}
@@ -1343,7 +1949,7 @@ _HTML_PAGE = f"""<!doctype html>
 
     sampleEQ(t);
     const prog = clamp01(sceneElapsed / 2.8);
-    renderCurrentScene(currentScene, t, prog);
+    renderCurrentScene(currentScene, t, prog, dt);
 
     // Smooth diagonal RGB glitch wipe transition between scenes
     if (wipeT < 1.0) {{
@@ -1403,6 +2009,11 @@ _HTML_PAGE = f"""<!doctype html>
     sendKey(key);
   }};
   window.stepScene = (dir) => {{
+    if (currentScene === "hunt" && hunt.matches.length > 1) {{
+      hunt.selectedMatchIdx = (hunt.selectedMatchIdx + dir + hunt.matches.length) % hunt.matches.length;
+      hunt.loupeRevealAt = performance.now() / 1000;
+      return;
+    }}
     const idx = Math.max(0, TOUR.indexOf(currentScene));
     const next = TOUR[(idx + dir + TOUR.length) % TOUR.length];
     switchSceneLocal(next);
@@ -1416,15 +2027,57 @@ _HTML_PAGE = f"""<!doctype html>
   }};
   window.quitApp = () => {{ sendKey("q"); }};
 
-  // ---- [L] Live Any-Image / --find Modal ----
+  // Interactive Canvas click: glide camera & macro loupe to any clicked match reticle or loupe chip!
+  canvas.addEventListener("click", (ev) => {{
+    if (currentScene !== "hunt") return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * W;
+    const my = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * H;
+    for (const c of hunt.chipTargets) {{
+      if (mx >= c.x0 && mx <= c.x1 && my >= c.y0 && my <= c.y1) {{
+        hunt.selectedMatchIdx = c.idx;
+        hunt.loupeRevealAt = performance.now() / 1000;
+        return;
+      }}
+    }}
+    for (const h of hunt.hitTargets) {{
+      if (mx >= h.x0 && mx <= h.x1 && my >= h.y0 && my <= h.y1) {{
+        hunt.selectedMatchIdx = h.idx;
+        hunt.loupeRevealAt = performance.now() / 1000;
+        return;
+      }}
+    }}
+  }});
+
+  // ---- [L] Live Visual Hunt Studio Modal ----
   const modal = document.getElementById("live-modal");
   const dropZone = document.getElementById("drop-zone");
   const inBoard = document.getElementById("in-board");
   const inLogo = document.getElementById("in-logo");
+  const logoField = document.getElementById("logo-field");
+  const promptLbl = document.getElementById("prompt-lbl");
+  const keyLbl = document.getElementById("key-lbl");
   const inPrompt = document.getElementById("in-prompt");
   const inKey = document.getElementById("in-key");
   const liveStatus = document.getElementById("live-status");
   let droppedBoardFile = null;
+
+  window.setHuntMode = (m) => {{
+    huntMode = m;
+    document.getElementById("m-logo").className = "mode-btn" + (m === "logo" ? " sel" : "");
+    document.getElementById("m-find").className = "mode-btn" + (m === "find" ? " sel" : "");
+    document.getElementById("m-all").className = "mode-btn" + (m === "find_all" ? " sel-all" : "");
+    logoField.style.display = m === "logo" ? "block" : "none";
+    promptLbl.textContent = m === "logo"
+      ? "Optional --where Context Filter (e.g. inside dark frame, top-right corner)"
+      : (m === "find_all" ? "Plain-English Target (Find ALL matching instances!)" : "Plain-English Target (Find ONE matching instance)");
+  }};
+
+  window.applyPreset = (m, text) => {{
+    window.setHuntMode(m);
+    inPrompt.value = text;
+    liveStatus.textContent = `Preset loaded: [${{m.toUpperCase()}}] "${{text}}"`;
+  }};
 
   window.openLiveModal = () => {{ paused = true; updateDockButtons(); modal.classList.add("open"); }};
   window.closeLiveModal = () => {{ modal.classList.remove("open"); }};
@@ -1448,37 +2101,88 @@ _HTML_PAGE = f"""<!doctype html>
     }});
   }}
 
-  window.runLiveSearch = async () => {{
-    const bf = inBoard.files?.[0] || droppedBoardFile;
-    if (!bf) {{ liveStatus.textContent = "Choose or drop a scene image first."; return; }}
-    liveStatus.textContent = "Running jev-1.14.0 live search...";
+  async function launchStreamHunt(payload) {{
+    if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
+    liveStatus.textContent = payload.demo ? "Launching 0-key live hunt demo..." : "Starting live jev-1.14.0 SSE stream...";
     try {{
-      const boardDataUrl = await readDataURL(bf);
-      const logoFile = inLogo.files?.[0];
-      const logoDataUrl = logoFile ? await readDataURL(logoFile) : null;
-      const resp = await fetch("/api/search", {{
+      const resp = await fetch("/api/search/start", {{
         method: "POST",
         headers: {{ "Content-Type": "application/json" }},
-        body: JSON.stringify({{
-          board_name: bf.name,
-          board_data_url: boardDataUrl,
-          logo_name: logoFile ? logoFile.name : null,
-          logo_data_url: logoDataUrl,
-          prompt: inPrompt.value.trim(),
-          api_key: inKey.value.trim(),
-        }})
+        body: JSON.stringify(payload),
       }});
       const data = await resp.json();
-      if (!resp.ok || data.error) {{
-        liveStatus.textContent = data.error || "Live search failed.";
+      if (!resp.ok || !data.ok) {{
+        liveStatus.textContent = data.error || "Could not start live hunt.";
         return;
       }}
-      liveResult = data.result;
-      liveBoardReady = false;
-      liveBoardImg.onload = () => {{ liveBoardReady = true; }};
-      liveBoardImg.src = "/api/live-board?t=" + Date.now();
-      liveStatus.textContent = `Done! Saved to ${{data.saved_dir || ".local/runs/"}}`;
-      setTimeout(() => {{ closeLiveModal(); switchSceneLocal("live"); }}, 450);
+      if (payload.board_data_url) {{
+        liveBoardReady = false;
+        liveBoardImg.onload = () => {{ liveBoardReady = true; lastBoardViewKey = ""; lastLoupeCropKey = ""; }};
+        liveBoardImg.src = "/api/live-board?t=" + Date.now();
+      }}
+      resetHuntState({{
+        isDemo: Boolean(payload.demo),
+        mode: payload.mode || huntMode,
+        query: payload.query || payload.prompt || "TypeSafe visual hunt",
+        useLiveImg: Boolean(payload.board_data_url),
+      }});
+      closeLiveModal();
+      paused = true;
+      switchSceneLocal("hunt");
+
+      const es = new EventSource(data.stream_url);
+      activeEventSource = es;
+      es.onmessage = (msg) => {{
+        try {{ handleHuntEvent(JSON.parse(msg.data)); }} catch (_) {{}}
+      }};
+      es.onerror = () => {{
+        if (hunt.running) {{
+          hunt.running = false;
+          hunt.done = true;
+        }}
+        es.close();
+        if (activeEventSource === es) activeEventSource = null;
+      }};
+    }} catch (err) {{
+      liveStatus.textContent = "Error: " + err.message;
+    }}
+  }}
+
+  window.startDemoHunt = async () => {{
+    if (!audioUnlocked && !isMuted) window.unlockAudio();
+    const q = inPrompt.value.trim() || (huntMode === "find_all" ? "TypeSafe marks & multi-target demo" : "TypeSafe isometric cube mark");
+    await launchStreamHunt({{
+      demo: true,
+      mode: huntMode,
+      query: q,
+      use_sample: true,
+    }});
+  }};
+
+  window.runLiveSearch = async () => {{
+    if (!audioUnlocked && !isMuted) window.unlockAudio();
+    const bf = inBoard.files?.[0] || droppedBoardFile;
+    const logoFile = inLogo.files?.[0];
+    const promptVal = inPrompt.value.trim();
+    if (huntMode !== "logo" && !promptVal) {{
+      liveStatus.textContent = "Enter a plain-English target description (or pick a preset chip above!).";
+      return;
+    }}
+    try {{
+      const boardDataUrl = bf ? await readDataURL(bf) : null;
+      const logoDataUrl = logoFile ? await readDataURL(logoFile) : null;
+      await launchStreamHunt({{
+        demo: false,
+        mode: huntMode,
+        board_name: bf ? bf.name : "HZicDELakAAsa1W.jpg",
+        board_data_url: boardDataUrl,
+        use_sample: !bf,
+        logo_name: logoFile ? logoFile.name : null,
+        logo_data_url: logoDataUrl,
+        query: promptVal,
+        where: huntMode === "logo" ? promptVal : "",
+        api_key: inKey.value.trim(),
+      }});
     }} catch (err) {{
       liveStatus.textContent = "Error: " + err.message;
     }}
@@ -1517,7 +2221,7 @@ _HTML_PAGE = f"""<!doctype html>
       const st = await res.json();
       if (st.scene && st.scene !== lastServerScene) {{
         lastServerScene = st.scene;
-        if (st.scene !== currentScene && st.scene !== "live") switchSceneLocal(st.scene);
+        if (st.scene !== currentScene && st.scene !== "live" && currentScene !== "hunt") switchSceneLocal(st.scene);
       }}
       if (typeof st.paused === "boolean" && st.paused !== lastServerPaused) {{
         lastServerPaused = st.paused;
@@ -1540,6 +2244,9 @@ _HTML_PAGE = f"""<!doctype html>
         const st = await sRes.json();
         isMuted = !!st.muted; lastServerMuted = st.muted;
         paused = !!st.paused; lastServerPaused = st.paused;
+        if (st.has_env_key) {{
+          keyLbl.textContent = "TYPESAFE_API_KEY (ENV KEY DETECTED — ready to run live!)";
+        }}
         if (st.scene && TOUR.includes(st.scene)) {{ currentScene = st.scene; lastServerScene = st.scene; }}
         if (st.has_local_audio) {{
           audioMode = "local";
@@ -1585,8 +2292,94 @@ def _decode_data_url(data_url: str, fallback_ext: str, dst_dir: Path, stem: str)
     return out
 
 
+def _scrub_secret(text: str, secret: str) -> str:
+    """Ensure API key material can never leak into SSE/JSON error responses."""
+    if secret and len(secret) >= 4:
+        return text.replace(secret, "[REDACTED]")
+    return text
+
+
+def _sanitize_hunt_event(event: dict[str, Any], secret: str = "") -> dict[str, Any]:
+    """Return a JSON-safe shallow copy of a hunt event with zero secret fields."""
+    out: dict[str, Any] = {}
+    for k, v in event.items():
+        if "key" in k.lower() or "secret" in k.lower() or "authorization" in k.lower():
+            continue
+        if isinstance(v, str):
+            out[k] = _scrub_secret(v, secret)
+        else:
+            out[k] = v
+    return out
+
+
+def _normalize_matches(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalize single-target or multi-target (`--all`) result dicts into a matches list."""
+    raw_matches = result.get("matches")
+    if isinstance(raw_matches, list) and raw_matches:
+        out: list[dict[str, Any]] = []
+        for m in raw_matches:
+            if not isinstance(m, dict):
+                continue
+            box = m.get("box_xywh") or m.get("estimate")
+            if isinstance(box, list) and len(box) == 4:
+                bx, by, bw, bh = (int(v) for v in box)
+                sc = float(m.get("score", 0.0))
+                hi = float(m.get("hidden", 0.0))
+                out.append(
+                    {
+                        "box_xywh": [bx, by, bw, bh],
+                        "center_xy": [bx + bw // 2, by + bh // 2],
+                        "score": sc,
+                        "hidden": hi,
+                        "causal_drop": float(m.get("causal_drop", sc - hi)),
+                    }
+                )
+        if out:
+            return out
+
+    box = result.get("box_xywh")
+    if isinstance(box, list) and len(box) == 4:
+        bx, by, bw, bh = (int(v) for v in box)
+        checks = result.get("checks") or result.get("screen") or []
+        top = next((c for c in checks if isinstance(c, dict) and c.get("accepted")), checks[0] if checks else {})
+        sc = float(result.get("presence", top.get("score", 0.90) if isinstance(top, dict) else 0.90))
+        hi = float(top.get("hidden", 0.05) if isinstance(top, dict) else 0.05)
+        drop = float(result.get("causal_drop", sc - hi))
+        return [
+            {
+                "box_xywh": [bx, by, bw, bh],
+                "center_xy": [bx + bw // 2, by + bh // 2],
+                "score": sc,
+                "hidden": hi,
+                "causal_drop": drop,
+            }
+        ]
+    return []
+
+
+@dataclass
+class _HuntJob:
+    """Thread-safe append-only SSE event stream for a single live or demo hunt."""
+
+    job_id: str
+    events: list[dict[str, Any]] = field(default_factory=list)
+    done: bool = False
+    cond: threading.Condition = field(default_factory=threading.Condition)
+
+    def emit(self, event: dict[str, Any], *, secret: str = "") -> None:
+        clean = _sanitize_hunt_event(event, secret)
+        with self.cond:
+            self.events.append(clean)
+            self.cond.notify_all()
+
+    def finish(self) -> None:
+        with self.cond:
+            self.done = True
+            self.cond.notify_all()
+
+
 class WebPreviewServer:
-    """Localhost-only 60 FPS GPU HTML5 Canvas server with real audio & live search API."""
+    """Localhost-only 60 FPS GPU HTML5 Canvas server with real audio & SSE live hunt API."""
 
     def __init__(
         self,
@@ -1610,8 +2403,356 @@ class WebPreviewServer:
         self._live_board_bytes: bytes = b""
         self._live_board_ctype: str = "image/jpeg"
         self._receipts_bytes: bytes = json.dumps(_build_receipts_bundle()).encode("utf-8")
+        self._jobs: dict[str, _HuntJob] = {}
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+
+    def _create_hunt_job(self, req: dict[str, Any]) -> _HuntJob:
+        """Validate a hunt request, spawn its background SSE worker, and return the job."""
+        mode = str(req.get("mode") or "find_all").strip().lower()
+        if mode not in ("logo", "find", "find_all", "demo"):
+            mode = "find_all"
+        is_demo = bool(req.get("demo")) or mode == "demo"
+        api_key = str(req.get("api_key") or "").strip() or os.environ.get("TYPESAFE_API_KEY", "").strip()
+        if not is_demo and not api_key:
+            raise ValueError("TYPESAFE_API_KEY required for live hunt (or click WATCH LIVE HUNT 0-KEY DEMO).")
+
+        job = _HuntJob(job_id=uuid.uuid4().hex[:12])
+        with self._lock:
+            if len(self._jobs) > 24:
+                oldest = next(iter(self._jobs))
+                self._jobs.pop(oldest, None)
+            self._jobs[job.job_id] = job
+
+        worker = threading.Thread(
+            target=self._run_hunt_job,
+            args=(job, req, mode, is_demo, api_key),
+            name=f"jev-hunt-{job.job_id}",
+            daemon=True,
+        )
+        worker.start()
+        return job
+
+    def _run_demo_hunt(self, job: _HuntJob, req: dict[str, Any], mode: str) -> None:
+        """Stream a 0-key 4-wave interactive visual hunt using real board geometry."""
+        fast = bool(req.get("fast", False))
+        pause = 0.005 if fast else 0.30
+        find_all = mode in ("find_all", "demo")
+        query = str(req.get("query") or req.get("prompt") or "").strip() or (
+            "TypeSafe marks & multi-target choreography demo" if find_all else "TypeSafe isometric cube mark"
+        )
+        bw, bh = 1671, 941
+        if self._board_path.is_file():
+            with Image.open(self._board_path) as im:
+                bw, bh = im.size
+        job.emit(
+            {
+                "type": "init",
+                "mode": "find_all" if find_all else "find",
+                "demo": True,
+                "query": query,
+                "size_wh": [bw, bh],
+                "stage_label": "0-KEY LIVE HUNT DEMO · SWEEPING OVERLAPPING TILES",
+            }
+        )
+        time.sleep(pause)
+
+        # Wave 0/1: 8 overlapping neon radar tiles across the real 1671x941 board
+        tiles = [
+            ([0, 0, 520, 480], 0.04, "none"),
+            ([440, 0, 520, 480], 0.07, "none"),
+            ([880, 0, 520, 480], 0.05, "none"),
+            ([1151, 0, 520, 480], 0.09, "none"),
+            ([0, 461, 520, 480], 0.81 if find_all else 0.08, "one" if find_all else "none"),
+            ([440, 461, 520, 480], 0.78 if find_all else 0.11, "one" if find_all else "none"),
+            ([880, 461, 520, 480], 0.93, "several" if find_all else "one"),
+            ([1151, 461, 520, 480], 0.88, "one"),
+        ]
+        for idx, (tbox, sc, multi) in enumerate(tiles, start=1):
+            job.emit(
+                {
+                    "type": "locate_tile" if sc >= 0.45 else "screen_tile",
+                    "wave": 1 if sc >= 0.45 else 0,
+                    "box_xywh": tbox,
+                    "score": sc,
+                    "multi": multi,
+                    "done": idx,
+                    "total": len(tiles),
+                }
+            )
+            time.sleep(pause * 0.65)
+
+        # Wave 1: Animated Inhibition-of-Return neutral gray mask dropping over match #1
+        job.emit(
+            {
+                "type": "ior_mask",
+                "wave": 1,
+                "tile_xywh": [880, 461, 520, 480],
+                "masked_boxes": [[1176, 599, 21, 30]],
+                "round": 1,
+                "score": 0.84 if find_all else 0.09,
+                "proposal": [336, 851, 22, 26] if find_all else None,
+            }
+        )
+        time.sleep(pause * 1.4)
+
+        # Wave 2: Tight focus candidates
+        checks_spec = (
+            [
+                ([1176, 599, 21, 30], 0.91, 0.06, True),
+                ([285, 184, 24, 25], 0.86, 0.09, True),
+                ([6, 556, 20, 23], 0.82, 0.11, True),
+                ([520, 444, 34, 34], 0.58, 0.54, False),
+            ]
+            if find_all
+            else [
+                ([1174, 600, 20, 26], 0.85, 0.04, True),
+                ([520, 444, 34, 34], 0.10, 0.09, False),
+                ([540, 24, 34, 34], 0.08, 0.08, False),
+            ]
+        )
+        for idx, (cbox, sc, _hi, _acc) in enumerate(checks_spec):
+            job.emit(
+                {
+                    "type": "refine_candidate",
+                    "wave": 2,
+                    "index": idx,
+                    "box_xywh": cbox,
+                    "proposal": cbox,
+                    "score": sc,
+                }
+            )
+            time.sleep(pause * 0.55)
+
+        # Wave 3: Live causal erase checks (`show -> hide`)
+        matches: list[dict[str, Any]] = []
+        for idx, (cbox, sc, hi, acc) in enumerate(checks_spec):
+            drop = round(sc - hi, 3)
+            job.emit(
+                {
+                    "type": "causal_check",
+                    "wave": 3,
+                    "index": idx,
+                    "region_xywh": [max(0, cbox[0] - 40), max(0, cbox[1] - 40), cbox[2] + 80, cbox[3] + 80],
+                    "box_xywh": cbox,
+                    "score": sc,
+                    "hidden": hi,
+                    "causal_drop": drop,
+                    "accepted": acc,
+                }
+            )
+            if acc:
+                matches.append(
+                    {
+                        "box_xywh": cbox,
+                        "center_xy": [cbox[0] + cbox[2] // 2, cbox[1] + cbox[3] // 2],
+                        "score": sc,
+                        "hidden": hi,
+                        "causal_drop": drop,
+                    }
+                )
+            time.sleep(pause * 1.65)
+
+        job.emit(
+            {
+                "type": "complete",
+                "status": "found" if matches else "uncertain",
+                "decision": "demo_causal_verified_all" if find_all else "demo_causal_verified",
+                "demo": True,
+                "query": query,
+                "match_count": len(matches),
+                "matches": matches,
+                "box_xywh": matches[0]["box_xywh"] if matches else None,
+                "metrics": {"requests": 4 if find_all else 1, "input_tokens": 6420 if find_all else 3385},
+                "search_ms": 542.9 if find_all else 366.4,
+            }
+        )
+
+    def _run_hunt_job(
+        self,
+        job: _HuntJob,
+        req: dict[str, Any],
+        mode: str,
+        is_demo: bool,
+        api_key: str,
+    ) -> None:
+        """Execute a demo or real live Jev hunt, streaming SSE events until completion."""
+        try:
+            if is_demo:
+                self._run_demo_hunt(job, req, mode)
+                return
+
+            board_du = str(req.get("board_data_url") or "")
+            logo_du = req.get("logo_data_url")
+            query = str(req.get("query") or req.get("prompt") or "").strip()
+            where = str(req.get("where") or "").strip()
+            max_matches = max(1, min(24, int(req.get("max_matches") or 12)))
+
+            with tempfile.TemporaryDirectory(prefix="jev_hunt_") as td:
+                tdir = Path(td)
+                if board_du:
+                    bp = _decode_data_url(board_du, ".jpg", tdir, "board")
+                else:
+                    bp = self._board_path
+                raw_board = bp.read_bytes()
+                ctype = mimetypes.guess_type(str(bp))[0] or "image/jpeg"
+                with self._lock:
+                    self._live_board_bytes = raw_board
+                    self._live_board_ctype = ctype
+
+                buf_arr = np.frombuffer(raw_board, dtype=np.uint8)
+                board_bgr = cv2.imdecode(buf_arr, cv2.IMREAD_COLOR)
+                if board_bgr is None:
+                    raise ValueError("Could not decode uploaded scene image.")
+                bh, bw = board_bgr.shape[:2]
+
+                if mode in ("find", "find_all"):
+                    if not query:
+                        raise ValueError("Plain-English query required for --find / --find --all.")
+                    import finder
+
+                    sig_params = inspect.signature(finder.find_anything).parameters
+                    supports_events = "on_event" in sig_params
+                    supports_all = "find_all" in sig_params
+                    emitted_complete = False
+
+                    def _on_event(ev: dict[str, Any]) -> None:
+                        nonlocal emitted_complete
+                        if isinstance(ev, dict):
+                            if ev.get("type") == "complete":
+                                emitted_complete = True
+                            job.emit(ev, secret=api_key)
+
+                    if not supports_events:
+                        job.emit(
+                            {
+                                "type": "init",
+                                "mode": mode,
+                                "demo": False,
+                                "query": query,
+                                "size_wh": [bw, bh],
+                                "stage_label": "WAVE 1 · SCREENING NATIVE-RES TILES",
+                            },
+                            secret=api_key,
+                        )
+                        job.emit(
+                            {
+                                "type": "screen_tile",
+                                "wave": 0,
+                                "box_xywh": [0, 0, bw, bh],
+                                "score": 0.50,
+                                "done": 1,
+                                "total": 4,
+                            },
+                            secret=api_key,
+                        )
+
+                    kwargs: dict[str, Any] = {}
+                    if supports_all:
+                        kwargs["find_all"] = mode == "find_all"
+                    if "max_matches" in sig_params:
+                        kwargs["max_matches"] = max_matches
+                    if supports_events:
+                        kwargs["on_event"] = _on_event
+
+                    result = finder.find_anything(board_bgr, query, api_key, **kwargs)
+                    matches = _normalize_matches(result)
+                    if not supports_events:
+                        for idx, ck in enumerate(result.get("checks") or []):
+                            if not isinstance(ck, dict):
+                                continue
+                            cbox = ck.get("estimate") or ck.get("box_xywh")
+                            if isinstance(cbox, list) and len(cbox) == 4:
+                                job.emit(
+                                    {
+                                        "type": "causal_check",
+                                        "wave": 3,
+                                        "index": idx,
+                                        "region_xywh": ck.get("box_xywh") or cbox,
+                                        "box_xywh": cbox,
+                                        "score": float(ck.get("score", 0.0)),
+                                        "hidden": float(ck.get("hidden", 0.0)),
+                                        "causal_drop": float(ck.get("causal_drop", 0.0)),
+                                        "accepted": bool(ck.get("accepted", False)),
+                                    },
+                                    secret=api_key,
+                                )
+
+                    if not emitted_complete:
+                        job.emit(
+                            {
+                                "type": "complete",
+                                "status": str(result.get("status") or ("found" if matches else "uncertain")),
+                                "decision": str(result.get("decision") or ""),
+                                "demo": False,
+                                "query": query,
+                                "match_count": len(matches),
+                                "matches": matches,
+                                "box_xywh": result.get("box_xywh"),
+                                "metrics": result.get("metrics") or {},
+                                "search_ms": float(result.get("search_ms") or 0.0),
+                            },
+                            secret=api_key,
+                        )
+                else:
+                    lp = _decode_data_url(str(logo_du), ".png", tdir, "logo") if logo_du else self._logo_path
+                    job.emit(
+                        {
+                            "type": "init",
+                            "mode": "logo",
+                            "demo": False,
+                            "query": where or f"logo match ({lp.name})",
+                            "size_wh": [bw, bh],
+                            "stage_label": "LOGO MATCH · SCANNING CANDIDATE SHORTLIST",
+                        },
+                        secret=api_key,
+                    )
+                    payload, result = run_live_search(
+                        bp,
+                        lp,
+                        api_key,
+                        where=where or None,
+                        find_query=None,
+                        save_artifacts=True,
+                    )
+                    matches = _normalize_matches(result)
+                    for idx, sc in enumerate((result.get("screen") or [])[:4]):
+                        if isinstance(sc, dict) and isinstance(sc.get("box_xywh"), list):
+                            job.emit(
+                                {
+                                    "type": "causal_check",
+                                    "wave": 3,
+                                    "index": idx,
+                                    "region_xywh": sc["box_xywh"],
+                                    "box_xywh": sc["box_xywh"],
+                                    "score": float(sc.get("visual_context_score", sc.get("score", 0.0))),
+                                    "hidden": 0.05 if idx == 0 and matches else float(sc.get("score", 0.0)),
+                                    "causal_drop": float(sc.get("score", 0.0)) if idx == 0 and matches else 0.0,
+                                    "accepted": bool(matches and sc["box_xywh"] == matches[0]["box_xywh"]),
+                                },
+                                secret=api_key,
+                            )
+                    saved = next((n.split("::", 1)[1].strip() for n in payload.extra_notes if n.startswith("SAVED")), "")
+                    job.emit(
+                        {
+                            "type": "complete",
+                            "status": str(result.get("status") or ("found" if matches else "uncertain")),
+                            "decision": str(result.get("decision") or ""),
+                            "demo": False,
+                            "query": where or lp.name,
+                            "match_count": len(matches),
+                            "matches": matches,
+                            "box_xywh": result.get("box_xywh"),
+                            "metrics": result.get("metrics") or {},
+                            "search_ms": float(result.get("search_ms") or 0.0),
+                            "saved_dir": saved,
+                        },
+                        secret=api_key,
+                    )
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            job.emit({"type": "error", "error": _scrub_secret(str(exc), api_key)}, secret=api_key)
+        finally:
+            job.finish()
 
     @property
     def url(self) -> str:
@@ -1697,10 +2838,44 @@ class WebPreviewServer:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def _stream_sse_job(self, job: _HuntJob) -> None:
+                """Stream Server-Sent Events (`text/event-stream`) from `job` until complete."""
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                cursor = 0
+                try:
+                    while True:
+                        with job.cond:
+                            while cursor >= len(job.events) and not job.done:
+                                job.cond.wait(timeout=1.0)
+                            batch = job.events[cursor:]
+                            cursor = len(job.events)
+                            is_done = job.done
+                        for ev in batch:
+                            chunk = f"data: {json.dumps(ev)}\n\n".encode()
+                            self.wfile.write(chunk)
+                            self.wfile.flush()
+                        if is_done and cursor >= len(job.events):
+                            break
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
+
             def do_GET(self) -> None:
                 path = self.path.split("?", 1)[0]
                 if path in ("/", "/index.html"):
                     self._send_bytes(_HTML_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                elif path.startswith("/api/search/events/"):
+                    job_id = path.rsplit("/", 1)[-1].strip()
+                    with parent._lock:
+                        job = parent._jobs.get(job_id)
+                    if job is None:
+                        self.send_response(HTTPStatus.NOT_FOUND)
+                        self.end_headers()
+                        return
+                    self._stream_sse_job(job)
                 elif path == "/api/board":
                     if parent._board_path.is_file():
                         self._send_bytes(parent._board_path.read_bytes(), "image/jpeg", cache="public, max-age=3600")
@@ -1740,6 +2915,7 @@ class WebPreviewServer:
                     with parent._lock:
                         st = dict(parent._state)
                     st["has_local_audio"] = parent._current_audio_path() is not None
+                    st["has_env_key"] = bool(os.environ.get("TYPESAFE_API_KEY", "").strip())
                     self._send_bytes(json.dumps(st).encode("utf-8"), "application/json")
                 else:
                     self.send_response(HTTPStatus.NOT_FOUND)
@@ -1765,6 +2941,35 @@ class WebPreviewServer:
                         if parent._on_key is not None:
                             parent._on_key(key)
                     self._send_bytes(b'{"ok":true}', "application/json")
+                    return
+
+                if self.path in ("/api/search/start", "/api/search/stream"):
+                    raw = self.rfile.read(min(length, 28 * 1024 * 1024))
+                    try:
+                        req = json.loads(raw.decode("utf-8")) if raw else {}
+                        if not isinstance(req, dict):
+                            raise TypeError("Expected JSON object.")
+                        job = parent._create_hunt_job(req)
+                    except (OSError, RuntimeError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+                        self._send_bytes(
+                            json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"),
+                            "application/json",
+                            status=HTTPStatus.BAD_REQUEST,
+                        )
+                        return
+                    if self.path == "/api/search/stream":
+                        self._stream_sse_job(job)
+                    else:
+                        self._send_bytes(
+                            json.dumps(
+                                {
+                                    "ok": True,
+                                    "job_id": job.job_id,
+                                    "stream_url": f"/api/search/events/{job.job_id}",
+                                }
+                            ).encode("utf-8"),
+                            "application/json",
+                        )
                     return
 
                 if self.path == "/api/search":

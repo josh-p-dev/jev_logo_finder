@@ -293,6 +293,108 @@ class TestLauncherTui(unittest.TestCase):
             finally:
                 srv.stop()
 
+    def test_sse_live_hunt_stream_demo_duck_typed_events_and_key_hygiene(self) -> None:
+        """Verify SSE /api/search/start + /api/search/events + /api/search/stream & zero key leaks."""
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        try:
+            # 1. Direct POST /api/search/stream in 0-key find_all demo mode
+            demo_req = urllib.request.Request(
+                url + "api/search/stream",
+                data=json.dumps({"demo": True, "mode": "find_all", "query": "all umbrellas", "fast": True}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(demo_req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+                body = resp.read().decode("utf-8")
+            events = [
+                json.loads(line[6:])
+                for line in body.splitlines()
+                if line.startswith("data: ")
+            ]
+            kinds = [e["type"] for e in events]
+            self.assertEqual(kinds[0], "init")
+            self.assertIn("locate_tile", kinds)
+            self.assertIn("ior_mask", kinds)
+            self.assertIn("refine_candidate", kinds)
+            self.assertIn("causal_check", kinds)
+            self.assertEqual(kinds[-1], "complete")
+            done_ev = events[-1]
+            self.assertTrue(done_ev["demo"])
+            self.assertEqual(done_ev["status"], "found")
+            self.assertEqual(done_ev["match_count"], 3)
+            self.assertEqual(len(done_ev["matches"]), 3)
+
+            # 2. Split POST /api/search/start -> GET /api/search/events/<id> with mocked PR #46 find_all + on_event
+            import finder
+
+            fake_secret = "SECRET-KEY-SHOULD-NEVER-APPEAR-999"
+
+            def _fake_find_anything_stream(board_bgr, query, api_key, *, find_all=False, max_matches=12, on_event=None):
+                self.assertTrue(find_all)
+                self.assertEqual(api_key, fake_secret)
+                self.assertGreater(board_bgr.shape[0], 10)
+                if on_event is not None:
+                    on_event({"type": "init", "mode": "find_all", "query": query, "size_wh": [1671, 941], "api_key": fake_secret})
+                    on_event({"type": "ior_mask", "wave": 1, "masked_boxes": [[100, 100, 30, 30]], "round": 1, "score": 0.84})
+                    on_event({"type": "causal_check", "wave": 3, "index": 0, "box_xywh": [100, 100, 30, 30], "score": 0.91, "hidden": 0.05, "causal_drop": 0.86, "accepted": True})
+                return {
+                    "status": "found",
+                    "decision": "causal_verified_all",
+                    "box_xywh": [100, 100, 30, 30],
+                    "matches": [
+                        {"box_xywh": [100, 100, 30, 30], "score": 0.91, "hidden": 0.05, "causal_drop": 0.86},
+                        {"box_xywh": [420, 260, 28, 32], "score": 0.88, "hidden": 0.07, "causal_drop": 0.81},
+                    ],
+                    "metrics": {"requests": 3, "input_tokens": 4200},
+                    "search_ms": 512.0,
+                }
+
+            with mock.patch.object(finder, "find_anything", new=_fake_find_anything_stream):
+                start_req = urllib.request.Request(
+                    url + "api/search/start",
+                    data=json.dumps(
+                        {
+                            "demo": False,
+                            "mode": "find_all",
+                            "query": "all striped umbrellas",
+                            "use_sample": True,
+                            "api_key": fake_secret,
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(start_req, timeout=5) as resp:
+                    started = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(started["ok"])
+                    self.assertIn("/api/search/events/", started["stream_url"])
+
+                with urllib.request.urlopen(url.rstrip("/") + started["stream_url"], timeout=5) as resp:
+                    self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+                    sse_raw = resp.read().decode("utf-8")
+
+            # Strict secret hygiene: API key MUST NEVER appear in SSE stream or /api/state!
+            self.assertNotIn(fake_secret, sse_raw)
+            live_events = [json.loads(ln[6:]) for ln in sse_raw.splitlines() if ln.startswith("data: ")]
+            self.assertEqual(live_events[0]["type"], "init")
+            self.assertNotIn("api_key", live_events[0])
+            self.assertEqual(live_events[-1]["type"], "complete")
+            self.assertEqual(live_events[-1]["match_count"], 2)
+
+            with urllib.request.urlopen(url + "api/state", timeout=3) as resp:
+                state_raw = resp.read().decode("utf-8")
+                self.assertNotIn(fake_secret, state_raw)
+                st = json.loads(state_raw)
+                self.assertIn("has_env_key", st)
+
+            # 3. CLI guard: --all without --find exits cleanly with code 1
+            self.assertEqual(launch.main(["--all"]), 1)
+        finally:
+            srv.stop()
+
     # -----------------------------------------------------------------------
     # 4. Real-Track Audio Engine (WAV FFT, Clean Silence When Missing, Zero Chiptune!)
     # -----------------------------------------------------------------------
