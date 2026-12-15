@@ -4,6 +4,8 @@
 
 Find one small symbol in a crowded image, or abstain when the evidence is weak. Deterministic code proposes locations, [TypeSafe’s Jev](https://docs.typesafe.ai/images) judges visual matches, and the solver records what it used to decide.
 
+**Download and open offline** · [Switch between two requests](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html) · [Replay the one blind miss](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html) · [Rescore all 144 queries (ZIP)](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip)
+
 **1,486 proposals → 2 crops → 1 request.** On the supplied puzzle, auto found the 21 × 30 pixel mark at **(1186, 614)** in all four trials. It used 955 input tokens per search, 83% fewer than the four-grid baseline. [Every trial](example/trials.json) is available, including the slow ones.
 
 ![Auto replay showing the exact location, reference, matched pixels and one-request receipt](example/auto.jpg)
@@ -18,6 +20,12 @@ Put two copies of the puzzle side by side. Both logos have the same stroke error
 | [“in the right half of the board”](example/right.json) | 0.03 | **0.84** | (2857, 614) | 1 |
 
 In the first run both visual scores were **0.81**. Jev read the location request in parallel with the visual comparisons. Code used the resulting quadrant scores to break the tie. The [experiment](docs/jev/rank.md) includes both live runs and the first design that failed.
+
+## How much did ranking help?
+
+On [blind Round 2](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721375647), **Jev cleared 47/48 boards** with one request per query and no location hints. A board required two correct locations and one correct abstention. Jev cleared all 26 boards that the frozen `wide` baseline solved, plus 21 more.
+
+With the same three-crop limit and stroke check, local ranking cleared **31/48**. Letting geometry choose from the entire pool cleared **48/48**. The [one miss](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html) explains the gap. The correct crop ranked fifth. These were fresh examples from two familiar synthetic families. [Compare all four methods](RESEARCH.md#blind-round-2) or [verify the scores offline](blind_exam/README.md#reproduce-round-2).
 
 ## Try the recorded search without a key
 
@@ -57,9 +65,7 @@ Replace the two image paths with your board and reference. Use `--out DIR` to ke
 
 For sideways symbols add `--quarter-turns` to a local retrieval route. For transparent PNGs the solver and replay choose a contrasting black or white background from the visible pixels. The returned coordinates stay in the original image. See the [decision rules](docs/jev/vision-search-playbook.md) for early exits and abstention.
 
-## What the extra work buys
-
-The [blind evaluation](https://github.com/josh-p-dev/jev_logo_finder/issues/20) compares rank with the frozen local baseline and two ways to remove Jev. A complete board requires two correct locations **and** one correct abstention. The [experiment log](RESEARCH.md) separates development results from fresh predictions.
+## Puzzle speed and near misses
 
 | Route | Puzzle median | Puzzle requests | Fresh near-miss suite | Failure on that suite |
 | --- | ---: | ---: | ---: | --- |

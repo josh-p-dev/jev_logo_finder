@@ -1,5 +1,18 @@
 # One board, three queries
 
+## Reproduce Round 2
+
+The [Round 2 release](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1) pairs a fresh draw with the solver frozen at [e34a049](https://github.com/josh-p-dev/jev_logo_finder/commit/e34a049fa6829835718b06146d21acb04cec844e). Download [Jev-Round-2.zip](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip) and run these commands inside the extracted `Jev-Round-2` directory with Python 3.12.16. After installation, scoring runs offline. `KEY.json` is the revealed answer sheet.
+
+```sh
+python -m pip install numpy==2.3.5 opencv-python-headless==4.14.0.94 Pillow==13.0.0 requests==2.34.2
+python tools/blind_compare.py inputs KEY.json wide.jsonl jev-rank.jsonl --commitment commitment.txt
+```
+
+Compare the printed log hashes with the [prediction lock](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721346038) and the output with `score.json`. Under `all`, expect 144 matched proposal pools. Check `clean_boards` for each method. Wide completed 26 boards, local top three 31, Jev top three 47 and full-pool geometry 48. [Full results](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721375647) · [Deal a fresh test of rank](../docs/jev/rank.md#audit-a-fresh-deal)
+
+## Round 1 protocol and development data
+
 A cryptographically committed, post-submission blind exam protocol for [jev_logo_finder at 48e785b](https://github.com/josh-p-dev/jev_logo_finder/tree/48e785b5d5fc7a786387a341ec3ad8f115ece671). Anyone can deal a fresh round **after** the solver is frozen. The first round includes **every prediction** from two offline local controls. No paid inference was used to produce these scores.
 
 - **Frozen release archive & standalone viewer:** Download `Jev-Blind-Test.zip` (complete Round 1 kit including `round1/` boards, references, answer key, and `local.jsonl` / `wide.jsonl` logs) and `Jev-Challenge.html` from Release [blind-exam-v1](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1).
