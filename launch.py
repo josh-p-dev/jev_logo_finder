@@ -90,6 +90,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Reference-free Find-Anything plain-English description (no target logo image needed!).",
     )
+    parser.add_argument(
+        "--all",
+        dest="find_all",
+        action="store_true",
+        help="Find ALL distinct matching instances when used with --find (multi-target IOR search).",
+    )
     parser.add_argument("--mode", choices=("auto", "rank", "hybrid", "pure"), default=None, help="Solver mode for --live.")
     parser.add_argument("--out-dir", type=Path, default=None, help="Output directory for live run artifacts (default: .local/runs/<timestamp>/).")
 
@@ -115,6 +121,10 @@ def main(argv: list[str] | None = None) -> int:
         out = render_motion_demo_gif(args.export_gif)
         print(out)
         return 0
+
+    if args.find_all and not args.find_query:
+        print("Error: --all requires --find <query>.", file=sys.stderr)
+        return 1
 
     # Resolve positional drag-and-drop / instant-launch paths if provided
     positional_live = args.board_image is not None or args.find_query is not None
@@ -176,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
         live_board=live_board,
         live_where=args.where,
         live_find=args.find_query,
+        live_find_all=args.find_all,
         live_solver_mode=args.mode,
         out_dir=args.out_dir,
     )

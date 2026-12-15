@@ -163,6 +163,7 @@ class AppConfig:
     live_board: Path | None = None
     live_where: str | None = None
     live_find: str | None = None
+    live_find_all: bool = False
     live_solver_mode: str | None = None
     out_dir: Path | None = None
 
