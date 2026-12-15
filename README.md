@@ -1,67 +1,82 @@
 # *typesafe logo finder
 
-Find one reference symbol in a crowd of tiny icons. OpenCV narrows the search. Jev makes the final call in four differently arranged views, with no access to the original coordinates or similarity scores.
+[![Offline checks](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/checks.yml/badge.svg)](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/checks.yml) · [Experiment log](RESEARCH.md) · [Jev integration guide](docs/jev/README.md) · [Review history](https://github.com/josh-p-dev/jev_logo_finder/pulls?q=is%3Apr+is%3Aclosed)
 
-**[Recorded run](example/run.json)** · 1,486 proposals → 4 finalists → 4 concurrent Jev requests. All four Box predictions and all four Choice answers selected the same glyph. The [first release](https://github.com/josh-p-dev/jev_logo_finder/tree/19a6e27) took **415 ms** on this run, including 82 ms for local retrieval. Timings exclude Python startup, file decoding and saving.
+Find one small symbol in a crowded image, or abstain when the evidence is weak. Deterministic code proposes locations, [TypeSafe’s Jev](https://docs.typesafe.ai/images) judges visual matches, and the solver records what it used to decide.
 
-![Jev found the same symbol at (1186, 614) in four layouts. Each green rectangle is a returned Box.](example/proof.png)
+**1,486 proposals → 2 crops → 1 request.** On the supplied puzzle, auto found the 21 × 30 pixel mark at **(1186, 614)** in all four trials. It used 955 input tokens per search, 83% fewer than the four-grid baseline. [Every trial](example/trials.json) is available, including the slow ones.
 
-## Run it
+![Auto replay showing the exact location, reference, matched pixels and one-request receipt](example/auto.jpg)
 
-Use Python 3.10+ and either set `TYPESAFE_API_KEY` or put the key on one line in the ignored file `typesafeAPI_key.txt`. Live inference sends the normalized reference and the four rearranged grids to TypeSafe. It can incur API charges.
+## Try the recorded search without a key
+
+Use Python 3.10 or later. From the project root, run
 
 ```sh
 python -m pip install -r requirements.txt
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png
+python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/pure.json replay.html
 ```
 
-Swap the two paths for any board and reference. Use `--key-file PATH` for another key file, `--out DIR` for another output directory, or `--offline` to see the highest-scoring local proposal without contacting Jev.
+Open `replay.html`. Select a region, use **← →** to move through the search, or **↑ ↓** to compare candidates. On the result, choose **Hide the predicted region**. Jev’s recorded match score fell from **0.85 to 0.04** when that rectangle was covered. The page works offline and contains both input images. Share it only when those images may be shared.
 
-Add `--quarter-turns` when a logo might be sideways or upside down. The scanner checks four orientations in the same batch and aligns the finalists for Jev. The returned box stays in the original board's coordinate system.
+This example uses the experimental Jev-only route. Its prediction was two pixels left and one pixel above the center in the screenshot. Substitute [`example/auto.json`](example/auto.json) for the exact match, or [`example/run.json`](example/run.json) to inspect the balanced vote.
 
-The CLI writes `results/result.json` with the shortlist, grid layouts, model answers and timings. A hit also produces `marked.jpg` and an enlarged `crop.png`. Coordinates are zero-based from the upper left. Boxes use `[x, y, width, height]`. Exit code 2 means no candidates or insufficient agreement. An API failure exits with an error.
+## Search a new board
 
-To reconstruct the four grids and overlay the actual Jev boxes from the saved run, no key required, run
+Set `TYPESAFE_API_KEY` in your environment or use a single-line key file at the ignored path `typesafeAPI_key.txt`. Use `--key-file PATH` for a different file. Live searches send image data to TypeSafe and may incur charges. Auto and pure can send tiles containing surrounding pixels.
 
 ```sh
-python proof.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/run.json proof.png
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode auto --replay
 ```
 
-## Why shuffle the grid?
+Replace the two image paths with your board and reference. Use `--out DIR` to keep separate runs. The CLI writes `result.json`, an optional `replay.html`, and on a hit, `marked.jpg` and `crop.png`. Coordinates start at the top left. Boxes use `[x, y, width, height]`. Exit codes are 0 for a result, 2 for abstention and 1 for a search error.
 
-A model that always picks the same quadrant gets exactly one vote per candidate across the four layouts. It cannot win by position.
+| What you have | Run with | How it decides |
+| --- | --- | --- |
+| One distinctive mark | `--mode auto` | Ask about two crops in one shared-state request. Widen on ambiguity and fall back to tiles when needed. |
+| Touching marks or detached strokes | `--screen 12` | Mix contours with multiscale windows, then ask one Noul question per crop in parallel. |
+| Separated icons | Default | Send four grids concurrently. Each candidate occupies each quadrant once. |
+| Unreliable segmentation | `--mode pure` | Ask Jev to localize within overlapping tiles. Zoom and verify against a masked copy. Experimental. |
+| Local inspection | `--offline` | Show the best local proposal. This mode cannot verify presence. |
 
-1. **Extract** the foreground from the largest color difference relative to a sampled background. Adaptive thresholding and external contours supply the boxes.
-2. **Rank** lightly smoothed, aspect-preserving 24 × 24 thumbnails by normalized cross-correlation in one batch. The four strongest crops are rendered from their original pixels.
-3. **Ask** [Jev](https://docs.typesafe.ai/images) three questions per layout. [Box](https://docs.typesafe.ai/primitives/box) locates a glyph, [Choice](https://docs.typesafe.ai/primitives/choice) picks a quadrant, and [Noul](https://docs.typesafe.ai/primitives/noul) estimates whether a match exists.
-4. **Undo** the permutations. If median presence is at most 0.5, abstain. Otherwise, accept a unanimous match. A split triggers one extra call with a separate Noul question per finalist. Exactly one candidate with localization support must score above 0.5 or the solver abstains. Votes from the same model are correlated.
+For sideways symbols add `--quarter-turns` to a local retrieval route. The returned coordinates stay in the original image. See the [decision rules](docs/jev/vision-search-playbook.md) for early exits and abstention.
 
-Removing the winning glyph and running again produced [median presence 0.11](example/absent.json). Six localization votes favored one decoy, but the presence check stopped it from being returned.
+## What the extra work buys
 
-## Checks and limits
+| Route | Puzzle median | Puzzle requests | Fresh near-miss suite | Failure on that suite |
+| --- | ---: | ---: | ---: | --- |
+| Auto | 392 ms | 1 | 11/12 | Missed one target |
+| Balanced grids | 522 ms | 4 | 11/12 | One false alarm |
+| Screen 12 | 708 ms | 1 | 12/12 | None observed |
+| Jev-only | 1,084 ms | 13 | Unmeasured | — |
+
+Puzzle times are medians of four live searches per route. The separate 12-board suite has six present and six absent targets. It tests small stroke edits. All targets share a hole count, so these results alone say little about photographs or other logo families. Auto may cost more than the baseline on a difficult board.
+
+A wider screen also scored 16/16 on a letter suite, then **15/16 on repeat**. We [traced the false alarm](https://github.com/josh-p-dev/jev_logo_finder/issues/5) to a near tie, added a regression test, and kept the failed run. The [experiment log](RESEARCH.md) includes the original scores, repeat runs, dataset limitations, prior research and reproduction commands.
+
+## Why rotate the grid?
+
+A model that always chooses one quadrant casts an equal number of votes for every candidate across four layouts. Each layout asks a [Box](https://docs.typesafe.ai/primitives/box) for the location, a [Choice](https://docs.typesafe.ai/primitives/choice) for the quadrant and a [Noul](https://docs.typesafe.ai/primitives/noul) for presence. Removing the target left six votes for a decoy. [Median presence was just 0.11](example/absent.json), so the solver abstained.
+
+<details>
+<summary>Inspect the four recorded layouts and returned boxes</summary>
+
+![Green rectangles are Jev's returned boxes in the four shuffled views](example/proof.png)
+
+Regenerate the proof with `python proof.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/run.json proof.png`. This grid view requires a successful four-grid report.
+
+</details>
+
+## Verify and extend
 
 ```sh
 python -m unittest discover -s tests -v
+python benchmarks/loops.py
+python benchmark.py results/loops/manifest.json
 ```
 
-Tests generate unrelated symbols across positions, scales, colors, contrast reversals and JPEG compression. A mocked HTTP test decodes the outgoing PNGs, requires four simultaneous workers, and forces the third-ranked candidate to win.
-
-Designed for separated symbols on a mostly flat background. The default assumes upright icons. Touching icons can merge, disconnected marks can split, and a target outside the top four cannot be recovered by Jev. Offline mode always reports a proposal when one exists and does not test presence.
+These commands need no key. The tests recompute the saved benchmark totals and check transport, geometry, voting, abstention and replay behavior. Paid benchmarking requires an explicit `--live` flag.
 
 ## Agent-native Jev docs
 
-This repo includes a distilled, agent-native reference for **TypeSafe's Jev (`jev-1.14.0`) System One API**—pulled from the live [docs index](https://docs.typesafe.ai/llms.txt), [OpenAPI 3.1.0 schema](https://api.typesafe.ai/openapi.json), and official [`typesafe-ai/skills`](https://github.com/typesafe-ai/skills)—so both coding agents and engineers can build idiomatic System One workflows directly from the repo.
-
-Start at [`AGENTS.md`](AGENTS.md) or [`docs/jev/README.md`](docs/jev/README.md):
-
-| Doc | Contents |
-| - | - |
-| [`docs/jev/README.md`](docs/jev/README.md) | 60-second Jev 1.14 cheat sheet and progressive-disclosure index |
-| [`docs/jev/api-reference.md`](docs/jev/api-reference.md) | Endpoints, Danger-Zone headers, multipart vs base64, gzip/zstd, pricing, context limits, error codes |
-| [`docs/jev/primitives-and-confidence.md`](docs/jev/primitives-and-confidence.md) | `noul`, `choice`, `score`, and `box` schemas, structured criteria, exact confidence formulas, gating rules |
-| [`docs/jev/images-and-box.md`](docs/jev/images-and-box.md) | Composable images in `state`/`instructions`/`criteria`, `280–1568 px` & `32 MiB` bounds, box unmapping |
-| [`docs/jev/patterns-and-cookbooks.md`](docs/jev/patterns-and-cookbooks.md) | All 7 official System One patterns + vision, beam-search, parallel-question, and zoom-refine recipes |
-| [`docs/jev/jaggedness-and-craft.md`](docs/jev/jaggedness-and-craft.md) | All 9 documented failure modes & workarounds, prompt-gymnastics flags, anti-benchmaxxing eval discipline |
-| [`docs/jev/python-sdk.md`](docs/jev/python-sdk.md) | `typesafe-sdk` async/multipart/zstd/retry usage and high-concurrency tuning |
-| [`docs/jev/vision-search-playbook.md`](docs/jev/vision-search-playbook.md) | High-leverage Jev 1.14 visual search designs (Pure-Jev tile beam search, images-in-criteria, single-request Noul fan-out) |
-| [`docs/jev/official-skill.md`](docs/jev/official-skill.md) · [`openapi.json`](docs/jev/openapi.json) · [`llms.txt`](docs/jev/llms.txt) | Verbatim upstream TypeSafe skill (MIT), OpenAPI spec, and 155-page URL index |
+Start with [AGENTS.md](AGENTS.md) and the [Jev 1.14 guide](docs/jev/README.md). The [API contract](docs/jev/api-reference.md), [primitives](docs/jev/primitives-and-confidence.md), [image transforms](docs/jev/images-and-box.md), [patterns](docs/jev/patterns-and-cookbooks.md), [failure modes](docs/jev/jaggedness-and-craft.md) and [SDK examples](docs/jev/python-sdk.md) are organized by task. CI validates ten JSON examples against the [OpenAPI snapshot](docs/jev/openapi.json). The [upstream skill](docs/jev/official-skill.md) includes its [MIT notice](docs/jev/LICENSE-typesafe.txt).
