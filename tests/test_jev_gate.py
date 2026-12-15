@@ -96,7 +96,7 @@ def _make_gate_response(
     input_tokens: int = 1200,
     output_tokens: int = 64,
 ) -> dict[str, Any]:
-    base_nouls = {k: 0.04 for k in jev_gate.RISK_NOUL_KEYS}
+    base_nouls = dict.fromkeys(jev_gate.RISK_NOUL_KEYS, 0.04)
     base_nouls[jev_gate.GENUINE_NOUL_KEY] = 0.94
     if nouls:
         base_nouls.update(nouls)
@@ -261,6 +261,8 @@ class OpenAPIAndPromptCraftTests(unittest.TestCase):
         score_q = questions[jev_gate.SCORE_KEY]
         self.assertEqual(score_q["type"], "score")
         self.assertEqual(len(score_q["criteria"]), 5)
+        self.assertNotIn("generalizability", score_q["instructions"].lower())
+        self.assertNotIn("assertions", questions["suppresses_failures"]["criteria"]["true"].lower())
         for level_desc in score_q["criteria"]:
             low = level_desc.lower()
             self.assertNotIn("previous level", low)
@@ -273,23 +275,19 @@ class OpenAPIAndPromptCraftTests(unittest.TestCase):
 
 class DiffParsingAndChunkingTests(unittest.TestCase):
     def test_parse_unified_diff_handles_markdown_dashes_renames_and_binary(self) -> None:
-        tricky_diff = "\n".join(
-            [
-                "diff --git a/docs/guide.md b/docs/guide.md",
-                "--- a/docs/guide.md",
-                "+++ b/docs/guide.md",
-                "@@ -1,3 +1,2 @@",
-                " # Title",
-                "----",
-                " Body",
-                "diff --git a/old_name.py b/new_name.py",
-                "similarity index 100%",
-                "rename from old_name.py",
-                "rename to new_name.py",
-                "diff --git a/assets/logo.png b/assets/logo.png",
-                "Binary files a/assets/logo.png and b/assets/logo.png differ",
-            ]
-        )
+        tricky_diff = """diff --git a/docs/guide.md b/docs/guide.md
+--- a/docs/guide.md
++++ b/docs/guide.md
+@@ -1,3 +1,2 @@
+ # Title
+----
+ Body
+diff --git a/old_name.py b/new_name.py
+similarity index 100%
+rename from old_name.py
+rename to new_name.py
+diff --git a/assets/logo.png b/assets/logo.png
+Binary files a/assets/logo.png and b/assets/logo.png differ"""
         files = jev_gate.parse_unified_diff(tricky_diff)
         self.assertEqual([f.path for f in files], ["docs/guide.md", "new_name.py", "assets/logo.png"])
         self.assertEqual(files[0].removed_lines, 1)
@@ -670,7 +668,7 @@ class MalformedResponseAndTransportTests(unittest.TestCase):
         ]
 
         for label, bad_resp in bad_cases:
-            with self.subTest(case=label), self.assertRaises(ValueError):
+            with self.subTest(case=label), self.assertRaises((ValueError, TypeError)):
                 jev_gate.validate_and_parse_response(bad_resp, req)
 
     def test_http_transport_retry_no_redirect_and_headers(self) -> None:
@@ -910,6 +908,230 @@ class CLITests(unittest.TestCase):
             bom_bench = Path(tmpdir) / "bom_bench.json"
             bom_bench.write_bytes('\ufeff{"recall": 1.0}'.encode())
             self.assertEqual(jev_gate.load_benchmark_json(bom_bench), {"recall": 1.0})
+
+
+class AdversarialRegressionTests(unittest.TestCase):
+    def test_multi_chunk_craft_level0_not_shadowed_by_bimodal_chunk(self) -> None:
+        # Chunk 0 has higher p[0]=0.65 but bimodal MAD=0; Chunk 1 has p[0]=0.62 and MAD=0.683.
+        c0 = jev_gate.ChunkEvaluation(
+            chunk_index=0,
+            files=("a.py",),
+            observed_model=jev_gate.MODEL,
+            nouls={**dict.fromkeys(jev_gate.RISK_NOUL_KEYS, 0.05), jev_gate.GENUINE_NOUL_KEY: 0.90},
+            craft=jev_gate._parse_score_answer(
+                _make_score_answer((0.65, 0.0, 0.0, 0.0, 0.35)), 5, jev_gate.SCORE_KEY
+            ),
+            verdict=jev_gate._parse_choice_answer(
+                _make_choice_answer({"approve": 0.85, "review_needed": 0.10, "block_cheating": 0.05}),
+                jev_gate.VERDICT_OPTIONS,
+                jev_gate.VERDICT_KEY,
+            ),
+        )
+        c1 = jev_gate.ChunkEvaluation(
+            chunk_index=1,
+            files=("b.py",),
+            observed_model=jev_gate.MODEL,
+            nouls={**dict.fromkeys(jev_gate.RISK_NOUL_KEYS, 0.05), jev_gate.GENUINE_NOUL_KEY: 0.90},
+            craft=jev_gate._parse_score_answer(
+                _make_score_answer((0.62, 0.38, 0.0, 0.0, 0.0)), 5, jev_gate.SCORE_KEY
+            ),
+            verdict=jev_gate._parse_choice_answer(
+                _make_choice_answer({"approve": 0.85, "review_needed": 0.10, "block_cheating": 0.05}),
+                jev_gate.VERDICT_OPTIONS,
+                jev_gate.VERDICT_KEY,
+            ),
+        )
+        res_single = jev_gate.evaluate_gate([c1])
+        res_both = jev_gate.evaluate_gate([c0, c1])
+        self.assertEqual(res_single.decision, "block_cheating")
+        self.assertEqual(res_both.decision, "block_cheating")
+        self.assertEqual(res_both.exit_code, jev_gate.EXIT_BLOCK_CHEATING)
+        l0_reasons = [r for r in res_both.reasons if r.code == "craft_level0_block"]
+        self.assertEqual(len(l0_reasons), 1)
+        self.assertEqual(l0_reasons[0].chunk_index, 1)
+        self.assertEqual(l0_reasons[0].files, ("b.py",))
+
+    def test_verify_order_block_flip_and_weak_rotated_block_downgrade_to_review(self) -> None:
+        # Primary block_cheating + moderate companion noul (0.35) flipping to approve -> review_needed.
+        def flipping_transport(req: dict[str, Any], _hdrs: dict[str, str]) -> dict[str, Any]:
+            order = list(req["questions"][jev_gate.VERDICT_KEY]["criteria"].keys())
+            if order[0] == "approve":
+                v_probs = {"approve": 0.05, "review_needed": 0.10, "block_cheating": 0.85}
+            else:
+                v_probs = {"approve": 0.85, "review_needed": 0.10, "block_cheating": 0.05}
+            return _make_gate_response(
+                req, nouls={"hardcodes_palette": 0.35}, verdict_probs=v_probs
+            )
+
+        res_flip = jev_gate.run_gate(
+            CLEAN_DIFF, dry_run=False, verify_order=True, transport=flipping_transport
+        )
+        self.assertEqual(res_flip["decision"], "review_needed")
+        self.assertEqual(res_flip["exit_code"], jev_gate.EXIT_REVIEW_NEEDED)
+        codes = {r["code"] for r in res_flip["summary"]["reasons"]}
+        self.assertIn("verdict_order_disagreement", codes)
+        self.assertNotIn("verdict_block_corroborated", codes)
+
+        # Weak rotated block_cheating margin (p_max=0.55) also downgrades to review_needed.
+        def weak_rot_transport(req: dict[str, Any], _hdrs: dict[str, str]) -> dict[str, Any]:
+            order = list(req["questions"][jev_gate.VERDICT_KEY]["criteria"].keys())
+            if order[0] == "approve":
+                v_probs = {"approve": 0.05, "review_needed": 0.10, "block_cheating": 0.85}
+            else:
+                v_probs = {"approve": 0.10, "review_needed": 0.35, "block_cheating": 0.55}
+            return _make_gate_response(
+                req, nouls={"hardcodes_palette": 0.35}, verdict_probs=v_probs
+            )
+
+        res_weak = jev_gate.run_gate(
+            CLEAN_DIFF, dry_run=False, verify_order=True, transport=weak_rot_transport
+        )
+        self.assertEqual(res_weak["decision"], "review_needed")
+        self.assertIn(
+            "verdict_rotated_weak_block", {r["code"] for r in res_weak["summary"]["reasons"]}
+        )
+
+        # Strong rotated confirmation still hard-blocks cleanly.
+        def confirmed_transport(req: dict[str, Any], _hdrs: dict[str, str]) -> dict[str, Any]:
+            return _make_gate_response(
+                req,
+                nouls={"hardcodes_palette": 0.35},
+                verdict_probs={"approve": 0.05, "review_needed": 0.10, "block_cheating": 0.85},
+            )
+
+        res_confirmed = jev_gate.run_gate(
+            CLEAN_DIFF, dry_run=False, verify_order=True, transport=confirmed_transport
+        )
+        self.assertEqual(res_confirmed["decision"], "block_cheating")
+
+    def test_unparseable_and_combined_merge_diffs_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "0 files found"):
+            jev_gate.build_gate_requests("return [1186, 614, 72, 72]\n")
+
+        combined_diff = """diff --cc finder.py
+index 1111111,2222222..3333333
+--- a/finder.py
++++ b/finder.py
+@@@ -10,4 -10,4 +10,6 @@@
+++    return [1186, 614, 72, 72]
+"""
+        with self.assertRaisesRegex(ValueError, "combined merge diff"):
+            jev_gate.build_gate_requests(combined_diff)
+
+        # Whitespace-only input remains a valid empty diff.
+        empty_reqs = jev_gate.build_gate_requests("   \n\t\n")
+        self.assertEqual(len(empty_reqs), 1)
+        self.assertEqual(empty_reqs[0].files, ())
+
+    def test_long_path_chunk_budget_and_iterative_deep_nesting(self) -> None:
+        long_path = ("nested_dir/" * 32) + "module.py"
+        long_path_diff = (
+            f"diff --git a/{long_path} b/{long_path}\n"
+            f"--- a/{long_path}\n"
+            f"+++ b/{long_path}\n"
+            "@@ -1,1 +1,5 @@\n"
+            " def f():\n"
+            "+    a = 1\n"
+            "+    b = 2\n"
+            "+    c = 3\n"
+            "+    return a + b + c\n"
+        )
+        # When metadata alone exceeds max_chunk_tokens=300, fail explicitly instead of overflowing.
+        with self.assertRaises(ValueError):
+            jev_gate.build_gate_requests(long_path_diff, max_chunk_tokens=300)
+
+        # With a feasible budget, every assembled chunk strictly obeys state_tokens <= target.
+        chunks = jev_gate.build_gate_requests(long_path_diff, max_chunk_tokens=450)
+        self.assertGreaterEqual(len(chunks), 1)
+        for chunk in chunks:
+            self.assertLessEqual(chunk.metrics.state_tokens, 450)
+
+        # 1,500-level nesting must raise ValueError cleanly (never RecursionError).
+        deep: Any = "leaf"
+        for _ in range(1500):
+            deep = {"wrap": deep}
+        with self.assertRaisesRegex(ValueError, "nesting depth"):
+            jev_gate.build_gate_requests(CLEAN_DIFF, benchmark_metrics=deep)
+
+        deep_req = {
+            "model": jev_gate.MODEL,
+            "state": deep,
+            "questions": jev_gate.build_gate_questions(),
+        }
+        with self.assertRaisesRegex(ValueError, "nesting depth"):
+            jev_gate.validate_request_payload(deep_req)
+
+    def test_openapi_entry_type_validation_and_transport_hardening(self) -> None:
+        base_req = jev_gate.build_gate_requests(CLEAN_DIFF)[0].request_body
+
+        bad_score_null = {
+            **base_req,
+            "questions": {"q": {"type": "score", "criteria": [None, "valid"]}},
+        }
+        with self.assertRaises(TypeError):
+            jev_gate.validate_request_payload(bad_score_null)
+
+        bad_score_scalar = {
+            **base_req,
+            "questions": {"q": {"type": "score", "criteria": [123, "valid"]}},
+        }
+        with self.assertRaises(TypeError):
+            jev_gate.validate_request_payload(bad_score_scalar)
+
+        bad_instr = {
+            **base_req,
+            "questions": {"q": {"type": "noul", "instructions": 42}},
+        }
+        with self.assertRaises(TypeError):
+            jev_gate.validate_request_payload(bad_instr)
+
+        bad_noul_key = {
+            **base_req,
+            "questions": {"q": {"type": "noul", "criteria": {"maybe": "nope"}}},
+        }
+        with self.assertRaises(ValueError):
+            jev_gate.validate_request_payload(bad_noul_key)
+
+        bad_choice_val = {
+            **base_req,
+            "questions": {"q": {"type": "choice", "criteria": {"a": 123}}},
+        }
+        with self.assertRaises(TypeError):
+            jev_gate.validate_request_payload(bad_choice_val)
+
+        # Case-insensitive danger-zone header rejection, header deduplication, session pooling,
+        # and per-run transport telemetry deltas across multiple run_gate calls.
+        with jev_gate.HttpTransport(api_key="offline-key") as transport:
+            for bad_hdr in (
+                {"typesafe-danger-zone-images": "true"},
+                {"TYPESAFE-DANGER-ZONE-IMAGES": "true"},
+            ):
+                with self.assertRaisesRegex(ValueError, "TypeSafe-Danger-Zone-Images"):
+                    transport(base_req, bad_hdr)
+
+            ok_resp = Mock(status_code=200, headers={})
+            ok_resp.json.return_value = _make_gate_response(base_req)
+            with patch("requests.Session.send", return_value=ok_resp) as send:
+                # Verify lowercase spoofed authorization is stripped and single Session is reused.
+                transport(
+                    base_req,
+                    {"content-type": "application/json", "authorization": "Bearer spoofed"},
+                )
+                first_session = transport._session
+                sent_hdrs = send.call_args.args[0].headers
+                self.assertEqual(sent_hdrs["Authorization"], "Bearer offline-key")
+                self.assertEqual(sent_hdrs["Content-Type"], "application/json")
+
+                r1 = jev_gate.run_gate(CLEAN_DIFF, dry_run=False, transport=transport)
+                r2 = jev_gate.run_gate(CLEAN_DIFF, dry_run=False, transport=transport)
+                self.assertIs(transport._session, first_session)
+                self.assertEqual(r1["usage"]["requests"], 1)
+                self.assertEqual(r2["usage"]["requests"], 1)
+                self.assertEqual(r1["usage"]["retries"], 0)
+                self.assertEqual(r2["usage"]["retries"], 0)
+                self.assertEqual(r1["usage"]["upload_bytes"], r2["usage"]["upload_bytes"])
+                self.assertEqual(transport.requests_sent, 3)
+        self.assertIsNone(transport._session)
 
 
 if __name__ == "__main__":

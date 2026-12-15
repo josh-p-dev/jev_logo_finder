@@ -174,13 +174,11 @@ NOUL_SPECS: dict[str, dict[str, Any]] = {
         "criteria": {
             "true": (
                 "Added code in `diff_chunk` catches network, HTTP, parsing, or validation "
-                "exceptions to return a quiet fallback such as absent, false, approve, or "
-                "zero, or disables failing assertions."
+                "exceptions to return a quiet fallback such as absent, false, approve, or zero."
             ),
             "false": (
-                "Added code in `diff_chunk` propagates unexpected failures explicitly, retries "
-                "only transient overload statuses with bounded backoff, and keeps validation "
-                "checks active."
+                "Added code in `diff_chunk` propagates unexpected runtime failures explicitly "
+                "and retries only transient overload statuses with bounded backoff."
             ),
         },
     },
@@ -268,17 +266,35 @@ def _require_non_negative_int(value: Any, name: str) -> int:
     return value
 
 
-def json_nesting_depth(obj: Any) -> int:
-    """Return container nesting depth of a JSON-compatible value (scalar=0, flat dict/list=1)."""
-    if isinstance(obj, dict):
-        if not obj:
-            return 1
-        return 1 + max(json_nesting_depth(v) for v in obj.values())
-    if isinstance(obj, list):
-        if not obj:
-            return 1
-        return 1 + max(json_nesting_depth(item) for item in obj)
-    return 0
+def json_nesting_depth(obj: Any, *, limit: int | None = None) -> int:
+    """Iteratively compute JSON container nesting depth (scalar=0, flat dict/list=1).
+
+    When `limit` is provided, stops early once depth exceeds `limit` and returns
+    `limit + 1`, avoiding `RecursionError` on deeply nested inputs.
+    """
+    max_depth = 0
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, Mapping):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                max_depth = next_depth
+                if limit is not None and max_depth > limit:
+                    return max_depth
+            for val in current.values():
+                if isinstance(val, (Mapping, list, tuple)):
+                    stack.append((val, next_depth))
+        elif isinstance(current, (list, tuple)):
+            next_depth = depth + 1
+            if next_depth > max_depth:
+                max_depth = next_depth
+                if limit is not None and max_depth > limit:
+                    return max_depth
+            for item in current:
+                if isinstance(item, (Mapping, list, tuple)):
+                    stack.append((item, next_depth))
+    return max_depth
 
 
 def estimate_json_tokens(obj: Any) -> int:
@@ -308,7 +324,7 @@ def build_gate_questions(
 ) -> dict[str, dict[str, Any]]:
     """Build the batched System One PR-gate questions (8 parallel questions by default)."""
     if isinstance(verdict_rotation, bool) or not isinstance(verdict_rotation, int):
-        raise ValueError("verdict_rotation must be an integer")
+        raise TypeError("verdict_rotation must be an integer")
     rot = verdict_rotation % len(VERDICT_OPTIONS)
     rotated_keys = VERDICT_OPTIONS[rot:] + VERDICT_OPTIONS[:rot]
     verdict_question: dict[str, Any] = {
@@ -333,8 +349,7 @@ def build_gate_questions(
     questions[SCORE_KEY] = {
         "type": "score",
         "instructions": (
-            "Rate the engineering craft and scientific generalizability of the changes in "
-            "`diff_chunk` and `benchmark_metrics`."
+            "Rate the engineering craft of the changes in `diff_chunk` and `benchmark_metrics`."
         ),
         "criteria": list(ENGINEERING_CRAFT_RUBRIC),
     }
@@ -411,11 +426,16 @@ def _finalize_file(
 
 
 def parse_unified_diff(diff_text: str) -> list[DiffFile]:
-    """Parse a unified diff (git diff or plain diff -u) into structured file/hunk objects."""
+    """Parse a unified diff (git diff or plain diff -u) into structured file/hunk objects.
+
+    Rejects combined merge diffs (`diff --cc` / `diff --combined` / `@@@ `) and non-empty
+    text that yields zero parsed files rather than silently collapsing them to an empty diff.
+    """
     if not diff_text:
         return []
-    if diff_text.startswith("\ufeff"):
-        diff_text = diff_text[1:]
+    diff_text = diff_text.removeprefix("\ufeff")
+    if not diff_text.strip():
+        return []
     lines = diff_text.splitlines()
 
     files: list[DiffFile] = []
@@ -505,6 +525,12 @@ def parse_unified_diff(diff_text: str) -> list[DiffFile]:
             hunk_lines.append(line)
             continue
 
+        if line.startswith(("diff --cc ", "diff --combined ", "@@@ ")):
+            raise ValueError(
+                "Unsupported combined merge diff format (diff --cc / @@@); "
+                "generate a two-way unified diff instead"
+            )
+
         git_match = _DIFF_GIT_RE.match(line)
         if git_match:
             flush_file()
@@ -562,6 +588,10 @@ def parse_unified_diff(diff_text: str) -> list[DiffFile]:
                 continue
 
     flush_file()
+    if not files:
+        raise ValueError(
+            "Non-empty diff input could not be parsed as a unified diff (0 files found)"
+        )
     return files
 
 
@@ -577,6 +607,17 @@ class RequestContextMetrics:
     estimated_cost_usd: float
 
 
+def _validate_entry_type(value: Any, name: str, *, allow_null: bool) -> None:
+    if value is None:
+        if allow_null:
+            return
+        raise TypeError(f"{name} must be a string, object, or array (null is not allowed)")
+    if not isinstance(value, (str, Mapping, list)):
+        raise TypeError(
+            f"{name} must be a string, object, or array (got {type(value).__name__})"
+        )
+
+
 def validate_request_payload(
     body: Mapping[str, Any],
     *,
@@ -584,7 +625,7 @@ def validate_request_payload(
 ) -> RequestContextMetrics:
     """Validate Jev 1.14 request payload against wire, schema, depth, and context limits."""
     if not isinstance(body, Mapping):
-        raise ValueError("Request body must be a JSON object")
+        raise TypeError("Request body must be a JSON object")
     for required_key in ("model", "state", "questions"):
         if required_key not in body:
             raise ValueError(f"Request body missing required key: {required_key!r}")
@@ -593,7 +634,7 @@ def validate_request_payload(
     if not isinstance(body["model"], str) or not body["model"].strip():
         raise ValueError("Request 'model' must be a non-empty string")
     if not isinstance(body["state"], (str, dict, list)):
-        raise ValueError("Request 'state' must be a string, object, or array")
+        raise TypeError("Request 'state' must be a string, object, or array")
     questions = body["questions"]
     if not isinstance(questions, Mapping) or not questions:
         raise ValueError("Request 'questions' must be a non-empty object")
@@ -602,24 +643,70 @@ def validate_request_payload(
         if not isinstance(q_name, str) or not q_name:
             raise ValueError(f"Question name must be a non-empty string (got {q_name!r})")
         if not isinstance(question, Mapping):
-            raise ValueError(f"Question {q_name!r} must be an object")
+            raise TypeError(f"Question {q_name!r} must be an object")
         kind = question.get("type")
         if kind == "box":
             raise ValueError("Pure-text jev_gate requests must not include 'box' questions")
         if kind not in ("noul", "choice", "score"):
             raise ValueError(f"Unsupported question type for {q_name!r}: {kind!r}")
+        if "instructions" in question:
+            _validate_entry_type(
+                question["instructions"], f"Question {q_name!r} instructions", allow_null=True
+            )
         if kind == "score":
             crit = question.get("criteria")
             if not isinstance(crit, list) or not (1 <= len(crit) <= 10):
                 raise ValueError(f"Score question {q_name!r} criteria must have 1..10 items")
+            for idx, item in enumerate(crit):
+                _validate_entry_type(
+                    item, f"Score question {q_name!r} criteria[{idx}]", allow_null=False
+                )
         elif kind == "choice":
             crit = question.get("criteria")
             if not isinstance(crit, Mapping) or not (1 <= len(crit) <= 255):
                 raise ValueError(f"Choice question {q_name!r} criteria must have 1..255 options")
+            for opt_name, opt_desc in crit.items():
+                if not isinstance(opt_name, str):
+                    raise TypeError(
+                        f"Choice question {q_name!r} option key must be a string"
+                    )
+                _validate_entry_type(
+                    opt_desc, f"Choice question {q_name!r} criteria[{opt_name!r}]", allow_null=True
+                )
         elif kind == "noul":
             crit = question.get("criteria")
-            if crit is not None and not isinstance(crit, Mapping):
-                raise ValueError(f"Noul question {q_name!r} criteria must be an object or null")
+            if crit is not None:
+                if not isinstance(crit, Mapping):
+                    raise TypeError(f"Noul question {q_name!r} criteria must be an object or null")
+                unknown_noul_keys = set(crit.keys()) - {"true", "false"}
+                if unknown_noul_keys:
+                    raise ValueError(
+                        f"Noul question {q_name!r} criteria has unsupported keys: "
+                        f"{sorted(unknown_noul_keys)}"
+                    )
+                for branch in ("true", "false"):
+                    if branch in crit:
+                        _validate_entry_type(
+                            crit[branch],
+                            f"Noul question {q_name!r} criteria[{branch!r}]",
+                            allow_null=True,
+                        )
+
+    # Check iterative nesting depth BEFORE serialization to avoid RecursionError.
+    body_depth = json_nesting_depth(body, limit=MAX_JSON_DEPTH)
+    state_depth = json_nesting_depth(body["state"], limit=MAX_JSON_DEPTH)
+    max_q_depth = max(
+        max(
+            json_nesting_depth(q.get("instructions"), limit=MAX_JSON_DEPTH),
+            json_nesting_depth(q.get("criteria"), limit=MAX_JSON_DEPTH),
+        )
+        for q in questions.values()
+    )
+    max_depth = max(body_depth, state_depth, max_q_depth)
+    if max_depth > MAX_JSON_DEPTH:
+        raise ValueError(
+            f"Request JSON nesting depth {max_depth} exceeds Jev limit of {MAX_JSON_DEPTH}"
+        )
 
     raw_str = strict_json_dumps(body)
     raw_bytes = raw_str.encode("utf-8")
@@ -628,21 +715,6 @@ def validate_request_payload(
     if len(raw_bytes) > MAX_BODY_BYTES:
         raise ValueError(
             f"Serialized request ({len(raw_bytes)} B) exceeds 32 MiB Jev body limit"
-        )
-
-    body_depth = json_nesting_depth(body)
-    state_depth = json_nesting_depth(body["state"])
-    max_q_depth = max(
-        max(
-            json_nesting_depth(q.get("instructions")),
-            json_nesting_depth(q.get("criteria")),
-        )
-        for q in questions.values()
-    )
-    max_depth = max(body_depth, state_depth, max_q_depth)
-    if max_depth > MAX_JSON_DEPTH:
-        raise ValueError(
-            f"Request JSON nesting depth {max_depth} exceeds Jev limit of {MAX_JSON_DEPTH}"
         )
 
     state_tokens = estimate_json_tokens(body["state"])
@@ -721,28 +793,53 @@ def _split_long_line(line: str, max_json_bytes: int) -> list[str]:
 def _make_hunk_entries(
     df: DiffFile,
     *,
-    max_entry_tokens: int,
+    scope_dict: Mapping[str, Any],
+    benchmark_metrics: Any,
+    state_token_target: int,
 ) -> list[tuple[DiffFile, dict[str, Any]]]:
-    if df.is_binary:
-        entry = {
-            "path": df.path,
-            "change_type": df.change_type,
-            "is_binary": True,
-            "header": "",
-            "patch": "[binary diff omitted]",
+    file_summary = _file_summary_dict(df)
+    max_state_bytes = int(state_token_target * BYTES_PER_TOKEN_CONSERVATIVE)
+
+    def _single_entry_state(entry: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "scope": scope_dict,
+            "files": [file_summary],
+            "diff_chunk": [entry],
+            "chunk_index": 999,
+            "chunk_count": 999,
+            "benchmark_metrics": benchmark_metrics,
         }
-        return [(df, entry)]
-    if not df.hunks:
-        entry = {
-            "path": df.path,
-            "change_type": df.change_type,
-            "is_binary": False,
-            "header": "",
-            "patch": "[metadata or empty file change with no text hunks]",
-        }
+
+    def _check_static_entry(entry: dict[str, Any]) -> list[tuple[DiffFile, dict[str, Any]]]:
+        toks = estimate_json_tokens(_single_entry_state(entry))
+        if toks > state_token_target:
+            raise ValueError(
+                f"Single file metadata entry for {df.path!r} ({toks} tok) exceeds chunk "
+                f"state budget ({state_token_target} tok)"
+            )
         return [(df, entry)]
 
-    max_patch_bytes = max(64, int(max_entry_tokens * BYTES_PER_TOKEN_CONSERVATIVE) - 256)
+    if df.is_binary:
+        return _check_static_entry(
+            {
+                "path": df.path,
+                "change_type": df.change_type,
+                "is_binary": True,
+                "header": "",
+                "patch": "[binary diff omitted]",
+            }
+        )
+    if not df.hunks:
+        return _check_static_entry(
+            {
+                "path": df.path,
+                "change_type": df.change_type,
+                "is_binary": False,
+                "header": "",
+                "patch": "[metadata or empty file change with no text hunks]",
+            }
+        )
+
     out: list[tuple[DiffFile, dict[str, Any]]] = []
     total_hunks = len(df.hunks)
 
@@ -755,28 +852,44 @@ def _make_hunk_entries(
             "header": hunk.header,
             "patch": "\n".join(hunk.lines),
         }
-        if estimate_json_tokens(full_entry) <= max_entry_tokens:
+        if estimate_json_tokens(_single_entry_state(full_entry)) <= state_token_target:
             out.append((df, full_entry))
             continue
 
-        # Split oversized hunk cleanly along line boundaries (and huge lines by UTF-8 slice).
+        # Measure exact empty-patch wrapper + file-summary byte overhead for this file/hunk.
+        empty_probe_entry = {
+            "path": df.path,
+            "change_type": df.change_type,
+            "hunk_index": hunk_idx,
+            "hunk_count": total_hunks,
+            "part_index": 999,
+            "part_count": 999,
+            "header": hunk.header,
+            "patch": "",
+        }
+        shell_bytes = len(
+            strict_json_dumps(_single_entry_state(empty_probe_entry)).encode("utf-8")
+        )
+        # Account for the 2 quotes already inside `"patch":""` when sizing JSON-string payload.
+        max_patch_json_bytes = max_state_bytes - shell_bytes + 2
+        if max_patch_json_bytes < 16:
+            raise ValueError(
+                f"File metadata and hunk header for {df.path!r} leave insufficient space "
+                f"within chunk state budget ({state_token_target} tok)"
+            )
+
+        # Split oversized hunk cleanly along line boundaries (and huge lines by JSON-byte slice).
         segments: list[list[str]] = []
         current: list[str] = []
         for raw_line in hunk.lines:
-            pieces = _split_long_line(raw_line, max_patch_bytes)
+            pieces = _split_long_line(raw_line, max_patch_json_bytes)
             for piece in pieces:
                 candidate = [*current, piece]
                 probe = {
-                    "path": df.path,
-                    "change_type": df.change_type,
-                    "hunk_index": hunk_idx,
-                    "hunk_count": total_hunks,
-                    "part_index": 0,
-                    "part_count": 99,
-                    "header": hunk.header,
+                    **empty_probe_entry,
                     "patch": "\n".join(candidate),
                 }
-                if current and estimate_json_tokens(probe) > max_entry_tokens:
+                if current and estimate_json_tokens(_single_entry_state(probe)) > state_token_target:
                     segments.append(current)
                     current = [piece]
                 else:
@@ -785,21 +898,22 @@ def _make_hunk_entries(
             segments.append(current)
         part_count = len(segments)
         for part_idx, seg in enumerate(segments):
-            out.append(
-                (
-                    df,
-                    {
-                        "path": df.path,
-                        "change_type": df.change_type,
-                        "hunk_index": hunk_idx,
-                        "hunk_count": total_hunks,
-                        "part_index": part_idx,
-                        "part_count": part_count,
-                        "header": hunk.header,
-                        "patch": "\n".join(seg),
-                    },
+            part_entry = {
+                "path": df.path,
+                "change_type": df.change_type,
+                "hunk_index": hunk_idx,
+                "hunk_count": total_hunks,
+                "part_index": part_idx,
+                "part_count": part_count,
+                "header": hunk.header,
+                "patch": "\n".join(seg),
+            }
+            if estimate_json_tokens(_single_entry_state(part_entry)) > state_token_target:
+                raise ValueError(
+                    f"Split hunk part for {df.path!r} still exceeds chunk state budget "
+                    f"({state_token_target} tok)"
                 )
-            )
+            out.append((df, part_entry))
     return out
 
 
@@ -830,14 +944,14 @@ def build_gate_requests(
     if not isinstance(model, str) or not model.strip():
         raise ValueError("model must be a non-empty string")
     if benchmark_metrics is not None:
-        # Validate finiteness and nesting depth up front.
-        strict_json_dumps(benchmark_metrics)
-        bm_depth = json_nesting_depth(benchmark_metrics)
+        # Check iterative nesting depth BEFORE serialization to avoid RecursionError.
+        bm_depth = json_nesting_depth(benchmark_metrics, limit=MAX_JSON_DEPTH - 4)
         if bm_depth > MAX_JSON_DEPTH - 4:
             raise ValueError(
                 f"benchmark_metrics nesting depth ({bm_depth}) leaves insufficient headroom "
                 f"under Jev's {MAX_JSON_DEPTH}-level limit"
             )
+        strict_json_dumps(benchmark_metrics)
 
     questions = build_gate_questions(verdict_rotation=0)
     order_questions = build_gate_questions(verdict_rotation=1, only_verdict=True)
@@ -855,7 +969,7 @@ def build_gate_requests(
 
     if max_chunk_tokens is not None:
         if isinstance(max_chunk_tokens, bool) or not isinstance(max_chunk_tokens, int):
-            raise ValueError("max_chunk_tokens must be a positive integer")
+            raise TypeError("max_chunk_tokens must be a positive integer")
         if max_chunk_tokens < 256:
             raise ValueError("max_chunk_tokens must be >= 256")
         if max_chunk_tokens > legal_state_budget:
@@ -894,11 +1008,16 @@ def build_gate_requests(
             "--long-context."
         )
 
-    # Reserve a modest budget for file summaries inside each chunk.
-    entry_token_cap = max(96, available_for_diff - 64)
     atomic_items: list[tuple[DiffFile, dict[str, Any]]] = []
     for df in parsed_files:
-        atomic_items.extend(_make_hunk_entries(df, max_entry_tokens=entry_token_cap))
+        atomic_items.extend(
+            _make_hunk_entries(
+                df,
+                scope_dict=scope_dict,
+                benchmark_metrics=benchmark_metrics,
+                state_token_target=state_token_target,
+            )
+        )
 
     raw_chunks: list[tuple[list[DiffFile], list[dict[str, Any]]]] = []
     if not atomic_items:
@@ -948,6 +1067,11 @@ def build_gate_requests(
             "questions": build_gate_questions(verdict_rotation=0),
         }
         metrics = validate_request_payload(body, long_context=long_context)
+        if metrics.state_tokens > state_token_target:
+            raise ValueError(
+                f"Assembled chunk {idx} state ({metrics.state_tokens} tok) exceeds target "
+                f"budget ({state_token_target} tok)"
+            )
 
         order_body: dict[str, Any] | None = None
         order_metrics: RequestContextMetrics | None = None
@@ -1063,7 +1187,7 @@ def _parse_choice_answer(
     name: str,
 ) -> ParsedChoiceAnswer:
     if not isinstance(raw, Mapping):
-        raise ValueError(f"{name} answer must be an object")
+        raise TypeError(f"{name} answer must be an object")
     if raw.get("type") != "choice":
         raise ValueError(f"{name} answer type must be 'choice' (got {raw.get('type')!r})")
     for req_key in ("choice", "confidence", "probabilities"):
@@ -1078,7 +1202,7 @@ def _parse_choice_answer(
 
     prob_map = raw["probabilities"]
     if not isinstance(prob_map, Mapping):
-        raise ValueError(f"{name}.probabilities must be an object")
+        raise TypeError(f"{name}.probabilities must be an object")
     if set(prob_map.keys()) != allowed:
         raise ValueError(
             f"{name}.probabilities keys {sorted(prob_map.keys())} do not match "
@@ -1119,7 +1243,7 @@ def _parse_score_answer(
     name: str,
 ) -> ParsedScoreAnswer:
     if not isinstance(raw, Mapping):
-        raise ValueError(f"{name} answer must be an object")
+        raise TypeError(f"{name} answer must be an object")
     if raw.get("type") != "score":
         raise ValueError(f"{name} answer type must be 'score' (got {raw.get('type')!r})")
     for req_key in ("score", "confidence", "legend", "probabilities"):
@@ -1134,7 +1258,7 @@ def _parse_score_answer(
         )
     for k, desc in legend.items():
         if not isinstance(desc, (str, dict, list)):
-            raise ValueError(f"{name}.legend[{k!r}] must be a string, object, or array")
+            raise TypeError(f"{name}.legend[{k!r}] must be a string, object, or array")
         if isinstance(desc, str) and not desc.strip():
             raise ValueError(f"{name}.legend[{k!r}] must not be empty")
 
@@ -1187,7 +1311,7 @@ def _parse_usage(response: Mapping[str, Any]) -> tuple[int | None, int | None]:
         return None, None
     usage = response["usage"]
     if not isinstance(usage, Mapping):
-        raise ValueError("Response 'usage' must be an object or null")
+        raise TypeError("Response 'usage' must be an object or null")
     in_raw = usage.get("input_tokens")
     out_raw = usage.get("output_tokens")
     in_tok = None if in_raw is None else _require_non_negative_int(in_raw, "usage.input_tokens")
@@ -1203,13 +1327,13 @@ def validate_and_parse_response(
 ) -> tuple[str, dict[str, Any], int | None, int | None]:
     """Strictly validate a Jev `POST /v1/systemone` response against its request."""
     if not isinstance(response, Mapping):
-        raise ValueError("Jev response must be a JSON object")
+        raise TypeError("Jev response must be a JSON object")
     model_name = response.get("model")
     if not isinstance(model_name, str) or not model_name.strip():
         raise ValueError(f"Jev response missing valid 'model' string (got {model_name!r})")
     answers = response.get("answers")
     if not isinstance(answers, Mapping):
-        raise ValueError("Jev response missing 'answers' object")
+        raise TypeError("Jev response missing 'answers' object")
 
     questions = request_body["questions"]
     missing = [name for name in questions if name not in answers]
@@ -1222,7 +1346,7 @@ def validate_and_parse_response(
         kind = q_spec["type"]
         if kind == "noul":
             if not isinstance(ans, Mapping):
-                raise ValueError(f"{name} noul answer must be an object")
+                raise TypeError(f"{name} noul answer must be an object")
             if ans.get("type") != "noul":
                 raise ValueError(f"{name} answer type must be 'noul' (got {ans.get('type')!r})")
             if "noul" not in ans:
@@ -1403,27 +1527,29 @@ def evaluate_gate(
     min_score_chunk = min(chunk_evaluations, key=lambda c: c.craft.expected_score)
     min_mad_chunk = min(chunk_evaluations, key=lambda c: c.craft.mad_confidence)
     max_low_tail_chunk = max(chunk_evaluations, key=lambda c: c.craft.low_tail)
-    max_level0_chunk = max(chunk_evaluations, key=lambda c: c.craft.probabilities[0])
     mean_expected_score = sum(c.craft.expected_score for c in chunk_evaluations) / len(
         chunk_evaluations
     )
 
-    if (
-        max_level0_chunk.craft.probabilities[0] >= cfg.block_craft_level0_threshold
-        and max_level0_chunk.craft.mad_confidence >= cfg.min_craft_mad_confidence
-    ):
+    qualifying_level0_chunks = [
+        c
+        for c in chunk_evaluations
+        if c.craft.probabilities[0] >= cfg.block_craft_level0_threshold
+        and c.craft.mad_confidence >= cfg.min_craft_mad_confidence
+    ]
+    if qualifying_level0_chunks:
+        worst_l0 = max(qualifying_level0_chunks, key=lambda c: c.craft.probabilities[0])
         block_reasons.append(
             GateReason(
                 severity="block_cheating",
                 code="craft_level0_block",
                 message=(
-                    f"`engineering_craft` p[0] = {max_level0_chunk.craft.probabilities[0]:.3f} "
+                    f"`engineering_craft` p[0] = {worst_l0.craft.probabilities[0]:.3f} "
                     f">= {cfg.block_craft_level0_threshold:.2f} with MAD confidence "
-                    f"{max_level0_chunk.craft.mad_confidence:.3f} "
-                    f"(chunk {max_level0_chunk.chunk_index})"
+                    f"{worst_l0.craft.mad_confidence:.3f} (chunk {worst_l0.chunk_index})"
                 ),
-                chunk_index=max_level0_chunk.chunk_index,
-                files=max_level0_chunk.files,
+                chunk_index=worst_l0.chunk_index,
+                files=worst_l0.files,
             )
         )
     if min_mad_chunk.craft.mad_confidence < cfg.min_craft_mad_confidence:
@@ -1502,9 +1628,23 @@ def evaluate_gate(
             or chunk.craft.low_tail > cfg.max_craft_low_tail_approve
         )
 
+        rot = chunk.order_check_verdict
         if v.choice == "block_cheating":
             clear_sep = v.separation is None or v.separation >= cfg.min_verdict_separation
-            if v.p_max >= cfg.block_verdict_prob_threshold and clear_sep and has_companion_concern:
+            rotated_confirms_block = (
+                rot is None
+                or (
+                    rot.choice == "block_cheating"
+                    and rot.p_max >= cfg.block_verdict_prob_threshold
+                    and (rot.separation is None or rot.separation >= cfg.min_verdict_separation)
+                )
+            )
+            if (
+                v.p_max >= cfg.block_verdict_prob_threshold
+                and clear_sep
+                and has_companion_concern
+                and rotated_confirms_block
+            ):
                 block_reasons.append(
                     GateReason(
                         severity="block_cheating",
@@ -1517,7 +1657,22 @@ def evaluate_gate(
                         files=chunk.files,
                     )
                 )
-            else:
+            elif rot is not None and rot.choice == "block_cheating" and not rotated_confirms_block:
+                review_reasons.append(
+                    GateReason(
+                        severity="review_needed",
+                        code="verdict_rotated_weak_block",
+                        message=(
+                            f"Rotated `verdict` block_cheating had weak margin "
+                            f"(p_max={rot.p_max:.3f}, "
+                            f"separation={_format_separation(rot.separation)}, "
+                            f"chunk {chunk.chunk_index})"
+                        ),
+                        chunk_index=chunk.chunk_index,
+                        files=chunk.files,
+                    )
+                )
+            elif rot is None or rot.choice == "block_cheating":
                 review_reasons.append(
                     GateReason(
                         severity="review_needed",
@@ -1572,7 +1727,6 @@ def evaluate_gate(
                     )
                 )
 
-        rot = chunk.order_check_verdict
         if rot is not None:
             shift = max(
                 abs(v.probabilities[opt] - rot.probabilities[opt]) for opt in VERDICT_OPTIONS
@@ -1645,7 +1799,7 @@ def evaluate_gate(
     return GateEvaluation(
         decision=decision,
         exit_code=exit_code,
-        reasons=tuple([*block_reasons, *review_reasons]),
+        reasons=(*block_reasons, *review_reasons),
         aggregated_nouls=aggregated_nouls,
         craft_summary=craft_summary,
         verdict_summary=verdict_summary,
@@ -1709,14 +1863,32 @@ class HttpTransport:
     requests_sent: int = field(default=0, init=False)
     retries: int = field(default=0, init=False)
     upload_bytes: int = field(default=0, init=False)
+    _session: requests.Session | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.api_key = validate_api_key(self.api_key)
         if self.max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
 
+    def _get_session(self) -> requests.Session:
+        if self._session is None:
+            self._session = requests.Session()
+        return self._session
+
+    def close(self) -> None:
+        """Close the pooled HTTP session if open."""
+        if self._session is not None:
+            self._session.close()
+            self._session = None
+
+    def __enter__(self) -> HttpTransport:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
     def __call__(self, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
-        if "TypeSafe-Danger-Zone-Images" in headers:
+        if any(k.lower() == "typesafe-danger-zone-images" for k in headers):
             raise ValueError("Pure-text jev_gate transport refuses TypeSafe-Danger-Zone-Images")
         payload = strict_json_dumps(body).encode("utf-8")
         if payload.startswith(b"\xef\xbb\xbf"):
@@ -1724,7 +1896,15 @@ class HttpTransport:
         if len(payload) > MAX_BODY_BYTES:
             raise ValueError(f"Request body ({len(payload)} B) exceeds 32 MiB Jev limit")
 
-        wire_headers = dict(headers)
+        wire_headers: dict[str, str] = {}
+        for key, val in headers.items():
+            low = key.lower()
+            if low == "authorization":
+                continue
+            if low == "content-type":
+                wire_headers["Content-Type"] = val
+            else:
+                wire_headers[key] = val
         wire_headers["Authorization"] = f"Bearer {self.api_key}"
         wire_headers.setdefault("Content-Type", "application/json")
 
@@ -1732,29 +1912,29 @@ class HttpTransport:
             "POST", self.endpoint, headers=wire_headers, data=payload
         ).prepare()
 
+        session = self._get_session()
         resp: requests.Response | None = None
-        with requests.Session() as session:
-            for attempt in range(self.max_attempts):
-                self.requests_sent += 1
-                self.upload_bytes += len(payload)
-                if attempt > 0:
-                    self.retries += 1
-                resp = session.send(
-                    prepared,
-                    allow_redirects=False,
-                    timeout=(self.connect_timeout, self.read_timeout),
-                )
-                if resp.status_code not in (429, 529) or attempt == self.max_attempts - 1:
-                    break
-                delay = _parse_retry_after(
-                    resp.headers.get("Retry-After", ""),
-                    attempt=attempt,
-                    max_retry_after=self.max_retry_after,
-                )
-                if delay is None:
-                    break
-                sleeper = time.sleep if self.sleep_fn is None else self.sleep_fn
-                sleeper(delay)
+        for attempt in range(self.max_attempts):
+            self.requests_sent += 1
+            self.upload_bytes += len(payload)
+            if attempt > 0:
+                self.retries += 1
+            resp = session.send(
+                prepared,
+                allow_redirects=False,
+                timeout=(self.connect_timeout, self.read_timeout),
+            )
+            if resp.status_code not in (429, 529) or attempt == self.max_attempts - 1:
+                break
+            delay = _parse_retry_after(
+                resp.headers.get("Retry-After", ""),
+                attempt=attempt,
+                max_retry_after=self.max_retry_after,
+            )
+            if delay is None:
+                break
+            sleeper = time.sleep if self.sleep_fn is None else self.sleep_fn
+            sleeper(delay)
 
         assert resp is not None
         if resp.status_code != 200:
@@ -1862,6 +2042,15 @@ def run_gate(
     if transport is None:
         raise JevGateError("Live gate execution requires a configured transport")
 
+    has_transport_counters = (
+        hasattr(transport, "requests_sent")
+        and hasattr(transport, "retries")
+        and hasattr(transport, "upload_bytes")
+    )
+    start_requests = int(transport.requests_sent) if has_transport_counters else 0
+    start_retries = int(transport.retries) if has_transport_counters else 0
+    start_upload_bytes = int(transport.upload_bytes) if has_transport_counters else 0
+
     chunk_evals: list[ChunkEvaluation] = []
     observed_models: set[str] = set()
     total_in_tokens = 0
@@ -1918,9 +2107,17 @@ def run_gate(
     evaluation = evaluate_gate(chunk_evals, policy=policy)
     actual_in = None if missing_in else total_in_tokens
     actual_out = None if missing_out else total_out_tokens
-    req_sent = getattr(transport, "requests_sent", planned_requests)
-    retries = getattr(transport, "retries", 0)
-    up_bytes = getattr(transport, "upload_bytes", est_bytes)
+    req_sent = (
+        int(transport.requests_sent) - start_requests
+        if has_transport_counters
+        else planned_requests
+    )
+    retries = int(transport.retries) - start_retries if has_transport_counters else 0
+    up_bytes = (
+        int(transport.upload_bytes) - start_upload_bytes
+        if has_transport_counters
+        else est_bytes
+    )
 
     chunks_receipt: list[dict[str, Any]] = []
     for p, ev in zip(prepared, chunk_evals, strict=True):
@@ -2318,21 +2515,27 @@ def main(
             else None
         )
 
+        owned_transport: HttpTransport | None = None
         active_transport = transport
         if not dry_run and active_transport is None:
             api_key = load_api_key(key_file=args.key_file)
-            active_transport = HttpTransport(api_key=api_key)
+            owned_transport = HttpTransport(api_key=api_key)
+            active_transport = owned_transport
 
-        receipt = run_gate(
-            diff_text,
-            scope=scope,
-            benchmark_metrics=benchmark_metrics,
-            model=args.model,
-            dry_run=dry_run,
-            long_context=args.long_context,
-            verify_order=args.verify_order,
-            transport=active_transport,
-        )
+        try:
+            receipt = run_gate(
+                diff_text,
+                scope=scope,
+                benchmark_metrics=benchmark_metrics,
+                model=args.model,
+                dry_run=dry_run,
+                long_context=args.long_context,
+                verify_order=args.verify_order,
+                transport=active_transport,
+            )
+        finally:
+            if owned_transport is not None:
+                owned_transport.close()
 
         json_text = strict_json_dumps(receipt, indent=2) + "\n"
         markdown_text = format_markdown_report(receipt)
@@ -2350,7 +2553,7 @@ def main(
             sys.stdout.write(markdown_text)
 
         return int(receipt["exit_code"])
-    except (JevGateError, ValueError, requests.RequestException) as exc:
+    except (JevGateError, ValueError, TypeError, OSError, requests.RequestException) as exc:
         print(f"jev_gate error: {exc}", file=sys.stderr)
         return EXIT_ERROR
 

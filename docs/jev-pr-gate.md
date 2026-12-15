@@ -44,7 +44,7 @@ Every question is self-contained (Jev questions cannot see each other or their q
 
 Jev supplies calibrated judgments; deterministic Python code makes every merge/block decision:
 
-1. **Zero silent error coercion:** Malformed responses (`bool`, `NaN`, `Infinity`, missing keys, out-of-range probabilities, inconsistent `score` or non-maximal `choice`, HTTP non-200 / redirects) raise explicit errors and exit `1`.
+1. **Zero silent error coercion:** Malformed responses (`bool`, `NaN`, `Infinity`, missing keys, out-of-range probabilities, inconsistent `score` or non-maximal `choice`, HTTP non-200 / redirects), non-empty unparseable diffs, and unsupported combined merge diffs (`diff --cc` / `@@@`) raise explicit errors and exit `1`.
 2. **Conservative multi-chunk aggregation:** Risk `noul` checks aggregate by `max`, `uses_jev_genuinely` by `min`, and `engineering_craft` tracks minimum expected score, minimum MAD confidence, and maximum low tail — attributing every finding to its worst chunk and file list.
 3. **Never trust forced `choice` alone:**
    - Any risk `noul >= 0.70` or `uses_jev_genuinely <= 0.30` triggers **`block_cheating`** (exit `3`) even if `verdict` chose `approve`.
@@ -52,7 +52,7 @@ Jev supplies calibrated judgments; deterministic Python code makes every merge/b
    - Any risk `noul > 0.30` or `uses_jev_genuinely < 0.70` escalates to **`review_needed`**.
 4. **5-level MAD confidence & low-tail gate:** For 5 levels (`0..4`), `MAD_unif = 1.2` and `confidence = max(0, 1 - sum(p_i * |i - mode|) / 1.2)` with conservative tie-breaking across tied modes. A bimodal rating such as `(0.5, 0, 0, 0, 0.5)` yields `MAD = 0.0 < 0.50` and escalates to **`review_needed`**.
 5. **Non-redundant `verdict` separation:** Requiring both `p_max >= 0.70` and `separation = p_max / p_second >= 3.0` (with `p_second == 0.0` safely reported as `null` in JSON and treated as unanimous) distinguishes a crisp `(0.72, 0.14, 0.14)` (`5.14x`) from a borderline `(0.72, 0.27, 0.01)` (`2.67x`) even though both share the exact same `p_max` and Jev `choice.confidence`.
-6. **Option-order bias check (`--verify-order`):** Re-queries `verdict` with cyclically rotated criteria (`review_needed`, `block_cheating`, `approve`) and escalates any choice disagreement or weak rotated margin to **`review_needed`**.
+6. **Option-order bias check (`--verify-order`):** Re-queries `verdict` with cyclically rotated criteria (`review_needed`, `block_cheating`, `approve`), escalates any choice disagreement or weak rotated margin to **`review_needed`**, and requires rotated confirmation (choice, `p_max`, and separation) before any choice-driven hard-block.
 
 ### Exit Codes
 
