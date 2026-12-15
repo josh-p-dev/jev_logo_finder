@@ -1,0 +1,228 @@
+{
+  "size_wh": [
+    1671,
+    941
+  ],
+  "proposals": 1485,
+  "candidates": [
+    {
+      "correlation": 0.6723589897155762,
+      "box_xywh": [
+        336,
+        851,
+        22,
+        26
+      ]
+    },
+    {
+      "correlation": 0.6561823487281799,
+      "box_xywh": [
+        6,
+        556,
+        20,
+        23
+      ]
+    },
+    {
+      "correlation": 0.6503455638885498,
+      "box_xywh": [
+        285,
+        184,
+        24,
+        25
+      ]
+    },
+    {
+      "correlation": 0.6496924161911011,
+      "box_xywh": [
+        458,
+        864,
+        23,
+        26
+      ]
+    }
+  ],
+  "local_ms": 84.8,
+  "mode": "live",
+  "model": "jev-1.14.0",
+  "calls": [
+    {
+      "order": [
+        2,
+        0,
+        1,
+        3
+      ],
+      "box_vote": 1,
+      "choice_vote": 1,
+      "answers": {
+        "locate": {
+          "type": "box",
+          "box": {
+            "top": 0.52,
+            "bottom": 0.96,
+            "left": 0.04,
+            "right": 0.47
+          },
+          "confidence": 0.05
+        },
+        "pick": {
+          "type": "choice",
+          "choice": "lower_left",
+          "confidence": 0.15,
+          "probabilities": {
+            "upper_left": 0.25,
+            "upper_right": 0.23,
+            "lower_left": 0.36,
+            "lower_right": 0.16
+          }
+        },
+        "present": {
+          "type": "noul",
+          "noul": 0.05
+        }
+      },
+      "usage": {
+        "input_tokens": 1430,
+        "output_tokens": 84
+      },
+      "elapsed_ms": 322
+    },
+    {
+      "order": [
+        3,
+        2,
+        0,
+        1
+      ],
+      "box_vote": 1,
+      "choice_vote": 1,
+      "answers": {
+        "locate": {
+          "type": "box",
+          "box": {
+            "top": 0.54,
+            "bottom": 0.96,
+            "left": 0.53,
+            "right": 0.95
+          },
+          "confidence": 0.07
+        },
+        "pick": {
+          "type": "choice",
+          "choice": "lower_right",
+          "confidence": 0.36,
+          "probabilities": {
+            "upper_left": 0.16,
+            "upper_right": 0.15,
+            "lower_left": 0.17,
+            "lower_right": 0.52
+          }
+        },
+        "present": {
+          "type": "noul",
+          "noul": 0.11
+        }
+      },
+      "usage": {
+        "input_tokens": 1430,
+        "output_tokens": 84
+      },
+      "elapsed_ms": 333
+    },
+    {
+      "order": [
+        1,
+        3,
+        2,
+        0
+      ],
+      "box_vote": 2,
+      "choice_vote": 0,
+      "answers": {
+        "locate": {
+          "type": "box",
+          "box": {
+            "top": 0.09,
+            "bottom": 0.96,
+            "left": 0.05,
+            "right": 0.46
+          },
+          "confidence": 0.04
+        },
+        "pick": {
+          "type": "choice",
+          "choice": "lower_right",
+          "confidence": 0.13,
+          "probabilities": {
+            "upper_left": 0.35,
+            "upper_right": 0.14,
+            "lower_left": 0.16,
+            "lower_right": 0.35
+          }
+        },
+        "present": {
+          "type": "noul",
+          "noul": 0.11
+        }
+      },
+      "usage": {
+        "input_tokens": 1430,
+        "output_tokens": 84
+      },
+      "elapsed_ms": 321
+    },
+    {
+      "order": [
+        0,
+        1,
+        3,
+        2
+      ],
+      "box_vote": 1,
+      "choice_vote": 1,
+      "answers": {
+        "locate": {
+          "type": "box",
+          "box": {
+            "top": 0.09,
+            "bottom": 0.45,
+            "left": 0.54,
+            "right": 0.95
+          },
+          "confidence": 0.09
+        },
+        "pick": {
+          "type": "choice",
+          "choice": "upper_right",
+          "confidence": 0.33,
+          "probabilities": {
+            "upper_left": 0.23,
+            "upper_right": 0.5,
+            "lower_left": 0.1,
+            "lower_right": 0.17
+          }
+        },
+        "present": {
+          "type": "noul",
+          "noul": 0.11
+        }
+      },
+      "usage": {
+        "input_tokens": 1430,
+        "output_tokens": 84
+      },
+      "elapsed_ms": 379
+    }
+  ],
+  "votes": [
+    1,
+    6,
+    1,
+    0
+  ],
+  "presence": 0.11,
+  "status": "uncertain",
+  "search_ms": 472.6,
+  "box_xywh": null
+}

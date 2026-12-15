@@ -1,0 +1,8 @@
+typesafeAPI_key.txt
+.env*
+.local/
+.venv/
+__pycache__/
+results/
+.ruff_cache/
+assets/contest_tweet.jpg
