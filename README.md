@@ -37,8 +37,8 @@
 - **Or straight from Python (`3.10+`, set `TYPESAFE_API_KEY` only for live hunts):**
   ```sh
   python launch.py
-  python finder.py crowd.jpg \
-    --find "all the colorful striped umbrellas" --all --replay
+  python finder.py assets/toys_spread.jpg \
+    --find "octopus, people wearing red and white stripes" --replay
   python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
     --mode auto --replay
   ```
@@ -47,11 +47,11 @@
 
 ### Find Literally Anything — Or *Everything* (`--find` & `--find --all`)
 
-No reference logo needed — just describe what you're hunting for in plain English, even on full 4K spreads. It nailed Waldo in a 120-person crowd in **`543 ms`** and locked **`4/4` striped market canopies** in one sweep by painting each hit gray so Jev can't double-count (`0` fake boxes). Ask it for *"vikings under umbrellas with red hair and one hand visible"* and it calls BS cleanly (**`0` hits, `exit 2`** in `402 ms`).
+No reference logo needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. On our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch command pulled **`2` octopuses** (dead-center green 1-eyed toy `0.91 → 0.02`), **`11` red-and-white striped people** (including Waldo `0.83 → 0.03`), and **`0` school buses** ([`toys_batch.json`](example/toys_batch.json)) — and on a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking even microscopic `36×49 px` occluded Odlaw (`0.77 → 0.09`), while calling BS cleanly (`0` hits, `exit 2`) on *"vikings under umbrellas with red hair and one hand visible"*.
 
 ### Watch Jev Hunt Live at 60 FPS (`launch.py`)
 
-Pop open the 60 FPS GPU studio with `RiveR - Solo` bumping (`[M]` to mute), drop in any image, or smash the **0-key Demo Hunt** button with no API key at all. Literally watch neon radar tiles sweep the scene, gray masks drop over found targets to check for hidden extras, boxes get erased live to prove they're real, and click any match for a crisp halftone zoom loupe.
+Pop open the 60 FPS GPU studio with `RiveR - Solo` bumping (`[M]` to mute) and explore the real **13-hit Toys spread** or **0-key Demo Hunt** with no API key at all — or drop in any image of your own. Watch neon radar tiles sweep and erase boxes live, hit **`[G]` Arrangement Mode** to see per-category counts and isolated hit cards, click any card to dive into the full scene, and tap **`[←]` / `[→]`** to whip-snap smoothly across hits at locked 60 FPS.
 
 ### Refuses to Hallucinate (`47/48` Blind, `0` False Alarms)
 
@@ -95,6 +95,8 @@ Send the reference logo **once** in Jev's shared `state` and ask every question 
 | **`--find` Waldo (120+ crowd)** | `542.9 ms` | `14` | `22,759` (`$0.000956`) | `[906, 481, 40, 76]` (`support=4`, erase `0.75 → 0.06`) · [PR #40](https://github.com/josh-p-dev/jev_logo_finder/pull/40) |
 | **`--find --all` Market Canopies** | `1,557.6 ms` | `30` | `80,902` (`$0.003398`) | `4/4` canopies (`6` IOR gray-mask rounds, `0` FP) · [PR #49](https://github.com/josh-p-dev/jev_logo_finder/pull/49) |
 | **`--find --all` Absent Vikings** | `402.0 ms` | `12` | `14,940` (`$0.000627`) | `0` hits, clean `exit 2` (`peak_visible 0.08`) · [PR #49](https://github.com/josh-p-dev/jev_logo_finder/pull/49) |
+| **Multi-cat Toys (`2560×1595`)** | `10.18 s` | `209` | `580,615` (`$0.024386`) | `13` hits (`octopus: 2`, `striped people: 11`, `bus: 0`) · [`toys_batch.json`](example/toys_batch.json) |
+| **4K Waldo Odlaw (`3564×2256`)** | `2,610.9 ms` | `33` | `103,671` (`$0.004354`) | `36×49` occluded Odlaw (`0.77 → 0.09`, 4/4 on 4K) · [PR #58](https://github.com/josh-p-dev/jev_logo_finder/pull/58) |
 
 *Snapshot note:* Blind Round 2's 144 live queries (`47/48`, `95/96` present, `48/48` absent, `$0.02047`) ran on the archived Round 2 solver snapshot ([reproduce offline](blind_exam/README.md#reproduce-round-2)); current `main` keeps exact Rank `#1` `[1176, 599, 21, 30]` parity with `fast_cv.py` (`1,479` hero proposals).
 
@@ -149,9 +151,9 @@ python tools/bench_rust.py
 - **[`jev_fast.py`](jev_fast.py)** · **[`rust/jev_fast/`](rust/jev_fast/Cargo.toml)** · **[`tools/bench_rust.py`](tools/bench_rust.py)** — Zero-dep Rust `cdylib` kernels (`ctypes` FFI, `JEV_DISABLE_RUST=1` pure-Python fallback).
 
 #### Launcher, Packaging & Verification
-- **[`launch.py`](launch.py)** · **[`tui/`](tui/__init__.py)** — 60 FPS GPU Live Visual Hunt Studio (SSE streaming, 0-key demo, `RiveR - Solo`, `38 FPS` Rust Sixel, real-text ANSI console).
+- **[`launch.py`](launch.py)** · **[`tui/`](tui/__init__.py)** — 60 FPS GPU Live Visual Hunt Studio (`[G]` Arrangement Mode, `[←]/[→]` whip-snap, SSE streaming, 0-key demos, `RiveR - Solo`, `38 FPS` Rust Sixel).
 - **[`pyproject.toml`](pyproject.toml)** · **[`run-windows.bat`](run-windows.bat)** · **[`install-and-run.ps1`](install-and-run.ps1)** · **[`install-and-run.sh`](install-and-run.sh)** · **[`scripts/build_release_bundle.py`](scripts/build_release_bundle.py)** — 1-click installers, wheel/sdist packaging & release bundler.
-- **[`replay.py`](replay.py)** · **[`proof.py`](proof.py)** · **[`example/`](example/trials.json)** · **[`benchmark.py`](benchmark.py)** — Strict-CSP offline `replay.html`, 4-grid `proof.png`, recorded receipts & synthetic suites.
+- **[`replay.py`](replay.py)** · **[`proof.py`](proof.py)** · **[`example/`](example/trials.json)** · **[`benchmark.py`](benchmark.py)** — Strict-CSP offline `replay.html`, 4-grid `proof.png`, recorded receipts (incl. [`toys_batch.json`](example/toys_batch.json)) & synthetic suites.
 - **[`tools/check_docs.py`](tools/check_docs.py)** · **[`scripts/check_repo_hygiene.py`](scripts/check_repo_hygiene.py)** · **[`docs/quality-gates.md`](docs/quality-gates.md)** — OpenAPI schema, link & secret hygiene gates.
 
 #### Research Modules & Agent Docs
