@@ -265,7 +265,7 @@ to   { stroke-dashoffset: -36; }
 <rect x="583" y="209" width="150" height="17" fill="#FF1E8A"/>
 <text x="658" y="220.8" class="mono" font-size="9.6" font-weight="700" fill="#070810" text-anchor="middle" letter-spacing="0.6">JEV-1.14.0</text>
 <text x="658" y="241" class="mono" font-size="11.2" font-weight="700" fill="#FFFFFF" text-anchor="middle">1 REQUEST</text>
-<text x="658" y="257" class="mono" font-size="9.6" fill="#7DF9FF" text-anchor="middle">NOUL 0.78 · 2.20 px</text>
+<text x="658" y="257" class="mono" font-size="9.6" fill="#7DF9FF" text-anchor="middle">NOUL 0.77 · 2.20 px</text>
 </g>
 <g clip-path="url(#hb-cv-clip)">
 <rect x="758" y="64" width="372" height="216" fill="#060A12"/>
@@ -279,8 +279,8 @@ to   { stroke-dashoffset: -36; }
 <rect x="1044" y="206" width="48" height="34"/>
 </g>
 <text x="782" y="98" class="mono" font-size="8.0" fill="#8EA6CE">cand_02 · 0.06</text>
-<text x="794" y="204" class="mono" font-size="8.0" fill="#8EA6CE">cand_03 · 0.04</text>
-<text x="1054" y="104" class="mono" font-size="8.0" fill="#8EA6CE">cand_04 · 0.02</text>
+<text x="794" y="204" class="mono" font-size="8.0" fill="#8EA6CE">cand_03 · 0.05</text>
+<text x="1054" y="104" class="mono" font-size="8.0" fill="#8EA6CE">cand_04 · 0.04</text>
 <text x="1044" y="202" class="mono" font-size="8.0" fill="#8EA6CE">cand_05 · 0.02</text>
 <g stroke="#7DF9FF" stroke-opacity="0.62" stroke-width="1" fill="none">
 <line class="tether" x1="820" y1="124" x2="944" y2="168"/>

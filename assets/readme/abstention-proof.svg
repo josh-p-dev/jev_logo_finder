@@ -173,7 +173,7 @@
 <rect x="426" y="81" width="336" height="21" fill="#090408" stroke="#4D192B" stroke-width="0.9"/>
 <text x="434" y="94.5" class="mono" font-size="9.0" fill="#F4C8D8">TARGET ERASED · <tspan fill="#FFFFFF" font-weight="700">1,485 proposals</tspan> · 4× 2×2 grids</text>
 
-<text x="426" y="120" class="mono" font-size="9.4" font-weight="700" fill="#FFB347">FORCED choice VOTES <tspan fill="#A88A94" font-weight="500">[1, 6, 1, 0]</tspan></text>
+<text x="426" y="120" class="mono" font-size="9.4" font-weight="700" fill="#FFB347">FORCED box+choice VOTES <tspan fill="#A88A94" font-weight="500">[1, 6, 1, 0]</tspan></text>
 <text x="762" y="120" class="mono" font-size="10.4" font-weight="700" fill="#FFB347" text-anchor="end">6/8 DECOY</text>
 <rect x="426" y="126" width="260" height="12" fill="#1D0E16"/>
 <rect x="426" y="126" width="195.0" height="12" fill="url(#ap-bar-decoy)"/>
@@ -214,7 +214,7 @@
 <rect x="850" y="105" width="256" height="13" fill="#18112B"/>
 <rect x="850" y="105" width="217.6" height="13" fill="url(#ap-bar-cause)" filter="url(#ap-glow)"/>
 <g clip-path="url(#ap-cl3)"><rect class="sh3" x="850" y="105" width="52" height="13" fill="url(#ap-shim)"/></g>
-<text x="850" y="131" class="mono" font-size="8.6" fill="#9BB3D8">unmasked crop around predicted 21×30 target</text>
+<text x="850" y="131" class="mono" font-size="8.6" fill="#9BB3D8">unmasked crop around predicted 20×26 box</text>
 
 <g transform="translate(800, 146)">
 <rect x="0" y="0" width="36" height="44" fill="#060812" stroke="#FF2A5F" stroke-width="1"/>
