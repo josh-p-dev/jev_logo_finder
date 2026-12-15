@@ -70,6 +70,36 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("offline-fixture", str(error.exception))
         self.assertNotIn("untrusted body", str(error.exception))
 
+    @patch("jev.time.sleep")
+    def test_retry_after_trims_whitespace_and_rejects_non_ascii_digits(self, sleep):
+        first, second = reply(429), reply(529)
+        first.headers["Retry-After"] = " 1.25\t"
+        second.headers["Retry-After"] = "²"
+        self.send.side_effect = [first, second, reply(answers={"match": {"noul": 0.9}})]
+        self.client.ask(*self.args)
+        self.assertEqual(sleep.call_args_list, [call(1.25), call(1)])
+
+    @patch("jev.time.sleep")
+    def test_retry_after_does_not_exceed_budget(self, sleep):
+        limited = reply(429)
+        limited.headers["Retry-After"] = " 11 "
+        self.send.return_value = limited
+        with self.assertRaises(requests.HTTPError):
+            self.client.ask(*self.args)
+        sleep.assert_not_called()
+        self.send.assert_called_once()
+
+    def test_asset_references_only_count_in_model_visible_values(self):
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            self.client.ask("request", self.args[1], {"request": self.image})
+        q = {"type": "choice", "criteria": {"img-ref": "first", "other": "second"}}
+        for name in ("img-ref", "choice", jev.MODEL):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unused"):
+                self.client.ask({"img-ref": "text"}, {"img-ref": q}, {name: self.image})
+        self.send.assert_not_called()
+        q["criteria"]["other"] = {"examples": ["compare img-ref here"]}
+        self.assertEqual(len(jev.multipart({}, {"check": q}, self.args[2])), 2)
+
     def test_validate_before_upload(self):
         for size in [(279, 280), (280, 1569)]:
             with self.assertRaises(ValueError):

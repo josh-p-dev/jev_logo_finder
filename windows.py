@@ -35,6 +35,29 @@ def ink_layers(image):
         residual -= (residual @ direction)[:, None] * direction
 
 
+def glyph_sizes(mask):
+    """Measure foreground components, skipping holes and enclosing frames."""
+    contours, tree = cv.findContours(mask, cv.RETR_TREE, cv.CHAIN_APPROX_SIMPLE)
+    if tree is None:
+        return []
+    # The tree visits parents first. Each level alternates ink and background.
+    # A hole alone leaves its glyph intact. An island inside a hole makes
+    # the enclosing foreground contour a container for scale estimation.
+    parents = tree[0, :, 3].tolist()
+    foreground, frames = [], set()
+    for parent in parents:
+        foreground.append(parent == -1 or not foreground[parent])
+        if parent != -1 and foreground[-1]:
+            frames.add(parents[parent])
+    sizes = []
+    for i, contour in enumerate(contours):
+        if foreground[i] and i not in frames:
+            _, _, w, h = cv.boundingRect(contour)
+            if min(w, h) >= 3:
+                sizes.append(max(w, h))
+    return sizes
+
+
 def windows(ink, ref, sizes=None, limit=4, workers=4):
     """Search light-on-dark 8-bit board ink for an upright, tightly cropped glyph.
 
@@ -46,17 +69,7 @@ def windows(ink, ref, sizes=None, limit=4, workers=4):
         return []
     if sizes is None:
         _, mask = cv.threshold(ink, 0, 255, cv.THRESH_OTSU)
-        # A frame hides every interior glyph from RETR_EXTERNAL. Only descend
-        # into nested contours in that case, so ordinary holes do not skew scale.
-        for mode in (cv.RETR_EXTERNAL, cv.RETR_LIST):
-            contours = cv.findContours(mask, mode, cv.CHAIN_APPROX_SIMPLE)[0]
-            sizes = [
-                max(w, h)
-                for _, _, w, h in map(cv.boundingRect, contours)
-                if min(w, h) >= 3 and (w < 0.9 * W or h < 0.9 * H)
-            ]
-            if sizes:
-                break
+        sizes = glyph_sizes(mask)
     typical = np.median(sizes) if len(sizes) else min(H, W) ** 0.5
     step = max(1, min(int(np.ceil(typical / 10)), min(H, W) // 4))
     shape = np.array(ref.shape[::-1]) / max(ref.shape)
