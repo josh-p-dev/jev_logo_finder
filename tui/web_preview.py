@@ -407,6 +407,16 @@ _HTML_PAGE = f"""<!doctype html>
   const stripePatDark = makeDiagStripePat("rgba(255,30,138,0.22)");
   const stripePatPink = makeDiagStripePat("rgba(0,0,0,0.22)");
   const iorHatchPat = makeDiagStripePat("rgba(255,255,255,0.28)");
+  const isolateVeilPat = makeDiagStripePat("rgba(234,240,248,0.06)");
+
+  // Subtle '07 architectural micro-dot grid matte for pillarboxed Arrangement specimens
+  const specimenDotCanvas = document.createElement("canvas");
+  specimenDotCanvas.width = 10; specimenDotCanvas.height = 10;
+  const sdCtx = specimenDotCanvas.getContext("2d");
+  sdCtx.fillStyle = "#05060A"; sdCtx.fillRect(0, 0, 10, 10);
+  sdCtx.fillStyle = "rgba(234,240,248,0.08)";
+  sdCtx.fillRect(2, 2, 1, 1); sdCtx.fillRect(7, 7, 1, 1);
+  const specimenDotPat = ctx.createPattern(specimenDotCanvas, "repeat");
 
   // Pre-baked 4x4 ordered Bayer halftone CanvasPatterns (genuine 1px 2D dots, zero per-frame loop!)
   const BAYER4 = [
@@ -1471,6 +1481,7 @@ _HTML_PAGE = f"""<!doctype html>
     mode: "find_all",
     viewMode: "inspect", // "inspect" | "arrange"
     sortMode: "x",       // "x" (L->R) | "category" | "score"
+    arrangeIsolate: true, // true = tight cropped-in isolated specimen (default ON!), false = 2.2x context
     activeCatFilter: -1, // -1 = ALL, 0..N-1 = category index
     arrangePage: 0,
     arrangeEnterAt: 0,
@@ -1662,6 +1673,10 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.arrangePage = 0;
   }}
 
+  function toggleArrangeIsolate() {{
+    hunt.arrangeIsolate = !hunt.arrangeIsolate;
+  }}
+
   function cycleCategoryFilter(dir) {{
     const n = hunt.categories.length;
     if (n === 0) return;
@@ -1682,6 +1697,7 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.mode = opts.mode || "find_all";
     hunt.viewMode = "inspect";
     hunt.sortMode = "x";
+    hunt.arrangeIsolate = true;
     hunt.activeCatFilter = -1;
     hunt.arrangePage = 0;
     hunt.arrangeEnterAt = 0;
@@ -1850,6 +1866,10 @@ _HTML_PAGE = f"""<!doctype html>
             causal_drop: drop,
             category: cName,
             category_index: cIdx,
+            identity_choice: ev.identity_choice ?? null,
+            identity_exact_prob: ev.identity_exact_prob !== undefined && ev.identity_exact_prob !== null ? Number(ev.identity_exact_prob) : null,
+            identity_score: ev.identity_score !== undefined && ev.identity_score !== null ? Number(ev.identity_score) : null,
+            identity_passed: ev.identity_passed !== undefined ? Boolean(ev.identity_passed) : null,
           }});
           syncCategoriesFromMatches();
           hunt.selectedMatchIdx = hunt.matches.length - 1;
@@ -1888,6 +1908,10 @@ _HTML_PAGE = f"""<!doctype html>
           category: String(m.category || (hunt.categories[m.category_index ?? 0]?.query) || hunt.query || "matches"),
           category_index: Number(m.category_index ?? 0),
           category_rank: Number(m.category_rank ?? (i + 1)),
+          identity_choice: m.identity_choice ?? null,
+          identity_exact_prob: m.identity_exact_prob !== undefined && m.identity_exact_prob !== null ? Number(m.identity_exact_prob) : null,
+          identity_score: m.identity_score !== undefined && m.identity_score !== null ? Number(m.identity_score) : null,
+          identity_passed: m.identity_passed !== undefined ? Boolean(m.identity_passed) : null,
         }}));
       }} else if (Array.isArray(ev.box_xywh) && hunt.matches.length === 0) {{
         const cName = hunt.categories[0]?.query || hunt.query || "matches";
@@ -1900,6 +1924,10 @@ _HTML_PAGE = f"""<!doctype html>
           category: cName,
           category_index: 0,
           category_rank: 1,
+          identity_choice: ev.identity_choice ?? null,
+          identity_exact_prob: ev.identity_exact_prob !== undefined && ev.identity_exact_prob !== null ? Number(ev.identity_exact_prob) : null,
+          identity_score: ev.identity_score !== undefined && ev.identity_score !== null ? Number(ev.identity_score) : null,
+          identity_passed: ev.identity_passed !== undefined ? Boolean(ev.identity_passed) : null,
         }}];
       }}
       syncCategoriesFromMatches();
@@ -1943,39 +1971,117 @@ _HTML_PAGE = f"""<!doctype html>
     }}
   }}
 
-  // Pre-cached 60 FPS GPU tight-cropped hit card generator (straight from full-res board image!)
-  function getCardThumbEntry(img, box, tw, th) {{
-    const key = `${{img.src}}|${{box.join(",")}}|${{tw}}x${{th}}`;
+  // Pre-cached 60 FPS GPU tight isolated specimen (default) OR 2.2x context card generator!
+  function getCardThumbEntry(img, box, tw, th, isolated, accentHex, topClear = 20) {{
+    const modeTag = isolated ? "iso" : "ctx";
+    const key = `${{img.src}}|${{box.join(",")}}|${{tw}}x${{th}}|${{modeTag}}|${{accentHex}}|${{topClear}}`;
     const cached = cardThumbCache.get(key);
     if (cached) return cached;
     if (!img.complete || !img.naturalWidth) return null;
     const bw = img.naturalWidth, bh = img.naturalHeight;
     const [bx, by, bwC, bhC] = box;
-    const cx = bx + bwC * 0.5, cy = by + bhC * 0.5;
-    const aspect = tw / Math.max(1, th);
-    const padDim = Math.max(96, Math.max(bwC, bhC) * 2.8);
-    let sW = Math.min(bw, Math.max(padDim, bwC * 2.4));
-    let sH = sW / aspect;
-    if (sH < bhC * 2.1) {{ sH = Math.min(bh, bhC * 2.1); sW = Math.min(bw, sH * aspect); }}
-    if (sH > bh) {{ sH = bh; sW = Math.min(bw, sH * aspect); }}
-    const sx0 = Math.max(0, Math.min(bw - sW, cx - sW * 0.5));
-    const sy0 = Math.max(0, Math.min(bh - sH, cy - sH * 0.5));
 
     const oc = document.createElement("canvas");
     oc.width = tw; oc.height = th;
     const ox = oc.getContext("2d");
-    ox.fillStyle = "#06060A";
-    ox.fillRect(0, 0, tw, th);
-    ox.drawImage(img, sx0, sy0, sW, sH, 0, 0, tw, th);
+    ox.imageSmoothingEnabled = true;
+    ox.imageSmoothingQuality = "high";
 
-    const entry = {{
-      canvas: oc,
-      rx0: ((bx - sx0) / Math.max(1, sW)) * tw,
-      ry0: ((by - sy0) / Math.max(1, sH)) * th,
-      rx1: ((bx + bwC - sx0) / Math.max(1, sW)) * tw,
-      ry1: ((by + bhC - sy0) / Math.max(1, sH)) * th,
-    }};
-    if (cardThumbCache.size > 64) {{
+    let rx0 = 0, ry0 = 0, rx1 = tw, ry1 = th;
+    if (isolated) {{
+      // True tight cropped-in specimen framing (~1.28x bleed, NEVER 3x-4x neighborhood sea!)
+      const padX = Math.max(4, bwC * 0.14);
+      const padY = Math.max(4, bhC * 0.14);
+      const sx0 = Math.max(0, bx - padX);
+      const sy0 = Math.max(0, by - padY);
+      const sx1 = Math.min(bw, bx + bwC + padX);
+      const sy1 = Math.min(bh, by + bhC + padY);
+      const sW = Math.max(1, sx1 - sx0);
+      const sH = Math.max(1, sy1 - sy0);
+
+      // Studio obsidian backdrop + subtle '07 micro-dot grid behind pillarboxed margins
+      ox.fillStyle = specimenDotPat || "#05060A";
+      ox.fillRect(0, 0, tw, th);
+
+      // Contain-fit preserving aspect ratio so exact subject fills ~80-88% cleanly without colliding with corner pills!
+      const sidePad = 10;
+      const botPad = 5;
+      const availW = Math.max(24, tw - sidePad * 2);
+      const tryScale = Math.min(availW / sW, Math.max(24, th - 10) / sH);
+      const topPad = (sW * tryScale > tw - 150) ? topClear : 5;
+      const availH = Math.max(24, th - topPad - botPad);
+      const scale = Math.min(availW / sW, availH / sH);
+      const dw = Math.max(1, Math.round(sW * scale));
+      const dh = Math.max(1, Math.round(sH * scale));
+      const dx = Math.round((tw - dw) * 0.5);
+      const dy = Math.round(topPad + (availH - dh) * 0.5);
+
+      rx0 = dx + ((bx - sx0) / sW) * dw;
+      ry0 = dy + ((by - sy0) / sH) * dh;
+      rx1 = dx + ((bx + bwC - sx0) / sW) * dw;
+      ry1 = dy + ((by + bhC - sy0) / sH) * dh;
+
+      // Subtle architectural crosshairs behind specimen
+      const mcx = Math.round((rx0 + rx1) * 0.5);
+      const mcy = Math.round((ry0 + ry1) * 0.5);
+      ox.fillStyle = "rgba(234,240,248,0.06)";
+      ox.fillRect(0, mcy, tw, 1);
+      ox.fillRect(mcx, 0, 1, th);
+
+      // Soft category neon outer glow hugging the exact specimen silhouette (zero slow shadowBlur!)
+      ox.fillStyle = hexAlpha(accentHex, 0.08);
+      ox.fillRect(rx0 - 9, ry0 - 9, (rx1 - rx0) + 18, (ry1 - ry0) + 18);
+      ox.fillStyle = hexAlpha(accentHex, 0.15);
+      ox.fillRect(rx0 - 5, ry0 - 5, (rx1 - rx0) + 10, (ry1 - ry0) + 10);
+      ox.fillStyle = hexAlpha(accentHex, 0.24);
+      ox.fillRect(rx0 - 2, ry0 - 2, (rx1 - rx0) + 4, (ry1 - ry0) + 4);
+
+      // Draw tight cropped pixels at full native sharpness
+      ox.drawImage(img, sx0, sy0, sW, sH, dx, dy, dw, dh);
+
+      // Visual subject isolation: keep exact box_xywh at 100% vivid brightness,
+      // veil ONLY the tiny 14% outer bleed with deep obsidian + subtle diagonal cross-hatch!
+      const paintVeil = (vx, vy, vwV, vhV) => {{
+        if (vwV <= 0 || vhV <= 0) return;
+        ox.fillStyle = "rgba(5,6,10,0.80)";
+        ox.fillRect(vx, vy, vwV, vhV);
+        if (isolateVeilPat) {{
+          ox.fillStyle = isolateVeilPat;
+          ox.fillRect(vx, vy, vwV, vhV);
+        }}
+      }};
+      const ix0 = Math.round(rx0), iy0 = Math.round(ry0);
+      const ix1 = Math.round(rx1), iy1 = Math.round(ry1);
+      paintVeil(dx, dy, dw, Math.max(0, iy0 - dy));
+      paintVeil(dx, iy1, dw, Math.max(0, (dy + dh) - iy1));
+      paintVeil(dx, iy0, Math.max(0, ix0 - dx), Math.max(0, iy1 - iy0));
+      paintVeil(ix1, iy0, Math.max(0, (dx + dw) - ix1), Math.max(0, iy1 - iy0));
+
+      // Crisp 1px inner specimen hairline border hugging exact box_xywh
+      ox.strokeStyle = hexAlpha(accentHex, 0.62);
+      ox.lineWidth = 1;
+      ox.strokeRect(ix0 + 0.5, iy0 + 0.5, Math.max(1, ix1 - ix0 - 1), Math.max(1, iy1 - iy0 - 1));
+    }} else {{
+      // CONTEXT mode ([I] toggled OFF): 2.2x surrounding neighborhood view
+      const cx = bx + bwC * 0.5, cy = by + bhC * 0.5;
+      const aspect = tw / Math.max(1, th);
+      let sW = Math.min(bw, Math.max(72, bwC * 2.2));
+      let sH = sW / aspect;
+      if (sH < bhC * 2.2) {{ sH = Math.min(bh, bhC * 2.2); sW = Math.min(bw, sH * aspect); }}
+      if (sH > bh) {{ sH = bh; sW = Math.min(bw, sH * aspect); }}
+      const sx0 = Math.max(0, Math.min(bw - sW, cx - sW * 0.5));
+      const sy0 = Math.max(0, Math.min(bh - sH, cy - sH * 0.5));
+      ox.fillStyle = "#06060A";
+      ox.fillRect(0, 0, tw, th);
+      ox.drawImage(img, sx0, sy0, sW, sH, 0, 0, tw, th);
+      rx0 = ((bx - sx0) / Math.max(1, sW)) * tw;
+      ry0 = ((by - sy0) / Math.max(1, sH)) * th;
+      rx1 = ((bx + bwC - sx0) / Math.max(1, sW)) * tw;
+      ry1 = ((by + bhC - sy0) / Math.max(1, sH)) * th;
+    }}
+
+    const entry = {{ canvas: oc, rx0, ry0, rx1, ry1 }};
+    if (cardThumbCache.size > 96) {{
       const firstKey = cardThumbCache.keys().next().value;
       cardThumbCache.delete(firstKey);
     }}
@@ -2045,12 +2151,15 @@ _HTML_PAGE = f"""<!doctype html>
     let px = 26;
     const py = 54, ph = 26;
     const pillSpecs = [{{ idx: -1, label: "ALL", count: totalHits, col: "#FFFFFF" }}];
+    const maxPillChars = (hunt.categories.length >= 3 && totalPages > 1) ? 18 : 22;
     for (const c of hunt.categories) {{
-      const shortName = c.query.length > 22 ? c.query.slice(0, 21) + "…" : c.query;
+      const shortName = c.query.length > maxPillChars ? c.query.slice(0, maxPillChars - 1) + "…" : c.query;
       pillSpecs.push({{ idx: c.index, label: shortName.toUpperCase(), count: c.count, col: catColor(c.index) }});
     }}
     ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
-    const rightReserve = totalPages > 1 ? 236 : 136;
+    const sortW = 122, sortX = W - 26 - sortW;
+    const isoW = 118, isoX = sortX - 6 - isoW;
+    const rightReserve = (W - 26 - isoX) + (totalPages > 1 ? 108 : 8);
     for (const sp of pillSpecs) {{
       const txt = `${{sp.label}} · ${{sp.count}}`;
       const sw = sp.idx >= 0 ? 14 : 0;
@@ -2074,15 +2183,19 @@ _HTML_PAGE = f"""<!doctype html>
       px += pw + 7;
     }}
 
-    // Right side of pill row: Sort Mode toggle + Pagination controls
+    // Right side of pill row: ISOLATE toggle + Sort Mode toggle + Pagination controls
     const sortLabels = {{ x: "ORDER: L->R [S]", category: "ORDER: CAT [S]", score: "ORDER: SCORE [S]" }};
     const sortLbl = sortLabels[hunt.sortMode] || "ORDER: L->R [S]";
-    const sortW = 126, sortX = W - 26 - sortW;
     const sortHov = mouseX >= sortX && mouseX <= sortX + sortW && mouseY >= py && mouseY <= py + ph;
     drawArrangeTopButton(sortX, py, sortW, ph, sortLbl, "#FF1E8A", sortHov, "cycle_sort");
 
+    const isoLbl = hunt.arrangeIsolate ? "ISOLATE: ON [I]" : "CONTEXT [I]";
+    const isoCol = hunt.arrangeIsolate ? "#CCFF00" : "#00F0FF";
+    const isoHov = mouseX >= isoX && mouseX <= isoX + isoW && mouseY >= py && mouseY <= py + ph;
+    drawArrangeTopButton(isoX, py, isoW, ph, isoLbl, isoCol, isoHov, "toggle_isolate");
+
     if (totalPages > 1) {{
-      const pNextX = sortX - 34, pPrevX = sortX - 102;
+      const pNextX = isoX - 34, pPrevX = isoX - 102;
       const pPrevHov = mouseX >= pPrevX && mouseX <= pPrevX + 26 && mouseY >= py && mouseY <= py + ph;
       const pNextHov = mouseX >= pNextX && mouseX <= pNextX + 26 && mouseY >= py && mouseY <= py + ph;
       drawArrangeTopButton(pPrevX, py, 26, ph, "<", "#00F0FF", pPrevHov, "page_prev");
@@ -2171,19 +2284,21 @@ _HTML_PAGE = f"""<!doctype html>
         ctx.lineWidth = (isHov || isSel) ? 1.8 : 1;
         ctx.strokeRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
 
-        // Tight-cropped hit image inside upper card viewport
+        // Tight cropped-in isolated specimen (or 2.2x context) inside upper card viewport
         const footH = rows === 3 ? 52 : 60;
         const thumbX = cx + 8, thumbY = cy + 8;
         const thumbW = cw - 16, thumbH = Math.max(54, ch - footH - 12);
-        const entry = getCardThumbEntry(img, m.box_xywh, thumbW, thumbH);
+        const topClear = rows === 3 ? 19 : 22;
+        const entry = getCardThumbEntry(img, m.box_xywh, thumbW, thumbH, hunt.arrangeIsolate, accent, topClear);
         if (entry) {{
           ctx.drawImage(entry.canvas, thumbX, thumbY);
-          // Category neon CV corner brackets right over the exact hit!
-          const tx0 = Math.max(thumbX + 3, thumbX + entry.rx0 - 5);
-          const ty0 = Math.max(thumbY + 3, thumbY + entry.ry0 - 5);
-          const tx1 = Math.min(thumbX + thumbW - 3, thumbX + entry.rx1 + 5);
-          const ty1 = Math.min(thumbY + thumbH - 3, thumbY + entry.ry1 + 5);
-          drawCvBox(tx0, ty0, tx1, ty1, accent, rows === 3 ? 8 : 11, isHov, "", "");
+          // Razor-sharp neon category CV corner brackets hugging exact box_xywh!
+          const bPad = hunt.arrangeIsolate ? 2 : 5;
+          const tx0 = Math.max(thumbX + 2, thumbX + entry.rx0 - bPad);
+          const ty0 = Math.max(thumbY + 2, thumbY + entry.ry0 - bPad);
+          const tx1 = Math.min(thumbX + thumbW - 2, thumbX + entry.rx1 + bPad);
+          const ty1 = Math.min(thumbY + thumbH - 2, thumbY + entry.ry1 + bPad);
+          drawCvBox(tx0, ty0, tx1, ty1, accent, rows === 3 ? 8 : 11, isHov || hunt.arrangeIsolate, "", "");
         }} else {{
           ctx.fillStyle = "#0E111B";
           ctx.fillRect(thumbX, thumbY, thumbW, thumbH);
@@ -2220,17 +2335,30 @@ _HTML_PAGE = f"""<!doctype html>
         ctx.strokeStyle = accent; ctx.lineWidth = 1; ctx.strokeRect(cTagX + 0.5, thumbY + 4.5, cTagW - 1, 16);
         ctx.fillStyle = accent; ctx.fillText(cTag, cTagX + 6, thumbY + 16);
 
-        // Card telemetry footer: SHOW -> HIDE causal drop + prob bar + coordinates / dive cue
+        // Card telemetry footer: 4-primitive Jev audit badge (when present from #63) + SHOW -> HIDE causal drop!
         const fy = thumbY + thumbH + 14;
         const shPct = Math.round(Number(m.score ?? 0) * 100);
         const hiPct = Math.round(Number(m.hidden ?? 0) * 100);
         const drPct = Math.round(Number(m.causal_drop ?? (m.score - m.hidden)) * 100);
-        ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillText(`SHOW ${{shPct}}% -> HIDE ${{hiPct}}%`, thumbX, fy);
-        const dTxt = `-${{drPct}}%`;
-        ctx.fillStyle = accent;
-        ctx.fillText(dTxt, thumbX + thumbW - ctx.measureText(dTxt).width, fy);
+        const hasAudit = m.identity_exact_prob !== null && m.identity_exact_prob !== undefined
+          || (m.identity_score !== null && m.identity_score !== undefined);
+        ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+        if (hasAudit) {{
+          const exPart = m.identity_exact_prob != null ? `EXACT ${{Math.round(Number(m.identity_exact_prob) * 100)}}%` : "";
+          const scPart = m.identity_score != null ? `${{Number(m.identity_score).toFixed(1)}}/3` : "";
+          const leftAudit = [exPart, scPart].filter(Boolean).join(" · ");
+          ctx.fillStyle = "#CCFF00";
+          ctx.fillText(leftAudit, thumbX, fy);
+          const rightAudit = `${{shPct}}->${{hiPct}}%`;
+          ctx.fillStyle = accent;
+          ctx.fillText(rightAudit, thumbX + thumbW - ctx.measureText(rightAudit).width, fy);
+        }} else {{
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillText(`SHOW ${{shPct}}% -> HIDE ${{hiPct}}%`, thumbX, fy);
+          const dTxt = `-${{drPct}}%`;
+          ctx.fillStyle = accent;
+          ctx.fillText(dTxt, thumbX + thumbW - ctx.measureText(dTxt).width, fy);
+        }}
 
         drawProbBar(thumbX, fy + 8, thumbW, Number(m.score ?? 0), isHov || isSel, false);
 
@@ -2250,9 +2378,9 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "rgba(8,9,15,0.90)"; ctx.fillRect(452, H - 54, W - 478, 44);
     ctx.strokeStyle = "rgba(204,255,0,0.48)"; ctx.strokeRect(452.5, H - 53.5, W - 479, 43);
     ctx.fillStyle = "#CCFF00"; ctx.fillRect(452, H - 54, 3, 44);
-    ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
+    ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8";
-    ctx.fillText("ARRANGEMENT:  CLICK ANY CARD TO DIVE IN  ·  [UP/DOWN] FILTER  ·  [S] SORT  ·  [G] FULL FRAME", 466, H - 28);
+    ctx.fillText("ARRANGEMENT:  CLICK CARD TO DIVE  ·  [I] ISOLATE/CONTEXT  ·  [UP/DOWN] FILTER  ·  [S] SORT  ·  [G] FULL FRAME", 464, H - 28);
   }}
 
   // ---- FULL-FRAME INSPECT & LIVE STREAMING MODE (60 FPS + 3-Phase Whip-Snap!) ----
@@ -2651,7 +2779,15 @@ _HTML_PAGE = f"""<!doctype html>
       const drPct = Math.round(Number(activeMatch.causal_drop ?? (activeMatch.score - activeMatch.hidden)) * 100);
       ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = activeAccent;
-      ctx.fillText(`CAUSAL PROOF: SHOW ${{shPct}}% -> HIDE ${{hiPct}}% (DROP -${{drPct}}%)`, cx0, cy0 + ch + 36);
+      const hasAud = (activeMatch.identity_exact_prob != null) || (activeMatch.identity_score != null);
+      if (hasAud) {{
+        const exStr = activeMatch.identity_exact_prob != null ? `EXACT ${{Math.round(Number(activeMatch.identity_exact_prob) * 100)}}%` : "";
+        const scStr = activeMatch.identity_score != null ? `${{Number(activeMatch.identity_score).toFixed(1)}}/3` : "";
+        const audHead = [exStr, scStr].filter(Boolean).join(" · ");
+        ctx.fillText(`${{audHead}} · ${{shPct}}%->${{hiPct}}% (-${{drPct}}%)`, cx0, cy0 + ch + 36);
+      }} else {{
+        ctx.fillText(`CAUSAL PROOF: SHOW ${{shPct}}% -> HIDE ${{hiPct}}% (DROP -${{drPct}}%)`, cx0, cy0 + ch + 36);
+      }}
     }} else {{
       ctx.fillText(isVeto ? "BOX null · ZERO HALLUCINATIONS" : "ACQUIRING CAUSAL LOCK...", cx0, cy0 + ch + 20);
       ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
@@ -2924,6 +3060,7 @@ _HTML_PAGE = f"""<!doctype html>
       if (mx >= a.x0 && mx <= a.x1 && my >= a.y0 && my <= a.y1) {{
         if (a.action === "toggle_arrange") window.toggleArrangeMode();
         else if (a.action === "cycle_sort") cycleSortMode();
+        else if (a.action === "toggle_isolate") toggleArrangeIsolate();
         else if (a.action === "filter_all") {{ hunt.activeCatFilter = -1; hunt.arrangePage = 0; }}
         else if (a.action === "page_prev") {{ hunt.arrangePage = Math.max(0, hunt.arrangePage - 1); }}
         else if (a.action === "page_next") {{
@@ -3156,6 +3293,7 @@ _HTML_PAGE = f"""<!doctype html>
     else if (k === " ") {{ ev.preventDefault(); togglePlay(); }}
     else if (k === "Tab") {{ ev.preventDefault(); toggleZoom(); }}
     else if (k.toLowerCase() === "g") {{ ev.preventDefault(); window.toggleArrangeMode(); }}
+    else if (k.toLowerCase() === "i" && currentScene === "hunt" && hunt.viewMode === "arrange") {{ ev.preventDefault(); toggleArrangeIsolate(); }}
     else if (k.toLowerCase() === "s" && currentScene === "hunt") {{ ev.preventDefault(); cycleSortMode(); }}
     else if (k.toLowerCase() === "m") toggleMute();
     else if (k.toLowerCase() === "l") openLiveModal();
@@ -3178,6 +3316,7 @@ _HTML_PAGE = f"""<!doctype html>
     activeCatFilter: hunt.activeCatFilter,
     selectedMatchIdx: hunt.selectedMatchIdx,
     sortMode: hunt.sortMode,
+    arrangeIsolate: hunt.arrangeIsolate,
     whipActive: whip.active,
     whipVelNorm: whip.velNorm,
     camFx: Math.round(hunt.camFx),
@@ -3406,6 +3545,17 @@ def _normalize_matches(
                 }
                 if m.get("support") is not None:
                     entry["support"] = int(m["support"])
+                # Duck-typed 4-primitive Jev Wave-3 audit fields (Ticket #63)
+                if m.get("identity_choice") is not None:
+                    entry["identity_choice"] = str(m["identity_choice"])
+                if m.get("identity_exact_prob") is not None:
+                    entry["identity_exact_prob"] = float(m["identity_exact_prob"])
+                if m.get("identity_score") is not None:
+                    entry["identity_score"] = float(m["identity_score"])
+                if m.get("identity_passed") is not None:
+                    entry["identity_passed"] = bool(m["identity_passed"])
+                if isinstance(m.get("tight_box"), list) and len(m["tight_box"]) == 4:
+                    entry["tight_box"] = [int(v) for v in m["tight_box"]]
                 out.append(entry)
         if out:
             return out
@@ -3432,18 +3582,29 @@ def _normalize_matches(
                 causal_drop=float(raw_drop) if raw_drop is not None else None,
             )
         drop = float(raw_drop) if raw_drop is not None else round(sc - hi, 4)
-        return [
-            {
-                "box_xywh": box_i,
-                "center_xy": [bx + bw // 2, by + bh // 2],
-                "score": sc,
-                "hidden": hi,
-                "causal_drop": drop,
-                "category": str(default_category or ""),
-                "category_index": int(default_category_index),
-                "category_rank": 1,
-            }
-        ]
+        single: dict[str, Any] = {
+            "box_xywh": box_i,
+            "center_xy": [bx + bw // 2, by + bh // 2],
+            "score": sc,
+            "hidden": hi,
+            "causal_drop": drop,
+            "category": str(default_category or ""),
+            "category_index": int(default_category_index),
+            "category_rank": 1,
+        }
+        top_dict = top if isinstance(top, dict) else {}
+        for key_str, cast in (
+            ("identity_choice", str),
+            ("identity_exact_prob", float),
+            ("identity_score", float),
+            ("identity_passed", bool),
+        ):
+            val = result.get(key_str)
+            if val is None:
+                val = top_dict.get(key_str)
+            if val is not None:
+                single[key_str] = cast(val)
+        return [single]
     return []
 
 
@@ -3668,21 +3829,23 @@ class WebPreviewServer:
                     }
                 )
                 time.sleep(pause * 0.55)
-                job.emit(
-                    {
-                        "type": "causal_check",
-                        "wave": 3,
-                        "index": idx,
-                        "category": c_q,
-                        "category_index": c_idx,
-                        "region_xywh": [tx, ty, tw, th],
-                        "box_xywh": m["box_xywh"],
-                        "score": m["score"],
-                        "hidden": m["hidden"],
-                        "causal_drop": m["causal_drop"],
-                        "accepted": True,
-                    }
-                )
+                ck_ev: dict[str, Any] = {
+                    "type": "causal_check",
+                    "wave": 3,
+                    "index": idx,
+                    "category": c_q,
+                    "category_index": c_idx,
+                    "region_xywh": [tx, ty, tw, th],
+                    "box_xywh": m["box_xywh"],
+                    "score": m["score"],
+                    "hidden": m["hidden"],
+                    "causal_drop": m["causal_drop"],
+                    "accepted": True,
+                }
+                for aud_key in ("identity_choice", "identity_exact_prob", "identity_score", "identity_passed"):
+                    if aud_key in m:
+                        ck_ev[aud_key] = m[aud_key]
+                job.emit(ck_ev)
                 time.sleep(pause * 0.85)
             job.emit(
                 {

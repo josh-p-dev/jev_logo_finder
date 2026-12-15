@@ -614,14 +614,45 @@ class TestLauncherTui(unittest.TestCase):
             self.assertEqual(m_done["metrics"]["requests"], 8)
             self.assertEqual(m_done["metrics"]["input_tokens"], 10300)
 
-            # 3. Arrangement Mode & Whip-Snap HTML/JS presence check
+            # 3. Arrangement Mode, Tight Isolated Specimen ([I]) & Whip-Snap HTML/JS presence check
             with urllib.request.urlopen(url, timeout=3) as h_resp:
                 html = h_resp.read().decode("utf-8")
             self.assertIn("[G] ARRANGE", html)
             self.assertIn("renderHuntArrange", html)
+            self.assertIn("ISOLATE: ON [I]", html)
+            self.assertIn("toggleArrangeIsolate", html)
+            self.assertIn("specimenDotPat", html)
             self.assertIn("triggerCameraWhip", html)
             self.assertIn("cubicBezier", html)
             self.assertIn("Separate multiple targets with commas", html)
+
+            # 4. Duck-typed 4-primitive Jev audit receipt fields (#63) preserved cleanly in _normalize_matches
+            from tui.web_preview import _normalize_matches
+
+            audited = _normalize_matches(
+                {
+                    "matches": [
+                        {
+                            "box_xywh": [241, 904, 78, 114],
+                            "score": 0.91,
+                            "hidden": 0.02,
+                            "causal_drop": 0.89,
+                            "identity_choice": "exact_match",
+                            "identity_exact_prob": 0.94,
+                            "identity_score": 3.0,
+                            "identity_passed": True,
+                            "tight_box": [244, 908, 72, 106],
+                        }
+                    ]
+                },
+                default_category="octopus",
+            )
+            self.assertEqual(len(audited), 1)
+            self.assertEqual(audited[0]["identity_choice"], "exact_match")
+            self.assertAlmostEqual(audited[0]["identity_exact_prob"], 0.94, places=2)
+            self.assertAlmostEqual(audited[0]["identity_score"], 3.0, places=2)
+            self.assertTrue(audited[0]["identity_passed"])
+            self.assertEqual(audited[0]["tight_box"], [244, 908, 72, 106])
         finally:
             srv.stop()
 
