@@ -81,7 +81,7 @@ Estimates use TypeSafe's published `jev-1.14.0` pricing (**`$0.042 / 1M` input t
 | `reference_only` | Yes (`280x280`) | 8 | 3 | 12,216 | 17,223 | `$0.000723` |
 | `hybrid` (image + predicate) | Yes (`280x280`) | 8 | 3 | 12,360 | 17,421 | `$0.000732` |
 
-*(On target-absent boards, Wave 1's companion `noul` gate stops early and skips Wave 2 completely.)*
+*(Token and cost estimates above — including `12,360` W1 / `17,421` max / `$0.000732` for `hybrid` — match the exact CLI commands printed below and vary slightly with `--query` / `--where` length. On target-absent boards, Wave 1's companion `noul` gate stops early and skips Wave 2 completely.)*
 
 ### Module C — Active Blind-Exam Decoy Curator (`280x280` Candidates, 2 Questions per Candidate)
 

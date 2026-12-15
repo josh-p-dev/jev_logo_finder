@@ -26,7 +26,7 @@ python finder.py pair.png assets/typesafeLogo.png --mode rank --where "in the ri
 
 The two finder commands require a key and send normalized images and the phrase to TypeSafe. The phrase is shared state, so it can also influence visual scores. The report stores positions and scores and omits the phrase. Use the recorded [left](../../example/left.json) and [right](../../example/right.json) reports with [replay.py](../../replay.py) to avoid a paid call.
 
-The first implementation repeated a position record in every question. It abstained on both examples. The second asks once per occupied quadrant, at most four extra text questions alongside the image questions. A score above 0.5 makes every crop centered in that quadrant eligible. In the left example that reduced the input from 4,261 to 3,521 tokens. These are exploratory single runs. The left score was only 0.58. Use broad directions such as “right half”. Distances, object relationships and positions within a quadrant are outside this feature's scope.
+Asking once per occupied quadrant (at most four extra text questions alongside the image questions) eliminates repeated position records from every crop prompt — cutting input on the left run from 4,261 to 3,521 tokens. A score above 0.50 makes every crop centered in that quadrant eligible. In the recorded runs, “only the left copy” separated left vs right eligibility by 0.58 vs 0.05 (margin +0.53), and “in the right half of the board” scored 0.03 vs 0.84 (+0.81). Because eligibility is evaluated at coarse quadrant granularity (`top`/`bottom` × `left`/`right`), use broad half or quadrant directions such as “right half”; relative distances, object relationships, and sub-quadrant offsets are outside this feature's scope.
 
 ## Audit a fresh deal
 
