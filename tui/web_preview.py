@@ -7,13 +7,14 @@ running launcher session (zero external dependencies, stdlib http.server only).
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import threading
 import webbrowser
+from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Callable
 
 from PIL import Image
 
@@ -157,7 +158,7 @@ class WebPreviewServer:
         parent = self
 
         class _Handler(BaseHTTPRequestHandler):
-            def log_message(self, format: str, *args) -> None:  # noqa: A002
+            def log_message(self, format: str, *args) -> None:
                 return  # Keep terminal spotless
 
             def do_GET(self) -> None:
@@ -204,7 +205,7 @@ class WebPreviewServer:
                 try:
                     data = json.loads(raw.decode("utf-8"))
                     key = str(data.get("key", ""))
-                except Exception:
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError, AttributeError):
                     key = ""
                 if key and parent._on_key is not None:
                     parent._on_key(key)
@@ -220,10 +221,8 @@ class WebPreviewServer:
         self._thread.start()
         url = self.url
         if open_browser:
-            try:
+            with contextlib.suppress(OSError, webbrowser.Error):
                 webbrowser.open(url, new=2)
-            except Exception:
-                pass
         return url
 
     def stop(self) -> None:

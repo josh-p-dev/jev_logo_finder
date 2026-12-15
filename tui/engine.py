@@ -13,6 +13,7 @@ Strict engineering invariants:
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import inspect
 import json
@@ -425,13 +426,13 @@ def pick_image_file(title: str = "Select an image") -> Path | None:
     try:
         import tkinter as tk
         from tkinter import filedialog
-
+    except ImportError:
+        return None
+    try:
         root = tk.Tk()
         root.withdraw()
-        try:
+        with contextlib.suppress(tk.TclError, OSError, RuntimeError, ValueError):
             root.attributes("-topmost", True)
-        except Exception:
-            pass
         selected = filedialog.askopenfilename(
             title=title,
             filetypes=[
@@ -441,7 +442,7 @@ def pick_image_file(title: str = "Select an image") -> Path | None:
         )
         root.destroy()
         return clean_user_path(selected) if selected else None
-    except Exception:
+    except (tk.TclError, OSError, RuntimeError, ValueError):
         return None
 
 
@@ -513,7 +514,7 @@ def save_live_run_artifacts(
         ref_cv = imaging.read_image(str(logo_path)) if logo_path is not None else None
         html_text = replay.render(board_cv, ref_cv, result)
         html_path.write_text(html_text, encoding="utf-8")
-    except Exception:
+    except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError):
         status = str(result.get("status", "unknown"))
         html_fallback = (
             "<!doctype html><html><head><meta charset='utf-8'>"

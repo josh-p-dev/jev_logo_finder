@@ -12,7 +12,7 @@
 
 Find a tiny `21 × 30 px` logo in a crowded `1,671 × 941 px` board — with zero-hallucination abstention and natural-language visual-context filtering — in **one `POST /v1/systemone` request (on clear matches and ranked pools)** powered by [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images). Local code proposes boxes and verifies stroke geometry; **Jev supplies the perceptual, visual-context, and presence judgments classical CV cannot compute.**
 
-**[Interactive Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
+**[Download & Run (v1.0.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** · **[Interactive Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
@@ -107,33 +107,34 @@ flowchart TD
 
 <p align="center"><img src="assets/readme/divider-rail.svg" alt="" width="100%"></p>
 
-## Quickstart: Offline Replay & Live CLI
+## 1-Click Install & Any-Image / Find-Anything Quickstart
 
-Use Python 3.10+. **No API key or network access is needed** to inspect recorded live runs:
+- **Windows 1-click:** Download `typesafe-logo-finder-v1.0.0.zip` from **[Release `v1.0.0`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** and double-click `run-windows.bat`, or run in PowerShell:
+  ```powershell
+  irm https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.ps1 | iex
+  ```
+- **macOS / Linux 1-liner:**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.sh | bash
+  ```
+
+### Direct CLI, Universal Launcher & Zero-Key Replay (`Python 3.10+`)
+
+**Zero API key needed** to launch the 4-step animated interactive experience or inspect recorded receipts (`replay.py` / `proof.py`). For live runs on any new scene, set `TYPESAFE_API_KEY` (or press `[L]` inside `launch.py` for drag-and-drop / `[P]` native file picker; live calls send crops/tiles to `https://api.typesafe.ai/v1/systemone`, `jev-1.14.0`):
 
 ```sh
 python -m pip install -r requirements.txt
-python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/pure.json replay.html
-python proof.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/run.json proof.png
+python launch.py                                                                               # Zero-key 4-step animated launcher (+ [L] live / [P] picker)
+python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/pure.json replay.html  # Offline replay (toggle Hide region: 0.85 -> 0.04)
+
+# Universal Live Tool (any scene + any logo, OR reference-free --find with NO logo image required!)
+python finder.py scene.jpg logo.png --mode rank --where "inside the dark header banner" --replay   # Any image + any logo + 1-req visual-context filter
+python finder.py scene.jpg --find "person in a red-and-white striped shirt" --replay               # Reference-Free / Non-Exact Mode: Pure-Jev beam + zoom + show/hide mask
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode auto --replay           # 1-req 2-crop clear-pair -> screen 12 -> pure fallback
+python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --screen 12                    # Wide screen (4..16), --any-angle, --compress auto, or --offline
 ```
 
-Open `replay.html` in any browser (**← →** steps stages, **↑ ↓** compares candidates; toggle **Hide the predicted region** to see Jev's recorded score drop **`0.85 → 0.04`**). Swap `example/pure.json` for [`example/rank.json`](example/rank.json), [`example/auto.json`](example/auto.json), [`example/run.json`](example/run.json), or [`example/absent.json`](example/absent.json), or browse zero-setup in the **[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** and **[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**. *(Generated `replay.html` embeds both input images offline; share only when those images may be shared.)*
-
-To search a new board live, set `TYPESAFE_API_KEY` (or place a single-line key in gitignored `typesafeAPI_key.txt` / `--key-file PATH`). Live runs upload cropped/framed images to `https://api.typesafe.ai/v1/systemone` (`jev-1.14.0`) and incur API charges; `--mode auto`, `--mode pure`, and `--mode rank --where` send context/tile pixels surrounding candidates.
-
-```sh
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode rank --replay        # 1-req 12-crop rank + stroke check (supports --where "...")
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode auto --replay        # 1-req 2-crop clear-pair -> screen 12 -> pure fallback
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --screen 12                 # Wide screen (4..16) for touching / multi-ink marks
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png                             # Default hybrid: 4 concurrent Latin-square 2x2 grids
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode pure                 # Zero-CV tile pyramid + causal show/hide deletion check
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --any-angle                 # 0..360 deg de-rotation (or --quarter-turns for 90/180/270)
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --mode auto --compress auto # Optional HTTP zstd (window_log<=23) / gzip
-python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --offline --replay          # Zero-key local proposal only (cannot verify presence)
-```
-
-- **Flags & guards:** `--where` requires `--mode rank`; `--json PATH` writes the full JSON receipt directly; `--mode pure` disallows `--screen > 4`, `--quarter-turns`, and `--any-angle`; `--offline` requires `--mode hybrid --screen 4` (rotation flags allowed); `--out DIR` defaults to `results`.
-- **Coordinates & exit codes:** Zero-based `[x, y, w, h]` boxes with automatic EXIF orientation and contrasting alpha matte (`imaging.py`). Exits `0` on hit (or non-empty `--offline` proposal), `2` on clean abstention (`box_xywh: null`), and `1` on input or API errors (HTTP failures are never coerced into `"absent"`).
+- **Flags & exit codes:** `--find "<query>"` makes the reference logo image optional (Pure-Jev 3-wave tile beam + zoom-refine + causal `show`/`hide` mask verification); `--where` requires `--mode rank`; `--json PATH` writes the full JSON receipt; `--offline` runs local proposals only. Zero-based `[x, y, w, h]` boxes with EXIF + alpha matte (`imaging.py`); exits `0` hit, `2` clean abstention (`box_xywh: null`), `1` input/API error (never coerced into `"absent"`). *(Swap `example/pure.json` for [`rank.json`](example/rank.json), [`auto.json`](example/auto.json), [`run.json`](example/run.json), or [`absent.json`](example/absent.json); generated `replay.html` embeds input images offline.)*
 
 <p align="center"><img src="assets/readme/divider-rail.svg" alt="" width="100%"></p>
 
@@ -214,20 +215,22 @@ python benchmarks/loops.py && python benchmarks/letters.py && cmp benchmarks/let
 
 ## Repository & Documentation Map
 
-### Core Solver
+### Core Solver, Interactive Launcher & Packaging
 | Path | Purpose |
 | --- | --- |
-| [`finder.py`](finder.py) | Main CLI & search orchestrator (`--mode hybrid/auto/pure/rank`, `--where`, `--json`, `--screen 4..16`, `--quarter-turns`, `--any-angle`, `--compress`, `--offline`, `--replay`) |
+| [`finder.py`](finder.py) | Main CLI & search orchestrator (`--mode hybrid/auto/pure/rank`, `--where`, `--find` reference-free search, `--json`, `--screen 4..16`, `--quarter-turns`, `--any-angle`, `--compress`, `--offline`, `--replay`) |
+| [`launch.py`](launch.py) · [`tui/`](tui/__init__.py) | Native-HD animated terminal launcher (Sixel / Kitty / Braille / `--web` mirror, 4-step layman narrative, drag-and-drop & `[P]` file picker, 3-tier audio w/ `[M]` mute) |
 | [`jev.py`](jev.py) | Thread-safe pooled multipart `jev-1.14.0` client, binary image & contract validator, `zstd`/`gzip` compression, `score` validation, telemetry |
 | [`fast_cv.py`](fast_cv.py) | Accelerated deterministic CV frontend (`foreground`, `shortlist`, `windows`, `ink_layers`, Strategy A-72 `match_any_angle`) |
 | [`imaging.py`](imaging.py) | EXIF-upright image loader and automatic contrasting alpha matte for transparent PNGs |
 | [`ranking.py`](ranking.py) · [Decision rules](docs/jev/rank.md) | 1-request shared-state visual ranking, multimodal `--where` context crops + atomic routing, Bayesian joint ranking, and Hausdorff stroke check |
-| [`pyramid.py`](pyramid.py) · [`windows.py`](windows.py) | Zero-CV overlapping tile pyramid + causal `show`/`hide` deletion control (`--mode pure`) and dense multi-scale window reference |
+| [`pyramid.py`](pyramid.py) · [`windows.py`](windows.py) | Zero-CV overlapping tile pyramid + causal `show`/`hide` deletion control (`--mode pure` and reference-free `--find`) and dense multi-scale window reference |
+| [`pyproject.toml`](pyproject.toml) · [`run-windows.bat`](run-windows.bat) · [`install-and-run.ps1`](install-and-run.ps1) · [`install-and-run.sh`](install-and-run.sh) · [`scripts/build_release_bundle.py`](scripts/build_release_bundle.py) | PEP 621 packaging (`typesafe-logo-finder` / `jev-logo-finder`), 1-click Windows/macOS/Linux installers, and deterministic release ZIP bundler |
 
 ### Verification, Assets & Audit
 | Path | Purpose |
 | --- | --- |
-| [`replay.py`](replay.py) · [`proof.py`](proof.py) | Zero-key offline interactive `replay.html` generator (with `show`/`hide` mask toggle) and four-grid visual proof sheet renderer |
+| [`replay.py`](replay.py) · [`proof.py`](proof.py) | Zero-key offline interactive `replay.html` generator (with `show`/`hide` mask toggle and reference-free `--find` support) and four-grid visual proof sheet renderer |
 | [`blind_exam/`](blind_exam/README.md) | Cryptographically committed 48-board blind exam protocol (`blind-exam-v1` & Round 2 verification instructions, `frozen.json`, `protocol.sha256`, Round 1 summaries) |
 | [`tools/intent_demo.py`](tools/intent_demo.py) · [`tools/blind_predict.py`](tools/blind_predict.py) · [`tools/blind_compare.py`](tools/blind_compare.py) | Offline intent HTML builder (`results/intent.html`), blind-exam runner, and commitment-verifying paired scorer |
 | [`example/`](example/trials.json) · [`assets/readme/`](assets/readme/hero-banner.svg) | Recorded live `jev-1.14.0` receipts ([`auto.json`](example/auto.json), [`rank.json`](example/rank.json), [`run.json`](example/run.json), [`absent.json`](example/absent.json), [`pure.json`](example/pure.json), [`trials.json`](example/trials.json), spatial [`left.json`](example/left.json)/[`right.json`](example/right.json)), visual proofs, and GitHub-native animated README SVGs |

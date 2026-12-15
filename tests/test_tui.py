@@ -16,16 +16,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import launch  # noqa: E402
-from tui.app import AppConfig, LauncherApp  # noqa: E402
-from tui.audio import (  # noqa: E402
+import launch
+from tui.app import AppConfig, LauncherApp
+from tui.audio import (
     AudioEngine,
     discover_local_audio,
     encode_wav_bytes,
     synthesize_hyperpop_pcm,
 )
-from tui.compositor import HDCompositor  # noqa: E402
-from tui.engine import (  # noqa: E402
+from tui.compositor import HDCompositor
+from tui.engine import (
     AUTO_JSON,
     RANK_JSON,
     SceneLibrary,
@@ -34,7 +34,7 @@ from tui.engine import (  # noqa: E402
     resolve_byo_api_key,
     run_live_search,
 )
-from tui.renderer import (  # noqa: E402
+from tui.renderer import (
     SYNC_END,
     SYNC_START,
     TerminalDisplay,
@@ -43,14 +43,14 @@ from tui.renderer import (  # noqa: E402
     encode_kitty,
     encode_sixel,
 )
-from tui.shaders import (  # noqa: E402
+from tui.shaders import (
     LiveGlitchBackdrop,
     cubic_bezier_y,
     ease_expo_out,
     render_glitch_wipe_transition,
     spring_step,
 )
-from tui.web_preview import WebPreviewServer  # noqa: E402
+from tui.web_preview import WebPreviewServer
 
 
 # ---------------------------------------------------------------------------

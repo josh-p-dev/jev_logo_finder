@@ -135,7 +135,7 @@ def enable_windows_vt_mode() -> bool:
             return False
         enable_vt = 0x0004
         return bool(kernel32.SetConsoleMode(handle, mode.value | enable_vt))
-    except Exception:
+    except (AttributeError, OSError, ValueError, TypeError):
         return False
 
 
@@ -473,7 +473,7 @@ class TerminalDisplay:
             self.stream.flush()
         return payload
 
-    def __enter__(self) -> TerminalDisplay:
+    def __enter__(self) -> TerminalDisplay:  # noqa: PYI034
         self.enter()
         return self
 

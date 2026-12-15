@@ -8,6 +8,7 @@ scene wipes, non-blocking keyboard input (Windows msvcrt + POSIX termios/select)
 
 from __future__ import annotations
 
+import contextlib
 import os
 import queue
 import sys
@@ -15,6 +16,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import ClassVar
 
 from PIL import Image
 
@@ -62,7 +64,7 @@ def _poll_key_nonblocking() -> str | None:
             if ch == "\x03":
                 return "q"
             return ch.lower()
-        except Exception:
+        except (OSError, ImportError, ValueError):
             return None
     # POSIX non-blocking read (assumes cbreak/raw set by caller)
     try:
@@ -87,7 +89,7 @@ def _poll_key_nonblocking() -> str | None:
         if ch == " ":
             return "space"
         return ch.lower()
-    except Exception:
+    except (OSError, ValueError):
         return None
 
 
@@ -119,7 +121,7 @@ class AppConfig:
 class LauncherApp:
     """Stateful real-time animated hypervisual TUI controller."""
 
-    SCENE_KEYS: dict[str, str] = {
+    SCENE_KEYS: ClassVar[dict[str, str]] = {
         "1": "auto",
         "2": "rank",
         "3": "absent",
@@ -291,7 +293,7 @@ class LauncherApp:
                 self._live_payload = payload
                 self._live_error = ""
                 self.scene_elapsed = 0.0
-            except Exception as exc:
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
                 self._live_error = f"Live run error: {type(exc).__name__}"
 
         self._live_thread = threading.Thread(target=_worker, name="jev-live-worker", daemon=True)
@@ -396,7 +398,7 @@ class LauncherApp:
 
                 old_termios = termios.tcgetattr(sys.stdin.fileno())
                 tty.setcbreak(sys.stdin.fileno())
-            except Exception:
+            except (OSError, ImportError, ValueError):
                 old_termios = None
 
         target_dt = 1.0 / max(1.0, float(self.config.fps))
@@ -466,10 +468,8 @@ class LauncherApp:
                 self._web.stop()
             self.display.exit()
             if old_termios is not None:
-                try:
+                with contextlib.suppress(OSError, ImportError, ValueError):
                     import termios
 
                     termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old_termios)
-                except Exception:
-                    pass
         return 0

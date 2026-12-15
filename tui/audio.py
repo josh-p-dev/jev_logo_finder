@@ -10,6 +10,7 @@ Tier 3: Instant pure-NumPy glossy procedural arpeggio synth playable natively vi
 
 from __future__ import annotations
 
+import contextlib
 import io
 import math
 import os
@@ -300,7 +301,7 @@ class AudioEngine:
                 if not self.muted and not self.headless:
                     self._stop_playback_backend()
                     self._play_file_async(cached)
-        except Exception:
+        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError):
             return
 
     def _play_synth_async(self) -> None:
@@ -315,8 +316,8 @@ class AudioEngine:
                 )
                 self._playing = True
                 return
-            except Exception:
-                pass
+            except (ImportError, RuntimeError, OSError):
+                self._playing = False
         # POSIX fallback: write temp wav and spawn non-blocking player if available
         try:
             fd, tmp_name = tempfile.mkstemp(prefix="jev_audio_", suffix=".wav")
@@ -325,7 +326,7 @@ class AudioEngine:
             p.write_bytes(wav_bytes)
             self._tmp_wav = p
             self._play_file_async(p)
-        except Exception:
+        except (OSError, ValueError, RuntimeError):
             return
 
     def _play_file_async(self, path: Path) -> None:
@@ -339,8 +340,8 @@ class AudioEngine:
                 )
                 self._playing = True
                 return
-            except Exception:
-                pass
+            except (ImportError, RuntimeError, OSError):
+                self._playing = False
         # Cross-platform external player fallback (ffplay / afplay / aplay)
         for player, args in (
             ("ffplay", ["-nodisp", "-autoexit", "-loop", "0", "-loglevel", "quiet", str(path)]),
@@ -357,29 +358,25 @@ class AudioEngine:
                     )
                     self._playing = True
                     return
-                except Exception:
-                    continue
+                except (OSError, subprocess.SubprocessError):
+                    self._playing = False
         # If local file format couldn't play natively without ffplay, seamlessly use synth!
         if path != self._tmp_wav:
             self._play_synth_async()
 
     def _stop_playback_backend(self) -> None:
         if os.name == "nt":
-            try:
+            with contextlib.suppress(ImportError, RuntimeError, OSError):
                 import winsound
 
                 winsound.PlaySound(None, winsound.SND_PURGE)
-            except Exception:
-                pass
         if self._proc is not None:
             try:
                 self._proc.terminate()
                 self._proc.wait(timeout=1.0)
-            except Exception:
-                try:
+            except (OSError, subprocess.SubprocessError):
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
                     self._proc.kill()
-                except Exception:
-                    pass
             finally:
                 self._proc = None
         self._playing = False

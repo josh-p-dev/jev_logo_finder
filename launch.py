@@ -28,7 +28,12 @@ from tui.compositor import (
     render_motion_demo_gif,
     render_proof_gallery,
 )
-from tui.engine import SceneLibrary, clean_user_path, resolve_byo_api_key, run_live_search
+from tui.engine import (
+    SceneLibrary,
+    clean_user_path,
+    resolve_byo_api_key,
+    run_live_search,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
