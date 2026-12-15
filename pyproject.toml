@@ -1,0 +1,98 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "typesafe-logo-finder"
+version = "1.0.0"
+description = "1-request Jev 1.14.0 visual logo search with zero-hallucination abstention, visual-context filtering, and interactive launcher."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+  { name = "josh-p-dev" },
+]
+keywords = [
+  "typesafe",
+  "jev",
+  "computer-vision",
+  "logo-finder",
+  "visual-search",
+  "system-one",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+]
+dependencies = [
+  "numpy>=1.24,<3",
+  "opencv-python-headless>=4.8,<5",
+  "requests>=2.31,<3",
+  "Pillow>=10.4,<14",
+]
+
+[project.optional-dependencies]
+zstd = [
+  "zstandard>=0.22",
+]
+dev = [
+  "pytest>=8",
+  "ruff==0.17.7",
+  "jsonschema==4.25.1",
+]
+
+[project.scripts]
+typesafe-logo-finder = "launch:main"
+jev-logo-finder = "finder:main"
+
+[project.urls]
+Homepage = "https://github.com/josh-p-dev/jev_logo_finder"
+Repository = "https://github.com/josh-p-dev/jev_logo_finder"
+Documentation = "https://josh-p-dev.github.io/jev_logo_finder/"
+Issues = "https://github.com/josh-p-dev/jev_logo_finder/issues"
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+include = [
+  "/*.py",
+  "/tui/**",
+  "/assets/**",
+  "/example/**",
+]
+exclude = [
+  "/**/__pycache__",
+  "/**/*.pyc",
+  "/.local",
+  "/.venv",
+  "/.env*",
+  "/typesafeAPI_key.txt",
+  "/assets/contest_tweet.jpg",
+]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/*.py",
+  "/tui/**",
+  "/assets/**",
+  "/example/**",
+  "/requirements.txt",
+  "/README.md",
+  "/pyproject.toml",
+]
+exclude = [
+  "/**/__pycache__",
+  "/**/*.pyc",
+  "/.local",
+  "/.venv",
+  "/.env*",
+  "/typesafeAPI_key.txt",
+  "/assets/contest_tweet.jpg",
+]

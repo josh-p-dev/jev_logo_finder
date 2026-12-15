@@ -1,0 +1,552 @@
+"""Offline tests for packaging metadata, cross-platform installers, and release bundling."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
+REQUIREMENTS_PATH = REPO_ROOT / "requirements.txt"
+PS1_PATH = REPO_ROOT / "install-and-run.ps1"
+SH_PATH = REPO_ROOT / "install-and-run.sh"
+BAT_PATH = REPO_ROOT / "run-windows.bat"
+BUNDLER_PATH = REPO_ROOT / "scripts" / "build_release_bundle.py"
+
+PERSONAL_PATH_PATTERNS = (
+    re.compile(r"[A-Za-z]:\\Users\\[A-Za-z0-9._-]+", re.IGNORECASE),
+    re.compile(r"D:\\find_typesafe_logo", re.IGNORECASE),
+    re.compile(r"/Users/[A-Za-z0-9._-]+"),
+    re.compile(r"/home/[A-Za-z0-9._-]+"),
+)
+
+
+def _load_bundler_module():
+    spec = importlib.util.spec_from_file_location("build_release_bundle", BUNDLER_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+bundler = _load_bundler_module()
+
+
+def _parse_pyproject_toml(path: Path) -> dict:
+    raw_text = path.read_text(encoding="utf-8")
+    try:
+        import tomllib
+
+        return tomllib.loads(raw_text)
+    except ModuleNotFoundError:
+        pass
+    try:
+        import tomli  # type: ignore[import-not-found]
+
+        return tomli.loads(raw_text)
+    except ModuleNotFoundError:
+        pass
+
+    # Minimal stdlib fallback for Python 3.10 environments without tomli.
+    root: dict = {}
+    current = root
+    lines = raw_text.splitlines()
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx].strip()
+        idx += 1
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            header = line[1:-1].strip()
+            target = root
+            for part in header.split("."):
+                target = target.setdefault(part.strip(), {})
+            current = target
+            continue
+        if "=" not in line:
+            continue
+        key, val = (part.strip() for part in line.split("=", 1))
+        if val.startswith("[") and not val.endswith("]"):
+            buf = [val]
+            while idx < len(lines):
+                nxt = lines[idx].strip()
+                idx += 1
+                buf.append(nxt)
+                if nxt.endswith("]"):
+                    break
+            val = " ".join(buf)
+        if val == "true":
+            current[key] = True
+        elif val == "false":
+            current[key] = False
+        elif val.startswith('"') and val.endswith('"'):
+            current[key] = val[1:-1]
+        elif val.startswith("[") and val.endswith("]"):
+            current[key] = re.findall(r'"([^"]*)"', val)
+        else:
+            current[key] = val
+    return root
+
+
+def _read_requirements(path: Path) -> list[str]:
+    reqs: list[str] = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        reqs.append(line)
+    return reqs
+
+
+def _find_powershell() -> str | None:
+    for name in ("powershell", "pwsh"):
+        found = shutil.which(name)
+        if found:
+            return found
+    win_ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / (
+        r"System32\WindowsPowerShell\v1.0\powershell.exe"
+    )
+    if win_ps.is_file():
+        return str(win_ps)
+    return None
+
+
+def _find_working_bash() -> str | None:
+    candidates: list[str] = []
+    if sys.platform == "win32":
+        git_exe = shutil.which("git")
+        if git_exe:
+            git_root = Path(git_exe).resolve().parent.parent
+            for rel in ("bin/bash.exe", "usr/bin/bash.exe"):
+                cand = git_root / rel
+                if cand.is_file():
+                    candidates.append(str(cand))
+        for fixed in (
+            r"C:\Program Files\Git\bin\bash.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+        ):
+            if Path(fixed).is_file():
+                candidates.append(fixed)
+    else:
+        found = shutil.which("bash")
+        if found:
+            candidates.append(found)
+
+    for cand in candidates:
+        try:
+            proc = subprocess.run(
+                [cand, "-c", "exit 0"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if proc.returncode == 0:
+                return cand
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def _write_bytes(root: Path, rel: str, payload: bytes) -> Path:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return path
+
+
+def _make_synthetic_git_repo(root: Path, *, include_launcher: bool = True) -> None:
+    _write_bytes(root, "run-windows.bat", BAT_PATH.read_bytes())
+    _write_bytes(root, "install-and-run.ps1", PS1_PATH.read_bytes())
+    _write_bytes(root, "install-and-run.sh", SH_PATH.read_bytes())
+    _write_bytes(root, "pyproject.toml", PYPROJECT_PATH.read_bytes())
+    _write_bytes(root, "requirements.txt", REQUIREMENTS_PATH.read_bytes())
+    _write_bytes(root, "finder.py", b"def main():\n    return 0\n")
+    _write_bytes(root, "assets/logo.png", b"\x89PNG\r\n\x1a\n")
+    _write_bytes(
+        root,
+        "example/run.json",
+        json.dumps(
+            {
+                "status": "found",
+                "size_wh": [640, 480],
+                "box_xywh": [10, 20, 30, 40],
+                "presence": 0.9,
+            }
+        ).encode("utf-8"),
+    )
+    if include_launcher:
+        _write_bytes(root, "launch.py", b"def main():\n    return 0\n")
+        _write_bytes(root, "tui/__init__.py", b"__all__ = []\n")
+
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+
+
+class InstallerTests(unittest.TestCase):
+    def test_pyproject_toml_metadata_and_requirements_parity(self) -> None:
+        self.assertTrue(PYPROJECT_PATH.is_file(), "pyproject.toml must exist")
+        data = _parse_pyproject_toml(PYPROJECT_PATH)
+
+        build_system = data.get("build-system", {})
+        self.assertEqual(build_system.get("build-backend"), "hatchling.build")
+        self.assertTrue(
+            any("hatchling" in req for req in build_system.get("requires", [])),
+            f"Unexpected build requires: {build_system}",
+        )
+
+        project = data.get("project", {})
+        self.assertEqual(project.get("name"), "typesafe-logo-finder")
+        self.assertRegex(project.get("version", ""), r"^\d+\.\d+\.\d+")
+        self.assertIn("3.10", project.get("requires-python", ""))
+
+        expected_deps = _read_requirements(REQUIREMENTS_PATH)
+        self.assertEqual(project.get("dependencies"), expected_deps)
+
+        scripts = project.get("scripts", {})
+        self.assertEqual(scripts.get("typesafe-logo-finder"), "launch:main")
+        self.assertEqual(scripts.get("jev-logo-finder"), "finder:main")
+
+        hatch_wheel = (
+            data.get("tool", {})
+            .get("hatch", {})
+            .get("build", {})
+            .get("targets", {})
+            .get("wheel", {})
+        )
+        self.assertTrue(hatch_wheel.get("bypass-selection"))
+        wheel_inc = set(hatch_wheel.get("include", []))
+        for required_glob in ("/*.py", "/tui/**", "/assets/**", "/example/**"):
+            self.assertIn(required_glob, wheel_inc)
+        wheel_exc = set(hatch_wheel.get("exclude", []))
+        for secret_glob in ("/.local", "/.venv", "/.env*", "/typesafeAPI_key.txt"):
+            self.assertIn(secret_glob, wheel_exc)
+
+    def test_powershell_installer_parses_with_zero_errors(self) -> None:
+        self.assertTrue(PS1_PATH.is_file(), "install-and-run.ps1 must exist")
+        raw = PS1_PATH.read_bytes()
+        # Pure ASCII avoids PowerShell 5.1 UTF-8-without-BOM mojibake.
+        text = raw.decode("ascii")
+
+        for pat in PERSONAL_PATH_PATTERNS:
+            self.assertIsNone(
+                pat.search(text), f"Personal path leaked in install-and-run.ps1: {pat.pattern}"
+            )
+
+        for expected in (
+            "Invoke-WebRequest",
+            "UseBasicParsing",
+            "Tls12",
+            "requirements.txt",
+            ".venv",
+            "launch.py",
+            "winget install",
+            "https://www.python.org/downloads/",
+            "TYPESAFE_LOGO_FINDER_NO_LAUNCH",
+            "josh-p-dev",
+            "jev_logo_finder",
+        ):
+            self.assertIn(expected, text)
+
+        ps_exe = _find_powershell()
+        if ps_exe is None:
+            if sys.platform == "win32":
+                self.fail("PowerShell executable not found on Windows.")
+            # Minimal Linux runner without pwsh: verify balanced braces/parens.
+            self.assertEqual(text.count("{"), text.count("}"))
+            self.assertEqual(text.count("("), text.count(")"))
+            return
+
+        parse_cmd = (
+            "$tokens = $null; $errors = $null; "
+            "[void][System.Management.Automation.Language.Parser]::ParseFile("
+            "$env:TARGET_PS1, [ref]$tokens, [ref]$errors); "
+            "if ($errors -and $errors.Count -gt 0) { "
+            "  $errors | ForEach-Object { [Console]::Error.WriteLine($_.ToString()) }; "
+            "  exit 1 "
+            "} "
+            "Write-Output ('OK:' + $tokens.Count)"
+        )
+        env = dict(os.environ)
+        env["TARGET_PS1"] = str(PS1_PATH)
+        proc = subprocess.run(
+            [ps_exe, "-NoLogo", "-NoProfile", "-Command", parse_cmd],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"PowerShell parse error:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}",
+        )
+        self.assertIn("OK:", proc.stdout)
+
+    def test_bash_installer_lf_and_syntax_clean(self) -> None:
+        self.assertTrue(SH_PATH.is_file(), "install-and-run.sh must exist")
+        raw = SH_PATH.read_bytes()
+        self.assertNotIn(b"\r", raw, "install-and-run.sh must have LF line endings only")
+
+        text = raw.decode("utf-8")
+        self.assertTrue(text.startswith("#!/usr/bin/env bash\n"))
+        self.assertIn("set -euo pipefail", text)
+
+        for pat in PERSONAL_PATH_PATTERNS:
+            self.assertIsNone(
+                pat.search(text), f"Personal path leaked in install-and-run.sh: {pat.pattern}"
+            )
+
+        for expected in (
+            "curl",
+            "wget",
+            "requirements.txt",
+            ".venv",
+            "launch.py",
+            "/dev/tty",
+            "${BASH_SOURCE[0]:-}",
+            "TYPESAFE_LOGO_FINDER_NO_LAUNCH",
+            "josh-p-dev",
+            "jev_logo_finder",
+        ):
+            self.assertIn(expected, text)
+
+        bash_exe = _find_working_bash()
+        if bash_exe is None:
+            self.skipTest("No working bash binary found on PATH")
+
+        proc = subprocess.run(
+            [bash_exe, "-n", str(SH_PATH)],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            msg=f"bash -n failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}",
+        )
+
+    def test_windows_batch_crlf_and_clean_flow(self) -> None:
+        self.assertTrue(BAT_PATH.is_file(), "run-windows.bat must exist")
+        raw = BAT_PATH.read_bytes()
+        text = raw.decode("ascii")
+
+        self.assertIn(b"\r\n", raw, "run-windows.bat must use CRLF line endings")
+        stripped_crlf = raw.replace(b"\r\n", b"")
+        self.assertNotIn(b"\n", stripped_crlf, "run-windows.bat contains bare LF bytes")
+        self.assertNotIn(b"\r", stripped_crlf, "run-windows.bat contains bare CR bytes")
+
+        self.assertTrue(text.startswith("@echo off\r\n"))
+        for expected in (
+            "setlocal EnableExtensions",
+            "install-and-run.ps1",
+            "-NoLogo -NoProfile -ExecutionPolicy Bypass -File",
+            "%*",
+            "exit /b %EXIT_CODE%",
+        ):
+            self.assertIn(expected, text)
+
+        for pat in PERSONAL_PATH_PATTERNS:
+            self.assertIsNone(
+                pat.search(text), f"Personal path leaked in run-windows.bat: {pat.pattern}"
+            )
+
+    def test_forbidden_archive_path_classifier(self) -> None:
+        forbidden = (
+            ".git/config",
+            ".local/day2-swarm/release/out.zip",
+            ".venv/Scripts/python.exe",
+            "tui/__pycache__/app.cpython-313.pyc",
+            ".env",
+            ".env.local",
+            "typesafeAPI_key.txt",
+            "backup_API_key.txt",
+            "certs/dev.pem",
+            "keys/service.key",
+            "assets/contest_tweet.jpg",
+            "../escape.txt",
+            "/etc/passwd",
+            r"win\backslash.py",
+        )
+        for path in forbidden:
+            self.assertIsNotNone(
+                bundler.is_forbidden_archive_path(path),
+                f"Expected forbidden archive path: {path}",
+            )
+
+        allowed = (
+            "run-windows.bat",
+            "install-and-run.ps1",
+            "install-and-run.sh",
+            "pyproject.toml",
+            "requirements.txt",
+            "launch.py",
+            "tui/compositor.py",
+            "finder.py",
+            "assets/typesafeLogo.png",
+            "example/rank.json",
+        )
+        for path in allowed:
+            self.assertIsNone(
+                bundler.is_forbidden_archive_path(path),
+                f"Unexpectedly rejected valid archive path: {path}",
+            )
+
+    def test_build_release_bundle_excludes_untracked_and_blocks_tracked_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            out_dir = tmp_path / "out"
+            _make_synthetic_git_repo(repo, include_launcher=True)
+
+            # Drop untracked secret/cache files on disk — bundler must ignore them.
+            _write_bytes(repo, "typesafeAPI_key.txt", b"placeholder_secret\n")
+            _write_bytes(repo, ".env", b"TYPESAFE_API_KEY=placeholder\n")
+            _write_bytes(repo, ".env.local", b"SECRET=1\n")
+            _write_bytes(repo, ".local/scratch.txt", b"private\n")
+            _write_bytes(repo, "__pycache__/finder.cpython-313.pyc", b"\x00\x01")
+            _write_bytes(repo, ".venv/pyvenv.cfg", b"home = /usr/bin\n")
+
+            report_a = bundler.build_release_bundle(
+                repo,
+                version="1.0.0",
+                out_dir=out_dir / "run1",
+                require_launcher=True,
+            )
+            report_b = bundler.build_release_bundle(
+                repo,
+                version="1.0.0",
+                out_dir=out_dir / "run2",
+                require_launcher=True,
+            )
+
+            self.assertTrue(report_a.archive_path.is_file())
+            self.assertEqual(report_a.archive_path.name, "typesafe-logo-finder-v1.0.0.zip")
+            self.assertEqual(
+                report_a.sha256,
+                report_b.sha256,
+                "Release bundle must be byte-for-byte deterministic",
+            )
+            self.assertEqual(
+                report_a.archive_path.read_bytes(),
+                report_b.archive_path.read_bytes(),
+            )
+            self.assertTrue(report_a.has_launcher)
+            self.assertTrue(report_a.has_tui)
+            self.assertIsNotNone(report_a.checksum_path)
+            assert report_a.checksum_path is not None
+            self.assertEqual(
+                report_a.checksum_path.read_text(encoding="utf-8"),
+                f"{report_a.sha256}  {report_a.archive_path.name}\n",
+            )
+
+            with zipfile.ZipFile(report_a.archive_path, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                names = zf.namelist()
+                self.assertEqual(names, sorted(names))
+                for required in (
+                    "run-windows.bat",
+                    "install-and-run.ps1",
+                    "install-and-run.sh",
+                    "launch.py",
+                    "tui/__init__.py",
+                    "finder.py",
+                    "assets/logo.png",
+                    "example/run.json",
+                    "requirements.txt",
+                    "pyproject.toml",
+                ):
+                    self.assertIn(required, names)
+
+                for name in names:
+                    self.assertIsNone(bundler.is_forbidden_archive_path(name))
+
+                sh_info = zf.getinfo("install-and-run.sh")
+                self.assertEqual(sh_info.date_time, bundler.DETERMINISTIC_ZIP_DATE)
+                self.assertEqual((sh_info.external_attr >> 16) & 0o777, 0o755)
+                self.assertNotIn(b"\r", zf.read("install-and-run.sh"))
+
+            # Force-tracking a secret file must abort packaging and create no zip.
+            subprocess.run(
+                ["git", "-C", str(repo), "add", "-f", "typesafeAPI_key.txt"],
+                check=True,
+            )
+            blocked_zip = out_dir / "blocked" / "should-not-exist.zip"
+            out = io.StringIO()
+            err = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = bundler.main(
+                    ["--root", str(repo), "--output", str(blocked_zip)]
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("ERROR:", err.getvalue())
+            self.assertFalse(blocked_zip.exists())
+
+    def test_require_launcher_flag_rejects_missing_launcher(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo_no_launcher"
+            _make_synthetic_git_repo(repo, include_launcher=False)
+
+            with self.assertRaises(ValueError) as ctx:
+                bundler.build_release_bundle(
+                    repo,
+                    out_dir=tmp_path / "out",
+                    require_launcher=True,
+                )
+            self.assertIn("launch.py", str(ctx.exception))
+            self.assertIn("tui/", str(ctx.exception))
+
+    def test_build_release_bundle_real_repo_is_clean_and_deterministic(self) -> None:
+        if not (REPO_ROOT / ".git").exists():
+            self.skipTest("Running outside a git checkout (e.g. extracted release archive).")
+
+        # Ensure installer files are tracked before running live-repo packaging check.
+        tracked = {rel for rel, _ in bundler.list_git_tracked_files(REPO_ROOT)}
+        missing_tracked = [f for f in bundler.CORE_REQUIRED_FILES if f not in tracked]
+        if missing_tracked:
+            self.skipTest(f"Core files not yet git-tracked in working tree: {missing_tracked}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            r1 = bundler.build_release_bundle(REPO_ROOT, out_dir=tmp_path / "a")
+            r2 = bundler.build_release_bundle(REPO_ROOT, out_dir=tmp_path / "b")
+
+            self.assertEqual(r1.sha256, r2.sha256)
+            self.assertEqual(
+                hashlib.sha256(r1.archive_path.read_bytes()).hexdigest(), r1.sha256
+            )
+
+            with zipfile.ZipFile(r1.archive_path, "r") as zf:
+                self.assertIsNone(zf.testzip())
+                names = zf.namelist()
+                for required in bundler.CORE_REQUIRED_FILES:
+                    self.assertIn(required, names)
+                self.assertTrue(any(n.startswith("assets/") for n in names))
+                self.assertTrue(any(n.startswith("example/") for n in names))
+                for name in names:
+                    self.assertIsNone(
+                        bundler.is_forbidden_archive_path(name),
+                        f"Forbidden file entered real release bundle: {name}",
+                    )
+
+
+if __name__ == "__main__":
+    unittest.main()
