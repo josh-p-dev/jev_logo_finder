@@ -37,7 +37,10 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from typing import Self
 
 import cv2 as cv
 import numpy as np
@@ -1073,7 +1076,7 @@ class LiveJevTransport:
     def close(self) -> None:
         self._session.close()
 
-    def __enter__(self) -> LiveJevTransport:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_exc: object) -> None:
