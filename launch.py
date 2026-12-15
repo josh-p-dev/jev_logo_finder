@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Flagship hypervisual native-HD terminal launcher for jev_logo_finder.
 
 Features:
