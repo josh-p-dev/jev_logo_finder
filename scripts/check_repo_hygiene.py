@@ -184,9 +184,7 @@ def _is_placeholder(value: str) -> bool:
         return True
     if PLACEHOLDER_TOKEN_RE.match(stripped):
         return True
-    if len(set(stripped.lower())) <= 2:
-        return True
-    return False
+    return len(set(stripped.lower())) <= 2
 
 
 def check_forbidden_paths(tracked_files: list[str]) -> list[Finding]:
@@ -666,11 +664,14 @@ def check_markdown_links(
                     in_fence_char = marker[0]
                     in_fence_len = len(marker)
                     continue
-                if marker[0] == in_fence_char and len(marker) >= in_fence_len:
-                    if not line[fence_match.end() :].strip():
-                        in_fence_char = ""
-                        in_fence_len = 0
-                        continue
+                if (
+                    marker[0] == in_fence_char
+                    and len(marker) >= in_fence_len
+                    and not line[fence_match.end() :].strip()
+                ):
+                    in_fence_char = ""
+                    in_fence_len = 0
+                    continue
             if in_fence_char:
                 continue
 

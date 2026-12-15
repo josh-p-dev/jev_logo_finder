@@ -129,15 +129,13 @@ class RepoHygieneTests(unittest.TestCase):
     def test_catches_secret_patterns_and_allows_safe_placeholders(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            safe_doc = "\n".join(
-                [
-                    "Send `Authorization: Bearer <API_KEY>`.",
-                    "Authorization: Bearer YOUR_API_KEY_HERE_1234",
-                    "TYPESAFE_API_KEY=your_api_key_placeholder",
-                    "ts_ms = 42",
-                ]
+            safe_doc = (
+                "Send `Authorization: Bearer <API_KEY>`.\n"
+                "Authorization: Bearer YOUR_API_KEY_HERE_1234\n"
+                "TYPESAFE_API_KEY=your_api_key_placeholder\n"
+                "ts_ms = 42\n"
             )
-            _write(root, "README.md", safe_doc + "\n")
+            _write(root, "README.md", safe_doc)
 
             findings, _ = hygiene.run_checks(root)
             self.assertEqual(findings, [])
@@ -256,29 +254,28 @@ class RepoHygieneTests(unittest.TestCase):
             _write(root, "docs/diagram.png", "fake-png")
             _write(root, "docs/space file.md", "# Space\n")
             _write(root, "untracked.md", "# Untracked\n")
-            readme = "\n".join(
-                [
-                    "# Demo",
-                    "[Guide](docs/guide.md#intro \"Guide Title\")",
-                    "[![Img](docs/diagram.png?raw=1)](https://example.com)",
-                    "[Space](docs/space%20file.md)",
-                    "[External](https://docs.typesafe.ai) [Mail](mailto:dev@example.com) [Anchor](#demo)",
-                    "Inline code ignored: `[nope](missing.md)`",
-                    "```markdown",
-                    "[fenced](also_missing.md)",
-                    "```",
-                    "~~~",
-                    "![tilde_fenced](still_missing.png)",
-                    "~~~",
-                ]
+            readme = (
+                "# Demo\n"
+                '[Guide](docs/guide.md#intro "Guide Title")\n'
+                "[![Img](docs/diagram.png?raw=1)](https://example.com)\n"
+                "[Space](docs/space%20file.md)\n"
+                "[External](https://docs.typesafe.ai) "
+                "[Mail](mailto:dev@example.com) [Anchor](#demo)\n"
+                "Inline code ignored: `[nope](missing.md)`\n"
+                "```markdown\n"
+                "[fenced](also_missing.md)\n"
+                "```\n"
+                "~~~\n"
+                "![tilde_fenced](still_missing.png)\n"
+                "~~~\n"
             )
-            _write(root, "README.md", readme + "\n")
+            _write(root, "README.md", readme)
 
             findings, _ = hygiene.run_checks(root)
             self.assertEqual(findings, [])
 
             # Add broken link and root-escape link.
-            broken = readme + "\n[Missing](docs/nope.md)\n[Escape](../../outside.txt)\n"
+            broken = readme + "[Missing](docs/nope.md)\n[Escape](../../outside.txt)\n"
             _write(root, "README.md", broken)
             findings, _ = hygiene.run_checks(root)
             md_findings = [f for f in findings if f.check == "markdown-link"]
