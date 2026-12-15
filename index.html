@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>*typesafe logo finder — Interactive System One Explorer (jev-1.14.0)</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
-<meta name="description" content="Tiny-logo & plain-English visual finder powered by TypeSafe AI Jev (jev-1.14.0): Blind Round 2 47/48 (0 FA), 6/8->0.11 decoy veto, 0.85->0.04 causal erase gate, --find Where's Waldo in 542.9 ms, and 1-call 361.1 ms / 955 tok / $0.000040 search.">
+<meta name="description" content="Find any tiny logo — or everything matching plain English (--find --all) — in 361 ms ($0.00004) with TypeSafe Jev (jev-1.14.0), a 60 FPS Live Hunt Studio, and zero-dep Rust (5.6x–77x speedups). 47/48 blind, 0 false alarms.">
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/">
 <meta property="og:title" content="*typesafe logo finder — Interactive System One Explorer (jev-1.14.0)">
-<meta property="og:description" content="Perceptual rescue & zero-hallucination abstention on jev-1.14.0: Blind Round 2 26/48 -> 47/48 (0 FA), 6/8 decoy votes overruled by noul 0.11, causal mask 0.85 -> 0.04, and 1-call 361.1 ms / 955 tok ($0.000040) packing.">
+<meta property="og:description" content="Find tiny logos or every match by text (--find --all: 4/4 striped canopies, 0 fake vikings), watch Jev hunt live at 60 FPS, and run zero-dep Rust kernels (5.6x–77x faster). 47/48 blind, 0 FA, $0.00004/search.">
 <meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="*typesafe logo finder — Interactive System One Explorer (jev-1.14.0)">
-<meta name="twitter:description" content="Blind Round 2 26/48 -> 47/48 (0 FA), 6/8->0.11 decoy veto, 0.85->0.04 causal deletion, and 1-call 361.1 ms ($0.000040) jev-1.14.0 search.">
+<meta name="twitter:description" content="47/48 blind (0 FA), --find --all multi-target IOR, 60 FPS Live Hunt Studio, zero-dep Rust (5.6x–77x), and 1-call 361.1 ms ($0.000040) search on jev-1.14.0.">
 <meta name="twitter:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
 <style>
 :root {
@@ -1074,7 +1074,6 @@ code, .code-chip {
       <a class="suite-pill active" href="./index.html" aria-current="page">Interactive Showcase</a>
       <a class="suite-pill" href="./nightmix.html">Interactive Walkthrough</a>
       <a class="suite-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
-      <a class="suite-pill" href="./intent.html">Spatial <span class="nowrap">--where</span></a>
       <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
       <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main) ↗</a>
     </div>
@@ -1091,35 +1090,35 @@ code, .code-chip {
   <section class="hero-judge-panel" aria-label="Why Jev System One Makes Visual Search Cooler">
     <div class="hero-kicker-row">
       <div>
-        <div class="hero-kicker-title">Spot a 21&times;30 px logo &mdash; or Where&rsquo;s Waldo &mdash; in 361 ms, and refuse to bluff when it&rsquo;s gone.</div>
-        <div class="hero-kicker-sub">Real recorded <span class="mono nowrap">jev-1.14.0</span> receipts (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a> &middot; <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a> &middot; <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/</a>): zero fake metrics, zero silent guesses.</div>
+        <div class="hero-kicker-title">Find a tiny logo &mdash; or literally anything by plain English &mdash; stupid fast, dirt cheap, and zero BS when it&rsquo;s missing.</div>
+        <div class="hero-kicker-sub">Every number below is a real <span class="mono nowrap">jev-1.14.0</span> receipt (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a> &middot; <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/tools/bench_rust.py" target="_blank" rel="noopener noreferrer">Rust bench</a> &middot; <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/</a>). Zero cherry-picking.</div>
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <span class="pill pill-emerald">[Recorded Live] jev-1.14.0</span>
-        <span class="pill pill-amber">48 Unseen Boards &middot; 47/48 Jev vs 26/48 CV</span>
+        <span class="pill pill-emerald">47/48 Blind &middot; 0 FA</span>
+        <span class="pill pill-cyan">60 FPS Live Studio + Rust 77&times;</span>
       </div>
     </div>
 
     <div class="hero-grid">
-      <!-- PILLAR A: INTERACTIVE PERCEPTUAL RESCUE, ABSTENTION & --find WALDO -->
+      <!-- PILLAR A: INTERACTIVE REAL PROOFS (+ --find --all MULTI-INSTANCE IOR) -->
       <div class="hero-pillar p-emerald">
         <div class="hero-pillar-hd">
-          <h2 class="hero-pillar-title">1. Perceptual Rescue, Veto &amp; <span class="mono nowrap">--find</span> Anything</h2>
+          <h2 class="hero-pillar-title">1. Refuses to Bluff &mdash; &amp; Finds Everything (<span class="mono nowrap">--find --all</span>)</h2>
           <span class="pill pill-emerald" id="proof-mode-pill">Blind R2 &middot; 47/48 (0 FA)</span>
         </div>
         <p class="hero-pillar-body">
-          Classical CV pixel thresholds choke on lookalikes (<span class="mono">26/48</span>) and forced-choice models bluff on empty boards. Click any of <strong>4 recorded <span class="mono nowrap">jev-1.14.0</span> proofs</strong> &mdash; including zero-reference <span class="mono nowrap">--find</span> Waldo:
+          Old-school pixel cutoffs choke on lookalikes (<span class="mono">26/48</span>), and normal models guess even when nothing is there. Flip through <strong>4 real live proofs</strong> &mdash; including finding <strong>4/4 striped canopies</strong> and calling BS on fake vikings:
         </p>
 
         <div class="seg" role="group" aria-label="Perceptual Proof Selector" id="proof-seg">
           <button data-pf="r2" class="active-emerald">Blind R2 (26&rarr;47/48)</button>
           <button data-pf="veto">Decoy Veto (6/8&rarr;0.11)</button>
-          <button data-pf="mask">Causal Mask (0.85&rarr;0.04)</button>
-          <button data-pf="find">Find Anything (<span class="nowrap">--find</span>)</button>
+          <button data-pf="mask">Erase Proof (0.85&rarr;0.04)</button>
+          <button data-pf="find">Find All (<span class="nowrap">--find --all</span>)</button>
         </div>
 
         <div class="two-copy-stage">
-          <svg id="proof-svg" viewBox="0 0 640 176" role="img" aria-label="Interactive jev-1.14.0 perceptual rescue, abstention, and --find proof"></svg>
+          <svg id="proof-svg" viewBox="0 0 640 176" role="img" aria-label="Interactive jev-1.14.0 perceptual rescue, abstention, and --find --all proof"></svg>
         </div>
 
         <div class="two-copy-scores" id="proof-scores"></div>
@@ -1130,73 +1129,73 @@ code, .code-chip {
         </div>
       </div>
 
-      <!-- PILLAR B: SHORTLISTING + REAL JEV 1.14.0 SHARED-STATE PACKING -->
+      <!-- PILLAR B: ONE CALL ($0.00004) + ZERO-DEP NATIVE RUST ENGINE -->
       <div class="hero-pillar p-cyan">
         <div class="hero-pillar-hd">
-          <h2 class="hero-pillar-title">2. Fast Shortlist + 1-Request Packing</h2>
+          <h2 class="hero-pillar-title">2. One Call ($0.00004) + Native Rust (<span class="mono">5.6&times;&ndash;77&times;</span>)</h2>
           <span class="pill pill-cyan">$0 Output Tokens</span>
         </div>
         <p class="hero-pillar-body">
-          Upload the reference once in <span class="code-chip">state</span>, ask every check in parallel, and pay <strong>$0</strong> for output tokens. <span class="mono nowrap">--mode auto</span> pairs quick local shortlisting with 1-call verification, while shared-<span class="code-chip">state</span> packing powers <span class="mono nowrap">--mode rank</span> + <span class="mono nowrap">--where</span> <span class="mono nowrap">(4,261&rarr;3,521 tok)</span> and <span class="mono">Q&ge;2</span> fan-out.
+          Send the reference image once in <span class="code-chip">state</span> and fire every check in parallel with <strong>$0</strong> output tokens &mdash; locking in <strong>361.1 ms</strong>. Locally, our zero-dep <strong>Rust</strong> library (<span class="mono">rust/jev_fast/</span>) accelerates 4K ink layers, dithering, NMS, and Sixel &mdash; with automatic Python fallback.
         </p>
 
         <div class="hero-stat-list">
           <div class="hero-stat-chip">
             <div class="v" style="color:var(--emerald);">361.1 ms &middot; 1 call</div>
-            <div class="k">--mode auto (391.5 ms med)</div>
+            <div class="k">--mode auto (955 tok &middot; $0.000040)</div>
           </div>
           <div class="hero-stat-chip">
-            <div class="v" style="color:var(--cyan);">955 tok &middot; $0.000040</div>
-            <div class="k">33.3&times; cheaper &middot; 2.8&times; faster med vs pure</div>
+            <div class="v" style="color:var(--cyan);">77&times; 4K Ink &middot; 23.9&times; NMS</div>
+            <div class="k">Rust rust/jev_fast/ (zero crates)</div>
           </div>
           <div class="hero-stat-chip">
-            <div class="v">366.4 ms &middot; 1,486&rarr;12</div>
-            <div class="k">--mode rank (3,385 tok &middot; 2.20 px; main: 1,479)</div>
+            <div class="v">18.6&times; Halftone &middot; 5.6&times; Sixel</div>
+            <div class="k">38.3 FPS HD compositor + Sixel</div>
           </div>
           <div class="hero-stat-chip">
-            <div class="v">6.0&times; (83%) fewer</div>
-            <div class="k">--mode auto vs 4-grid hybrid</div>
+            <div class="v">6.0&times; &ndash; 33.3&times; cheaper</div>
+            <div class="k">auto vs hybrid (6&times;) &amp; pure (33.3&times;)</div>
           </div>
         </div>
 
         <div class="hero-equation">
           <div style="font-size:11px; color:var(--muted); margin-bottom:3px;">
-            <strong>Packing crossover (<span class="mono">V_ref=256</span> tok):</strong> <span class="mono">Q=1</span> screens pack in 1 call; <span class="mono">Q&ge;2</span> favors <span class="mono">T</span> concurrent <span class="code-chip">state</span>-shared calls when:
+            <strong>Packing rule (<span class="mono">V_ref=256</span> tok):</strong> 1-call screens win at <span class="mono">Q=1</span>; parallel <span class="code-chip">state</span>-shared calls win at <span class="mono">Q&ge;2</span> when:
           </div>
           <div class="mono" style="color:var(--cyan); font-weight:700;">(T &minus; 1)&middot;V_ref &lt; T&middot;(Q &minus; 1)&middot;V_p</div>
-          <div style="font-size:10.5px; color:var(--dim); margin-top:3px;">Recorded JSONs: 6.0&times; fewer tok vs 4-grid <span class="mono">hybrid</span> (5,720 tok); 33.3&times; cheaper &amp; 2.8&times; faster med vs 13-call <span class="mono">pure</span> (31,819 tok, 1,083.6 ms med).</div>
+          <div style="font-size:10.5px; color:var(--dim); margin-top:3px;">Recorded live: <span class="mono">auto</span> 955 tok vs <span class="mono">hybrid</span> 5,720 tok &amp; 13-call <span class="mono">pure</span> 31,819 tok (1,083.6 ms med).</div>
         </div>
 
         <div class="hero-cta-row">
           <button type="button" class="btn btn-sm btn-cyan" id="btn-jump-physics">Interactive Packing &amp; ECC Lab &rarr;</button>
+          <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/tools/bench_rust.py" target="_blank" rel="noopener noreferrer">Rust Bench &#8599;</a>
         </div>
       </div>
 
-      <!-- PILLAR C: DAY 2 SUPERPOWERS, HONEST ABLATIONS & OFFLINE REPLAY -->
+      <!-- PILLAR C: 60 FPS LIVE VISUAL HUNT STUDIO + HONEST RECEIPTS -->
       <div class="hero-pillar p-amber">
         <div class="hero-pillar-hd">
-          <h2 class="hero-pillar-title">3. Day 2 Stack, <span class="mono nowrap">--where</span> &amp; Honest Misses</h2>
+          <h2 class="hero-pillar-title">3. 60 FPS Live Hunt Studio (<span class="mono">launch.py</span>)</h2>
           <span class="pill pill-rose">no match &rarr; exit 2</span>
         </div>
         <p class="hero-pillar-body">
-          Runs locally as a <strong>60 FPS GPU visual launcher</strong> (<span class="mono">v1.0.0</span>), finds arbitrary objects from plain English via <span class="mono nowrap">--find</span> (scale-safe 4K/8K 1:1 tiling), breaks identical-pixel ties with <span class="mono nowrap">--where</span>, and replays every run offline with zero API keys.
+          Fire up <span class="mono">python launch.py</span> with <strong>RiveR &ndash; Solo</strong> bumping (<code>[M]</code> mute): drop in any image &mdash; or hit the <strong>0-key Demo Hunt</strong> &mdash; and watch neon radar tiles sweep, gray IOR masks drop over found hits, live erase vetoes fire, and click any match for a crisp halftone zoom loupe.
         </p>
 
         <div class="hero-equation" style="border-color: rgba(245, 158, 11, 0.35);">
           <div style="font-size:11px; color:var(--text); margin-bottom:3px;">
-            <strong>48 Unseen Boards &middot; 144 Queries (Jev 1.14.0):</strong>
+            <strong>48 Unseen Boards &middot; 144 Queries (Honest Scoreboard):</strong>
           </div>
           <div class="mono" style="font-size:11px; color:var(--muted); line-height:1.45;">
-            Wide: <strong style="color:var(--rose);">26/48</strong> &middot; Local top-3: <strong style="color:var(--amber);">31/48</strong> &middot; Jev top-3: <strong style="color:var(--emerald);">47/48</strong> (95/96 hits, 48/48 rej)
+            Wide CV: <strong style="color:var(--rose);">26/48</strong> &middot; Local top-3: <strong style="color:var(--amber);">31/48</strong> &middot; Jev: <strong style="color:var(--emerald);">47/48</strong> (95/96 hits, 48/48 rej)
           </div>
           <div style="font-size:11px; color:var(--muted); margin-top:3px;">
-            <strong>No cherry-picking:</strong> Full-pool <span class="mono">48/48</span> is a geometry-only ablation on synthetic marks; Jev honestly scored <strong>47/48</strong> because the 1 miss (<span class="mono">1.4 px</span>) ranked <strong>#5</strong> and abstained (<span class="mono">exit 2</span>). Optional zero-dep Rust accel ships on <span class="mono">main</span>.
+            <strong>We publish the 1 miss too:</strong> Full-pool <span class="mono">48/48</span> is a geometry-only check; Jev honestly scored <strong>47/48</strong> because 1 mark (<span class="mono">1.4 px</span>) ranked <strong>#5</strong> and cleanly abstained (<span class="mono">exit 2</span>) instead of guessing.
           </div>
         </div>
 
         <div class="hero-cta-row">
-          <a class="btn btn-sm" href="./intent.html">Spatial <span class="nowrap">--where</span> Demo &rarr;</a>
-          <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">GPU Launcher v1.0.0 &#8599;</a>
+          <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download Studio v1.0.0 &#8599;</a>
           <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">RESEARCH.md &#8599;</a>
         </div>
       </div>
@@ -1969,7 +1968,8 @@ code, .code-chip {
       <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a> &middot;
       <a href="https://github.com/josh-p-dev/jev_logo_finder/tree/main" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a> &middot;
       <a href="./nightmix.html">Interactive Walkthrough</a> (<a href="./walkthrough.mp4">35.5s MP4</a>) &middot;
-      <a href="./intent.html">Spatial <span class="nowrap">--where</span> Demo</a> &middot;
+      <a href="./intent.html">Same-Pixels <span class="nowrap">--where</span></a> &middot;
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/tools/bench_rust.py" target="_blank" rel="noopener noreferrer">Rust Bench (77&times;)</a> &middot;
       <a href="./challenge.html">Round 1 Offline (32/48)</a> &middot;
       <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a> &middot;
       <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a> &middot;
@@ -3913,7 +3913,7 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
       `;
     } else if (proofMode === "find") {
       pillEl.className = "pill pill-emerald";
-      pillEl.textContent = "Live --find · No Reference Image";
+      pillEl.textContent = "Live --find --all · Multi-Hit Gray IOR";
       svg.innerHTML = `
         <defs>
           <linearGradient id="pf-g4" x1="0" y1="0" x2="1" y2="0">
@@ -3921,35 +3921,35 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
           </linearGradient>
         </defs>
         <rect x="0" y="0" width="${W}" height="${H}" fill="#05060a"/>
-        <text x="${pad}" y="22" fill="#ccff00" font-family="ui-monospace,monospace" font-size="${fsH}" font-weight="800">${mob ? "04 // PLAIN-ENGLISH --find (NO REF)" : "04 // PLAIN-ENGLISH --find (ZERO REFERENCE IMAGE · CAUSAL ERASE GATE)"}</text>
+        <text x="${pad}" y="22" fill="#ccff00" font-family="ui-monospace,monospace" font-size="${fsH}" font-weight="800">${mob ? "04 // --find --all (GRAY-MASK IOR)" : "04 // PLAIN-ENGLISH --find --all (NO LOGO FILE · GRAY-MASK IOR)"}</text>
 
-        <text x="${pad}" y="${mob ? 54 : 52}" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${mob ? 10.6 : 11.5}" font-weight="800">${mob ? "HERO TEXT-ONLY (IoU 0.77)" : "HERO LOGO BY TEXT ONLY (GT IoU 0.7692 · 734.2 ms)"}</text>
-        <text x="${W - pad}" y="${mob ? 54 : 52}" text-anchor="end" fill="#ccff00" font-family="ui-monospace,monospace" font-size="${mob ? 11 : 12}" font-weight="800">0.89 &rarr; 0.07 LOCK</text>
+        <text x="${pad}" y="${mob ? 54 : 52}" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${mob ? 10.6 : 11.5}" font-weight="800">${mob ? "4/4 CANOPIES (6 IOR · 0 FP)" : '4/4 STRIPED CANOPIES ("--all" · 6 gray IOR masks · 0 FP)'}</text>
+        <text x="${W - pad}" y="${mob ? 54 : 52}" text-anchor="end" fill="#ccff00" font-family="ui-monospace,monospace" font-size="${mob ? 11 : 12}" font-weight="800">0.80 &rarr; 0.02 LOCK</text>
         <rect x="${pad}" y="${mob ? 62 : 60}" width="${bw}" height="14" rx="2" fill="#13192b"/>
-        <rect x="${pad}" y="${mob ? 62 : 60}" width="${(bw * 0.89).toFixed(1)}" height="14" rx="2" fill="url(#pf-g4)"/>
+        <rect x="${pad}" y="${mob ? 62 : 60}" width="${(bw * 0.80).toFixed(1)}" height="14" rx="2" fill="url(#pf-g4)"/>
 
         <text x="${pad}" y="${mob ? 104 : 96}" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${mob ? 10.6 : 11.5}" font-weight="800">${mob ? "120+ CROWD WALDO (543ms)" : '120+ CROWD WALDO ("red-white striped shirt + beanie")'}</text>
         <text x="${W - pad}" y="${mob ? 104 : 96}" text-anchor="end" fill="#00f0ff" font-family="ui-monospace,monospace" font-size="${mob ? 11 : 12}" font-weight="800">0.75 &rarr; 0.06</text>
         <rect x="${pad}" y="${mob ? 112 : 104}" width="${bw}" height="14" rx="2" fill="#13192b"/>
         <rect x="${pad}" y="${mob ? 112 : 104}" width="${(bw * 0.75).toFixed(1)}" height="14" rx="2" fill="#00f0ff"/>
 
-        <text x="${pad}" y="${mob ? 154 : 140}" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="${mob ? 10.6 : 11.5}" font-weight="700">${mob ? "ABSENT BUS CONTROL" : "ABSENT YELLOW SCHOOL BUS CONTROL (409.0 ms)"}</text>
-        <text x="${W - pad}" y="${mob ? 154 : 140}" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="${mob ? 11 : 12}" font-weight="800">0.07 &rarr; exit 2</text>
+        <text x="${pad}" y="${mob ? 154 : 140}" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="${mob ? 10.6 : 11.5}" font-weight="700">${mob ? "FAKE VIKINGS UNDER UMBRELLAS" : '"vikings under umbrellas w/ red hair + 1 hand" (402 ms)'}</text>
+        <text x="${W - pad}" y="${mob ? 154 : 140}" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="${mob ? 11 : 12}" font-weight="800">0.08 &rarr; exit 2</text>
         <rect x="${pad}" y="${mob ? 162 : 148}" width="${bw}" height="14" rx="2" fill="#13192b"/>
-        <rect x="${pad}" y="${mob ? 162 : 148}" width="${(bw * 0.07).toFixed(1)}" height="14" rx="2" fill="#ff1e8a"/>
+        <rect x="${pad}" y="${mob ? 162 : 148}" width="${(bw * 0.08).toFixed(1)}" height="14" rx="2" fill="#ff1e8a"/>
       `;
       scoresEl.innerHTML = `
         <div class="two-copy-box is-win">
-          <div style="display:flex; justify-content:space-between; font-weight:700; color:#f8fafc;">
-            <span>Waldo Plaza Lock</span><span class="mono" style="color:var(--lime);">542.9 ms</span>
+          <div style="display:flex; justify-content:space-between; gap:6px; font-weight:700; color:#f8fafc;">
+            <span>4/4 Canopies</span><span class="mono nowrap" style="color:var(--lime);">0 FP &middot; 1.56s</span>
           </div>
-          <div class="mono" style="color:var(--muted); margin-top:2px;">[906, 481, 40, 76] &middot; 22,759 tok &middot; $0.000956</div>
+          <div class="mono" style="color:var(--muted); margin-top:2px;">6 gray IOR masks &middot; 0.80&rarr;0.02 &middot; $0.003398</div>
         </div>
         <div class="two-copy-box">
-          <div style="display:flex; justify-content:space-between; font-weight:700; color:#f8fafc;">
-            <span>Absent Control + 4K/8K</span><span class="mono" style="color:var(--rose);">0.07 &rarr; exit 2</span>
+          <div style="display:flex; justify-content:space-between; gap:6px; font-weight:700; color:#f8fafc;">
+            <span>0 Fake Vikings</span><span class="mono nowrap" style="color:var(--rose);">exit 2 &middot; 402ms</span>
           </div>
-          <div class="mono" style="color:var(--muted); margin-top:2px;">1:1 native tiles (&le;36) &middot; 13,476 tok &middot; $0.000566</div>
+          <div class="mono" style="color:var(--muted); margin-top:2px;">Peak 0.08 (called BS) &middot; 14,940 tok &middot; $0.000627</div>
         </div>
       `;
     }

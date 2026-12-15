@@ -333,7 +333,6 @@ nav.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
     <a class="suite-pill" href="./index.html">Interactive Showcase</a>
     <a class="suite-pill active" href="./nightmix.html" aria-current="page">Interactive Walkthrough</a>
     <a class="suite-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
-    <a class="suite-pill" href="./intent.html">Spatial <span class="nowrap">--where</span></a>
     <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" rel="noopener noreferrer" target="_blank">Download v1.0.0</a>
     <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" rel="noopener noreferrer" target="_blank">GitHub (main) ↗</a>
   </div>
@@ -386,8 +385,8 @@ nav.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
           <code>--mode auto</code> shortlists the top pair locally and lets Jev check it in <strong>1 call · 361.1 ms</strong> (<code>391.5 ms</code> med) · <strong>955 tok · $0.000040</strong> — <strong>6.0×</strong> fewer tok vs 4-grid <code>hybrid</code> &amp; <strong>33.3×</strong> cheaper (<strong>2.8×</strong> faster med) vs 13-call <code>pure</code>. <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" rel="noopener noreferrer" target="_blank">PhD deep dive ↗</a>
         </div>
         <div class="pillar p-pink">
-          <span class="pillar-k">03 · NEW: FIND ANYTHING BY TEXT (<span class="nowrap">--find</span>) &amp; 60 FPS LAUNCHER</span>
-          No logo image? Run <code>--find "tiny person in a red-and-white striped shirt"</code> — locked Waldo in a 120+ crowd (<code>show 0.75 → hide 0.06</code>, <code>542.9 ms</code>, <code>$0.000956</code>) and refused an absent school bus (<code>exit 2</code>). <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" rel="noopener noreferrer" target="_blank">Grab 1-click v1.0.0 launcher ↗</a>
+          <span class="pillar-k">03 · NEW: <span class="nowrap">--find --all</span> + 60 FPS LIVE STUDIO + NATIVE RUST</span>
+          Skip the logo file: found <strong>4/4 striped canopies</strong> via 6 gray IOR masks (<code>0 FP</code>), locked Waldo (<code>543 ms</code>), and called BS on fake vikings under umbrellas (<code>exit 2</code>, <code>402 ms</code>). Powered by our <strong>60 FPS Live Hunt Studio</strong> + zero-dep <strong>Rust</strong> engine (<code>5.6×–77×</code> faster). <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" rel="noopener noreferrer" target="_blank">Grab v1.0.0 Studio ↗</a>
         </div>
       </div>
 
@@ -427,10 +426,10 @@ nav.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
       </div>
     </article>
     <article class="l-card">
-      <div class="l-bar"><h2>Intent &amp; Find Anything (<span class="nowrap">--find</span>)</h2><span class="l-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
+      <div class="l-bar"><h2>Find All (<span class="nowrap">--find --all</span>) &amp; Native Rust</h2><span class="l-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
       <div class="l-body">
-        <p><strong>Same-pixels tie-break (<span class="nowrap">--where</span>):</strong> <code>ranking.py</code> scores appearance &amp; intent gates in 1 call (<code>3,521–3,524</code> tok), picking left (<code>0.58/0.05</code>) or right (<code>0.03/0.84</code>) cleanly. <a href="./intent.html">Open interactive demo →</a></p>
-        <p><strong>Reference-free <span class="nowrap">--find</span> (no logo image!):</strong> Zero-ref hero lock <strong>GT IoU 0.7692</strong> (<code>0.89 → 0.07</code>, <code>734.2 ms</code>) &amp; Waldo 120+ crowd lock (<code>0.75 → 0.06</code>, <code>542.9 ms</code>), plus 4K/8K native-res tile screening.</p>
+        <p><strong>Multi-target IOR (<span class="nowrap">--find --all</span>):</strong> Uncovered <strong>4/4 striped market canopies</strong> via 6 gray-mask IOR rounds (<code>0.80–0.61 → 0.02</code>, <code>0 FP</code>), locked Waldo in <code>542.9 ms</code>, and rejected <em>"vikings under umbrellas with red hair and one hand visible"</em> (<code>0</code> hits, <code>exit 2</code>, <code>402 ms</code>). <a href="./intent.html">Same-pixels --where archive →</a></p>
+        <p><strong>60 FPS Live Studio &amp; Rust (<span class="mono">rust/jev_fast/</span>):</strong> Stream neon radar sweeps, IOR masks &amp; erase checks live at <strong>60 FPS</strong> with <code>RiveR - Solo</code>, backed by zero-dep Rust kernels: <strong>5.6×</strong> Sixel, <strong>18.6×</strong> halftone, <strong>23.9×</strong> NMS, <strong>77×</strong> 4K ink layers (auto-Python fallback).</p>
       </div>
     </article>
     <article class="l-card">
