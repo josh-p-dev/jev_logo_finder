@@ -12,22 +12,24 @@ from jev import encode
 
 REF = "img-reference"
 MAX_TILES = 12
+MAX_TILES_ALL = 20
 MAX_SCREEN_TILES = 36
 SCREEN_CHUNK_SIZE = 4
 REFINE_CHUNK_SIZE = 6
 VERIFY_CHUNK_SIZE = 6
 MIN_SCREEN_SCORE = 0.12
+MIN_SCREEN_SCORE_ALL = 0.08
 MIN_COARSE_SCORE = 0.2
-SUBDIVIDE_MIN_SCREEN_SCORE = 0.25
-SUBDIVIDE_MIN_TILE_SIDE = 500
+SUBDIVIDE_MIN_SCREEN_SCORE = 0.12
+SUBDIVIDE_MIN_TILE_SIDE = 420
 SUBDIVIDE_WEAK_CONF = 0.25
 SUBDIVIDE_WEAK_SCORE = 0.45
 SUBDIVIDE_MAX_TILES = 4
 SUBDIVIDE_MAX_LOCATE = 6
 MAX_BATCH_CATEGORIES = 12
-IOR_MIN_SCORE = 0.45
-IOR_PROBE_ONE_MIN_SCORE = 0.6
-IOR_MAX_PER_TILE = 4
+IOR_MIN_SCORE = 0.35
+IOR_PROBE_ONE_MIN_SCORE = 0.5
+IOR_MAX_PER_TILE = 5
 CAUSAL_MIN_SHOW = 0.5
 CAUSAL_MAX_HIDE = 0.5
 CAUSAL_MIN_DROP = 0.25
@@ -462,15 +464,16 @@ def frontier_query(
     query,
     *,
     max_hot_tiles=MAX_TILES,
+    min_screen_score=MIN_SCREEN_SCORE,
     emit=None,
 ):
     """Prune or screen a coarse overlapping pyramid for reference-free search.
 
     Standard boards (<= 1920x1080) tile directly into <= MAX_TILES (12) tiles.
-    Large 2K-5K boards (e.g. 3840x2160 spreads) screen all overlapping native-res
-    tiles (<= MAX_SCREEN_TILES = 36) in one parallel batched wave so tiny 30-60 px
-    subjects are never blurred away by quadrant downscaling. Boards larger than 5K
-    prune coarse 2x2 quadrants at 1024 px until the native screen fits <= 36 tiles.
+    Large 2K-5K boards (e.g. 2560x1595, 3840x2160 spreads) screen all overlapping
+    native-res tiles (<= MAX_SCREEN_TILES = 36, preferring 520 px tiles when they
+    fit <= 36) in one parallel batched wave so tiny 30-60 px subjects stay sharp.
+    Boards larger than 5K prune coarse 2x2 quadrants at 1024 px first.
     """
     h, w = board.shape[:2]
     beam = [((0, 0, w, h), 1.0)]
@@ -481,7 +484,7 @@ def frontier_query(
             tiles = [b for region, _ in beam for b in split(region, side)]
             if len(tiles) <= MAX_TILES:
                 return tiles, levels
-        for side in (672, 840, 960):
+        for side in (520, 672, 840, 960):
             tiles = [b for region, _ in beam for b in split(region, side)]
             if len(tiles) <= MAX_SCREEN_TILES:
                 scored = _screen_query_tiles(client, board, query, tiles, emit=emit)
@@ -489,7 +492,7 @@ def frontier_query(
                     [{"box_xywh": list(b), "score": s} for b, s in scored]
                 )
                 hot = sorted(
-                    ((b, s) for b, s in scored if s >= MIN_SCREEN_SCORE),
+                    ((b, s) for b, s in scored if s >= min_screen_score),
                     key=lambda p: -p[1],
                 )
                 return [b for b, _ in hot[:hot_cap]], levels
@@ -767,29 +770,54 @@ def verify_query(
     candidates,
     *,
     center_focus=False,
+    sibling_boxes=None,
     emit=None,
     index_offset=0,
 ):
     """Wave 3: causal show-vs-hide masked deletion verification in <= 6-item requests."""
     if not candidates:
         return []
+    all_peer_boxes = [tuple(box) for box, _ in candidates]
+    if sibling_boxes:
+        all_peer_boxes.extend(tuple(b) for b in sibling_boxes)
     indexed = list(enumerate(candidates))
     chunks = [
         indexed[i : i + VERIFY_CHUNK_SIZE]
         for i in range(0, len(indexed), VERIFY_CHUNK_SIZE)
     ]
-    zoom_scale = 1.8 if center_focus else 2.2
+    zoom_scale = 1.75 if center_focus else 2.2
 
     def run_chunk(chunk):
         questions, images, checks = {}, {}, []
         for local_i, (global_i, (box, support)) in enumerate(chunk):
             region = zoom(box, board.shape, zoom_scale)
             pixels = cut(board, region)
+            x, y, w, h = box
+            left, top = x - region[0], y - region[1]
+            # Pre-mask distinct sibling candidate boxes (IoU < 0.25) in BOTH show
+            # and hide crops so adjacent matching targets never cross-talk or veto
+            # each other during causal deletion.
+            if len(all_peer_boxes) > 1:
+                siblings = [
+                    other
+                    for other in all_peer_boxes
+                    if iou(other, box) < 0.25
+                ]
+                if siblings:
+                    pixels = pixels.copy()
+                    saved_target = pixels[top : top + h, left : left + w].copy()
+                    rx, ry, rw, rh = region
+                    for sx, sy, sw, sh in siblings:
+                        lx0 = max(0, sx - rx)
+                        ly0 = max(0, sy - ry)
+                        lx1 = min(rw, sx + sw - rx)
+                        ly1 = min(rh, sy + sh - ry)
+                        if lx1 > lx0 and ly1 > ly0:
+                            pixels[ly0:ly1, lx0:lx1] = NEUTRAL_MASK_VALUE
+                    pixels[top : top + h, left : left + w] = saved_target
             name, control = f"img-view-{local_i}", f"img-hide-{local_i}"
             images[name], trans = frame(pixels, 448, jpeg=True)
             masked = pixels.copy()
-            x, y, w, h = box
-            left, top = x - region[0], y - region[1]
             masked[top : top + h, left : left + w] = NEUTRAL_MASK_VALUE
             images[control], _ = frame(masked, 448, jpeg=True)
             for kind, tag in (("show", name), ("hide", control)):
@@ -1049,10 +1077,15 @@ def _search_single_query(
         return result
 
     hot_tile_cap = (
-        min(MAX_SCREEN_TILES, max(MAX_TILES, max_matches)) if find_all else MAX_TILES
+        min(MAX_TILES_ALL, max(MAX_TILES, max_matches)) if find_all else MAX_TILES
     )
     tiles, levels = frontier_query(
-        client, board, query, max_hot_tiles=hot_tile_cap, emit=emit
+        client,
+        board,
+        query,
+        max_hot_tiles=hot_tile_cap,
+        min_screen_score=MIN_SCREEN_SCORE_ALL if find_all else MIN_SCREEN_SCORE,
+        emit=emit,
     )
     if not tiles:
         peak_coarse = max(
@@ -1121,7 +1154,8 @@ def _search_single_query(
             sub_tiles = []
             seen_sub = set()
             for _, tile_box in weak_hot[:SUBDIVIDE_MAX_TILES]:
-                for sub in split(tile_box, 384):
+                sub_side = 320 if max(tile_box[2:]) <= 520 else 384
+                for sub in split(tile_box, sub_side):
                     if sub not in seen_sub:
                         seen_sub.add(sub)
                         sub_tiles.append(sub)
@@ -1249,12 +1283,14 @@ def _search_single_query(
             and c["overlap"] > 0
         ][: (6 if find_all else 4)]
         if retry:
+            peer_boxes = [tuple(c["estimate"]) for c in hits] if find_all else None
             again = verify_query(
                 client,
                 board,
                 query,
                 retry,
                 center_focus=find_all,
+                sibling_boxes=peer_boxes,
                 emit=emit,
                 index_offset=len(checks),
             )
