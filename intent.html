@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
 <title>Same Pixels, Which Copy? · *typesafe logo finder (jev-1.14.0)</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
-<meta name="description" content="it find typesafe logo fast — Break identical-pixel ties (2.20 px stroke gap, 0.81 vs 0.81 visual tie) with natural-language intent in 1 jev-1.14.0 request, shared-state packing (6.0x fewer tokens vs hybrid, 33.3x cheaper vs pure), and clean exit-2 abstention.">
+<meta name="description" content="Break identical-pixel logo ties (2.20 px stroke gap, 0.81 vs 0.81 tie) with plain-English --where intent in 1 TypeSafe Jev (jev-1.14.0) call, shared-state packing, and clean exit-2 abstention.">
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/intent.html">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Same Pixels, Which Copy? · *typesafe logo finder (jev-1.14.0)">
@@ -309,24 +309,32 @@ h1 {
 .half-tag.right { right: 8px; }
 
 .reticle {
-  position: absolute; outline: 2px solid #ffffff; outline-offset: 1px;
+  position: absolute;
+  width: 46px; height: 46px;
+  min-width: 44px; min-height: 44px;
+  transform: translate(-50%, -50%);
   background: transparent; border: 0; padding: 0; margin: 0; cursor: pointer;
+}
+.reticle::before {
+  content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 10px; height: 14px;
+  border: 1.5px solid #ffffff; box-shadow: 0 0 0 1px rgba(5, 6, 10, 0.85); pointer-events: none;
 }
 .reticle:after {
   content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: clamp(22px, 4vw, 46px); aspect-ratio: 1;
-  border: 2px dashed #ffffff; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.7);
+  width: clamp(32px, 4vw, 44px); aspect-ratio: 1;
+  border: 2px dashed #ffffff; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.7); pointer-events: none;
 }
 .reticle.selected:after {
   border: 3px solid var(--lime);
-  box-shadow: 0 0 0 2px #05060a, 0 0 0 7px rgba(214, 255, 42, 0.34);
+  box-shadow: 0 0 0 2px #05060a, 0 0 0 6px rgba(214, 255, 42, 0.34);
 }
 .reticle.tied:after {
   border: 3px dashed var(--amber);
-  box-shadow: 0 0 0 2px #05060a, 0 0 0 7px rgba(255, 184, 0, 0.3);
+  box-shadow: 0 0 0 2px #05060a, 0 0 0 6px rgba(255, 184, 0, 0.3);
 }
 .reticle-chip {
-  position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: calc(100% + 4px); transform: translateX(-50%);
   white-space: nowrap; padding: 3px 7px; font: 800 10.5px/1.2 var(--mono);
   background: rgba(5, 6, 10, 0.94); color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.5); box-shadow: 2px 2px 0 #000; pointer-events: none;
@@ -480,13 +488,56 @@ pre.cli {
   .top-nav { padding: 8px 12px; }
   .nav-pill { padding: 4px 8px; font-size: 11px; }
   main { padding: 10px 10px 32px; }
+  .win-title .dim { display: none; }
   .hero-logo { width: 42px; height: 42px; }
   .detail { grid-template-columns: 76px minmax(0, 1fr); gap: 10px; }
   .zoom { width: 76px; height: 76px; }
-  .reticle-chip { font-size: 9.5px; padding: 2px 5px; bottom: calc(100% + 8px); }
-  .reticle[data-pick="right"] .reticle-chip { left: auto; right: -8px; transform: none; }
+  .reticle-chip { font-size: 9.5px; padding: 2px 5px; bottom: calc(100% + 2px); }
+  .reticle[data-pick="right"] .reticle-chip { left: auto; right: -4px; transform: none; }
   .half-tag { display: none; }
   .receipt-footer { flex-direction: column; align-items: flex-start; }
+  .sec-body { padding: 11px 11px; }
+  .table-wrap { overflow-x: visible; border: 0; }
+  .route-table thead { display: none; }
+  .route-table, .route-table tbody, .route-table tr, .route-table td { display: block; width: 100%; }
+  .route-table tr {
+    border: 1px solid var(--line);
+    background: #070a13;
+    margin-bottom: 9px;
+    padding: 8px 10px;
+  }
+  .route-table tr:last-child { margin-bottom: 0; }
+  .route-table tr.row-hl { border-color: var(--lime); background: rgba(214, 255, 42, 0.07); }
+  .route-table td {
+    border: 0; padding: 3px 0;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+    text-align: right; white-space: normal; font-size: 12px;
+  }
+  .route-table td.num { text-align: right; white-space: normal; }
+  .route-table td:first-child {
+    display: block; text-align: left;
+    padding-bottom: 6px; margin-bottom: 5px;
+    border-bottom: 1px solid var(--line);
+  }
+  .route-table td:last-child {
+    display: block; text-align: left;
+    padding-top: 6px; margin-top: 5px;
+    border-top: 1px dashed var(--line);
+    font-size: 11.8px; color: #cdd8f2;
+  }
+  .route-table td::before {
+    content: attr(data-label);
+    color: var(--cyan); font: 800 10px/1.2 var(--mono);
+    text-transform: uppercase; letter-spacing: 0.05em; text-align: left; flex: 0 0 auto;
+  }
+  .route-table td:first-child::before { display: none; }
+  .route-table td:last-child::before { display: block; margin-bottom: 3px; }
+  pre.cli {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    font-size: 11px;
+  }
 }
 </style>
 </head>
@@ -502,6 +553,7 @@ pre.cli {
       <a class="nav-pill" href="./index.html">Interactive Showcase</a>
       <a class="nav-pill" href="./nightmix.html">Interactive Walkthrough</a>
       <a class="nav-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
+      <a class="nav-pill is-active" href="./intent.html" aria-current="page">Spatial <span class="nowrap">--where</span></a>
       <a class="nav-pill is-code" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
       <a class="nav-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main) ↗</a>
     </div>
@@ -522,7 +574,7 @@ pre.cli {
             <div class="eyebrow"><span class="sp">✦</span> JEV-1.14.0 // NATURAL-LANGUAGE TIE-BREAK &amp; ABSTENTION</div>
             <h1>Same pixels. Which copy?</h1>
             <p class="hero-lead">
-              Two bit-for-bit identical copies on a doubled <code>3342×941</code> board tie at <strong>2.20 px</strong> stroke error and <strong>0.81 / 0.81</strong> visual match. Adding <code>--where</code> lets Jev judge appearance and intent in <strong>1 parallel request</strong> — breaking the tie cleanly, or abstaining (<code>exit 2</code>) when unprompted or absent.
+              Put two exact clones of the same logo on a <code>3342×941</code> board and pixel math hits a dead <strong>2.20 px</strong> / <strong>0.81 vs 0.81</strong> tie. Pass plain English via <code>--where</code> and Jev scores visual match <em>and</em> your hint in <strong>1 single request</strong> — picking the exact copy you meant, or cleanly refusing to guess (<code>exit 2</code>).
             </p>
           </div>
           <img class="hero-logo" src="data:image/png;base64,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" alt="TypeSafe reference logo (148x148 framed to 280x280 for Jev)" width="52" height="52">
@@ -577,10 +629,10 @@ pre.cli {
                 <div class="board-divider" aria-hidden="true"></div>
                 <span class="half-tag left">LEFT HALF (0–1670 px)</span>
                 <span class="half-tag right">RIGHT HALF (1671–3341 px)</span>
-                <button type="button" class="reticle tied" data-pick="left" style="left:35.188510%;top:63.655685%;width:0.628366%;height:3.188098%" aria-label="Select left copy at 1186, 614">
+                <button type="button" class="reticle tied" data-pick="left" style="left:35.502693%;top:65.249734%" aria-label="Select left copy at 1186, 614">
                   <span class="reticle-chip">TIE 0.81 · 2.20 px</span>
                 </button>
-                <button type="button" class="reticle tied" data-pick="right" style="left:85.188510%;top:63.655685%;width:0.628366%;height:3.188098%" aria-label="Select right copy at 2857, 614">
+                <button type="button" class="reticle tied" data-pick="right" style="left:85.502693%;top:65.249734%" aria-label="Select right copy at 2857, 614">
                   <span class="reticle-chip">TIE 0.81 · 2.20 px</span>
                 </button>
               </div>
@@ -627,10 +679,10 @@ pre.cli {
                 <div class="board-divider" aria-hidden="true"></div>
                 <span class="half-tag left">LEFT HALF · loc 0.58 ✓</span>
                 <span class="half-tag right">RIGHT HALF · loc 0.05 ✗</span>
-                <button type="button" class="reticle selected" data-pick="left" style="left:35.188510%;top:63.655685%;width:0.628366%;height:3.188098%" aria-label="Selected left copy at 1186, 614">
+                <button type="button" class="reticle selected" data-pick="left" style="left:35.502693%;top:65.249734%" aria-label="Selected left copy at 1186, 614">
                   <span class="reticle-chip">SELECTED · loc 0.58</span>
                 </button>
-                <button type="button" class="reticle other" data-pick="right" style="left:85.188510%;top:63.655685%;width:0.628366%;height:3.188098%" aria-label="Excluded right copy; click to switch to right">
+                <button type="button" class="reticle other" data-pick="right" style="left:85.502693%;top:65.249734%" aria-label="Excluded right copy; click to switch to right">
                   <span class="reticle-chip">EXCLUDED · loc 0.05</span>
                 </button>
               </div>
@@ -677,10 +729,10 @@ pre.cli {
                 <div class="board-divider" aria-hidden="true"></div>
                 <span class="half-tag left">LEFT HALF · loc 0.03 ✗</span>
                 <span class="half-tag right">RIGHT HALF · loc 0.84 ✓</span>
-                <button type="button" class="reticle other" data-pick="left" style="left:35.188510%;top:63.655685%;width:0.628366%;height:3.188098%" aria-label="Excluded left copy; click to switch to left">
+                <button type="button" class="reticle other" data-pick="left" style="left:35.502693%;top:65.249734%" aria-label="Excluded left copy; click to switch to left">
                   <span class="reticle-chip">EXCLUDED · loc 0.03</span>
                 </button>
-                <button type="button" class="reticle selected" data-pick="right" style="left:85.188510%;top:63.655685%;width:0.628366%;height:3.188098%" aria-label="Selected right copy at 2857, 614">
+                <button type="button" class="reticle selected" data-pick="right" style="left:85.502693%;top:65.249734%" aria-label="Selected right copy at 2857, 614">
                   <span class="reticle-chip">SELECTED · loc 0.84</span>
                 </button>
               </div>
@@ -770,7 +822,7 @@ pre.cli {
       </div>
 
       <div class="table-wrap">
-        <table>
+        <table class="route-table">
           <thead>
             <tr>
               <th>Live Route (<code>jev-1.14.0</code>)</th>
@@ -783,38 +835,38 @@ pre.cli {
           <tbody>
             <tr class="row-hl">
               <td><strong><code>--mode auto</code> (2-crop <code>clear_pair</code>)</strong><br><small style="color:var(--muted)">Single <code>1671×941</code> board · <code>1,486 → 2</code> crops</small></td>
-              <td class="num">1 / 1</td>
-              <td class="num"><strong>361.1 ms</strong><br><small>(391.5 ms 4-trial med)</small></td>
-              <td class="num"><strong>955 tok</strong><br><small>($0.000040)</small></td>
-              <td><strong>6.0× (83%) fewer tokens</strong> than 4-grid <code>hybrid</code> &amp; <strong>33.3× cheaper / 2.8× faster med</strong> than 13-call <code>pure</code>; <code>noul 0.78 vs 0.02</code>, <code>IoU 1.000</code> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/auto.json" target="_blank" rel="noopener noreferrer">auto.json</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/trials.json" target="_blank" rel="noopener noreferrer">trials.json</a></td>
+              <td class="num" data-label="Calls / Waves">1 / 1</td>
+              <td class="num" data-label="Wall Time"><strong>361.1 ms</strong> <small>(391.5 ms med)</small></td>
+              <td class="num" data-label="Tokens / Cost"><strong>955 tok</strong> <small>($0.000040)</small></td>
+              <td data-label="Verified Outcome"><strong>6.0× (83%) fewer tokens</strong> than 4-grid <code>hybrid</code> &amp; <strong>33.3× cheaper / 2.8× faster med</strong> than 13-call <code>pure</code>; <code>noul 0.78 vs 0.02</code>, <code>IoU 1.000</code> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/auto.json" target="_blank" rel="noopener noreferrer">auto.json</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/trials.json" target="_blank" rel="noopener noreferrer">trials.json</a></td>
             </tr>
             <tr>
               <td><strong><code>--mode rank</code> (12-crop pool)</strong><br><small style="color:var(--muted)">Single <code>1671×941</code> board · <code>1,486 → 12</code> crops</small></td>
-              <td class="num">1 / 1</td>
-              <td class="num"><strong>366.4 ms</strong><br><small>(125.7 ms local)</small></td>
-              <td class="num"><strong>3,385 tok</strong><br><small>(~$0.000142)</small></td>
-              <td>Rank <code>#1</code> (<code>score 0.77</code>), stroke gap <code>2.20 px</code> (2.1969 px &le; 4 px), <code>185,411 B</code> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/rank.json" target="_blank" rel="noopener noreferrer">rank.json</a></td>
+              <td class="num" data-label="Calls / Waves">1 / 1</td>
+              <td class="num" data-label="Wall Time"><strong>366.4 ms</strong> <small>(125.7 ms local)</small></td>
+              <td class="num" data-label="Tokens / Cost"><strong>3,385 tok</strong> <small>(~$0.000142)</small></td>
+              <td data-label="Verified Outcome">Rank <code>#1</code> (<code>score 0.77</code>), stroke gap <code>2.20 px</code> (2.1969 px &le; 4 px), <code>185,411 B</code> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/rank.json" target="_blank" rel="noopener noreferrer">rank.json</a></td>
             </tr>
             <tr>
               <td><strong><code>--mode rank --where</code> (Left / Right)</strong><br><small style="color:var(--muted)">Doubled <code>3342×941</code> board · <code>2,972 → 12</code> crops</small></td>
-              <td class="num">1 / 1</td>
-              <td class="num">386.7 / 411.8 ms<br><small>(164.2 / 162.0 ms local)</small></td>
-              <td class="num">3,521 / 3,524 tok<br><small>(~$0.000148)</small></td>
-              <td>Breaks <code>0.81/0.81</code> tie on <code>2.20 px</code> copies: left <code>0.58/0.05</code> vs right <code>0.03/0.84</code> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/left.json" target="_blank" rel="noopener noreferrer">left.json</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/right.json" target="_blank" rel="noopener noreferrer">right.json</a></td>
+              <td class="num" data-label="Calls / Waves">1 / 1</td>
+              <td class="num" data-label="Wall Time">386.7 / 411.8 ms <small>(164.2 / 162.0 ms local)</small></td>
+              <td class="num" data-label="Tokens / Cost">3,521 / 3,524 tok <small>(~$0.000148)</small></td>
+              <td data-label="Verified Outcome">Breaks <code>0.81/0.81</code> tie on <code>2.20 px</code> copies: left <code>0.58/0.05</code> vs right <code>0.03/0.84</code> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/left.json" target="_blank" rel="noopener noreferrer">left.json</a> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/right.json" target="_blank" rel="noopener noreferrer">right.json</a></td>
             </tr>
             <tr>
               <td><strong><code>--mode hybrid</code> (4× Latin-square)</strong><br><small style="color:var(--muted)">Single <code>1671×941</code> board · 4 parallel grids</small></td>
-              <td class="num">4 / 1</td>
-              <td class="num">415.0 ms<br><small>(521.7 ms 4-trial med)</small></td>
-              <td class="num">5,720 tok<br><small>($0.000240)</small></td>
-              <td>Present: <code>8/8</code> votes, <code>noul 0.93</code> (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/run.json" target="_blank" rel="noopener noreferrer">run.json</a>). Target-absent control (<code>472.6 ms</code>): <code>6/8</code> decoy votes vetoed by <code>noul = 0.11 &le; 0.50</code> → <code>exit 2</code> (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/absent.json" target="_blank" rel="noopener noreferrer">absent.json</a>)</td>
+              <td class="num" data-label="Calls / Waves">4 / 1</td>
+              <td class="num" data-label="Wall Time">415.0 ms <small>(521.7 ms med)</small></td>
+              <td class="num" data-label="Tokens / Cost">5,720 tok <small>($0.000240)</small></td>
+              <td data-label="Verified Outcome">Present: <code>8/8</code> votes, <code>noul 0.93</code> (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/run.json" target="_blank" rel="noopener noreferrer">run.json</a>). Target-absent control (<code>472.6 ms</code>): <code>6/8</code> decoy votes vetoed by <code>noul = 0.11 &le; 0.50</code> → <code>exit 2</code> (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/absent.json" target="_blank" rel="noopener noreferrer">absent.json</a>)</td>
             </tr>
             <tr>
               <td><strong><code>--mode pure</code> (Zero-CV tile pyramid)</strong><br><small style="color:var(--muted)">Single <code>1671×941</code> board · causal mask gate</small></td>
-              <td class="num">13 / 2</td>
-              <td class="num">2,633.3 ms<br><small>(1,083.6 ms med · 804.0 min)</small></td>
-              <td class="num">31,819 tok<br><small>($0.001336)</small></td>
-              <td><code>IoU 0.546–0.686</code> across 4 trials; masking predicted box drops presence <strong>show 0.85 → hide 0.04</strong> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/pure.json" target="_blank" rel="noopener noreferrer">pure.json</a></td>
+              <td class="num" data-label="Calls / Waves">13 / 2</td>
+              <td class="num" data-label="Wall Time">2,633.3 ms <small>(1,083.6 ms med · 804.0 ms min)</small></td>
+              <td class="num" data-label="Tokens / Cost">31,819 tok <small>($0.001336)</small></td>
+              <td data-label="Verified Outcome"><code>IoU 0.546–0.686</code> across 4 trials; masking predicted box drops presence <strong>show 0.85 → hide 0.04</strong> · <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/example/pure.json" target="_blank" rel="noopener noreferrer">pure.json</a></td>
             </tr>
           </tbody>
         </table>
@@ -853,9 +905,9 @@ pre.cli {
       </div>
 
       <div class="cta-row">
-        <a class="btn-link rose" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss ↗</a>
-        <a class="btn-link" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP ↗</a>
-        <a class="btn-link primary" href="./challenge.html">Inspect 48-Board Round 1 Offline (32/48) →</a>
+        <a class="btn-link primary" href="./challenge.html">Inspect 48-Board Blind Exam (32/48 vs 47/48) →</a>
+        <a class="btn-link rose" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">Round 2 Audit (RESEARCH.md) ↗</a>
+        <a class="btn-link" href="./nightmix.html">Watch 60 FPS Walkthrough →</a>
         <a class="btn-link" href="./index.html">Open Interactive Showcase →</a>
       </div>
 
@@ -863,8 +915,9 @@ pre.cli {
 python tools/intent_demo.py
 python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/left.json replay.html
 
-# Run live against TypeSafe jev-1.14.0 (requires TYPESAFE_API_KEY):
-python finder.py pair.png assets/typesafeLogo.png --mode rank --where "only the left copy"</pre>
+# Run live --where tie-break OR reference-free --find (requires TYPESAFE_API_KEY):
+python finder.py pair.png assets/typesafeLogo.png --mode rank --where "only the left copy"
+python finder.py crowd.jpg --find "tiny person in a red-and-white striped shirt and red knit beanie"</pre>
     </div>
   </section>
 
@@ -879,9 +932,10 @@ python finder.py pair.png assets/typesafeLogo.png --mode rank --where "only the 
       <a href="./intent.html">Spatial --where Demo</a>
       <a href="./challenge.html">Round 1 Offline (32/48)</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" target="_blank" rel="noopener noreferrer">35.5s MP4</a>
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" target="_blank" rel="noopener noreferrer">Round 1 Release</a>
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1" target="_blank" rel="noopener noreferrer">Round 2 Kit</a>
+      <a href="./walkthrough.mp4">35.5s MP4</a>
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a>
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a>
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/</a>
       <a href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
     </div>
   </footer>

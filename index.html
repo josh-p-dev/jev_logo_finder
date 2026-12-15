@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>*typesafe logo finder — Interactive System One Explorer (jev-1.14.0)</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
-<meta name="description" content="it find typesafe logo fast — Generalizable tiny-logo finder powered by TypeSafe AI Jev (jev-1.14.0) System One: Blind Round 2 47/48 (0 FA), 6/8->0.11 decoy veto, 0.85->0.04 causal mask deletion, and 1-call 361.1 ms / 955 tok / $0.000040 search.">
+<meta name="description" content="Tiny-logo & plain-English visual finder powered by TypeSafe AI Jev (jev-1.14.0): Blind Round 2 47/48 (0 FA), 6/8->0.11 decoy veto, 0.85->0.04 causal erase gate, --find Where's Waldo in 542.9 ms, and 1-call 361.1 ms / 955 tok / $0.000040 search.">
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/">
@@ -43,6 +43,7 @@
 
 * { box-sizing: border-box; }
 
+html { scroll-padding-top: 68px; }
 html, body {
   margin: 0;
   padding: 0;
@@ -992,11 +993,75 @@ code, .code-chip {
 .kpi-ribbon { margin: 10px 0 10px !important; gap: 8px !important; }
 .kpi-card { padding: 8px 10px !important; }
 .kpi-val { font-size: 17px !important; }
+.nowrap { white-space: nowrap; }
+#proof-seg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  gap: 3px;
+}
+#proof-seg button {
+  padding: 5px 6px;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+}
+.table-wrap { position: relative; }
+@media (max-width: 760px) {
+  .tab-bar {
+    position: static !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px !important;
+    padding: 8px 0 10px !important;
+    margin-bottom: 12px !important;
+    overflow-x: visible !important;
+    backdrop-filter: none !important;
+  }
+  .tab-btn {
+    justify-content: space-between;
+    white-space: normal !important;
+    text-align: left;
+    padding: 8px 9px !important;
+    font-size: 11px !important;
+    min-height: 40px;
+    line-height: 1.25;
+  }
+}
 @media (max-width: 640px) {
+  .container { padding: 10px 10px 36px; }
   .site-topbar { padding: 8px 12px; }
   .suite-pill { padding: 4px 8px; font-size: 11px; }
   .hero-window::before, .hero-window::after { width: 4px; background-size: 4px 4px; }
   .hero-judge-panel { padding: 10px 10px 12px !important; }
+  .hero-wintitle .dim { display: none; }
+  #proof-seg {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  #proof-seg button {
+    font-size: 11px;
+    padding: 7px 6px;
+    min-height: 36px;
+  }
+  .table-wrap::before {
+    content: "← SWIPE TABLE HORIZONTALLY →";
+    display: block;
+    position: sticky;
+    left: 0;
+    padding: 4px 8px;
+    background: #0d1222;
+    border-bottom: 1px solid var(--border);
+    color: var(--cyan);
+    font: 800 10px/1.2 var(--mono);
+    letter-spacing: 0.06em;
+    text-align: center;
+  }
+  .table-wrap th, .table-wrap td {
+    padding: 6px 8px;
+    font-size: 11.5px;
+  }
+  .card { padding: 12px 12px; }
 }
 
 </style>
@@ -1009,6 +1074,7 @@ code, .code-chip {
       <a class="suite-pill active" href="./index.html" aria-current="page">Interactive Showcase</a>
       <a class="suite-pill" href="./nightmix.html">Interactive Walkthrough</a>
       <a class="suite-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
+      <a class="suite-pill" href="./intent.html">Spatial <span class="nowrap">--where</span></a>
       <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
       <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main) ↗</a>
     </div>
@@ -1025,66 +1091,67 @@ code, .code-chip {
   <section class="hero-judge-panel" aria-label="Why Jev System One Makes Visual Search Cooler">
     <div class="hero-kicker-row">
       <div>
-        <div class="hero-kicker-title">Why TypeSafe Jev (<span class="mono">jev-1.14.0</span>) Beats Pure OpenCV in 10 Seconds</div>
-        <div class="hero-kicker-sub">Route-labeled receipts: live <span class="mono">example/*.json</span>, 48 Unseen Boards (144 live queries) &amp; Round 1 offline baseline, Letters <span class="mono">16/16</span>, Loops <span class="mono">12/12</span>, and offline dry-run math (<span class="mono">ecoc.py</span>).</div>
+        <div class="hero-kicker-title">Spot a 21&times;30 px logo &mdash; or Where&rsquo;s Waldo &mdash; in 361 ms, and refuse to bluff when it&rsquo;s gone.</div>
+        <div class="hero-kicker-sub">Real recorded <span class="mono nowrap">jev-1.14.0</span> receipts (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a> &middot; <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a> &middot; <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/</a>): zero fake metrics, zero silent guesses.</div>
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <span class="pill pill-emerald">[Recorded Live] jev-1.14.0</span>
-        <span class="pill pill-amber">48 Unseen Boards · 47/48 Jev vs 26/48 Wide</span>
+        <span class="pill pill-amber">48 Unseen Boards &middot; 47/48 Jev vs 26/48 CV</span>
       </div>
     </div>
 
     <div class="hero-grid">
-      <!-- PILLAR A: INTERACTIVE PERCEPTUAL RESCUE & ZERO-HALLUCINATION ABSTENTION -->
+      <!-- PILLAR A: INTERACTIVE PERCEPTUAL RESCUE, ABSTENTION & --find WALDO -->
       <div class="hero-pillar p-emerald">
         <div class="hero-pillar-hd">
-          <h2 class="hero-pillar-title">1. Perceptual Rescue &amp; Zero-Hallucination Abstention</h2>
-          <span class="pill pill-emerald" id="proof-mode-pill">Blind R2 · 47/48 (0 FA)</span>
+          <h2 class="hero-pillar-title">1. Perceptual Rescue, Veto &amp; <span class="mono nowrap">--find</span> Anything</h2>
+          <span class="pill pill-emerald" id="proof-mode-pill">Blind R2 &middot; 47/48 (0 FA)</span>
         </div>
         <p class="hero-pillar-body">
-          Static CV cutoffs collapse on topological near-misses (<span class="mono">26/48</span> wide NCC) and forced-choice models hallucinate on empty boards. Toggle <strong>3 recorded <span class="mono" style="white-space:nowrap;">jev-1.14.0</span> receipts</strong>:
+          Classical CV pixel thresholds choke on lookalikes (<span class="mono">26/48</span>) and forced-choice models bluff on empty boards. Click any of <strong>4 recorded <span class="mono nowrap">jev-1.14.0</span> proofs</strong> &mdash; including zero-reference <span class="mono nowrap">--find</span> Waldo:
         </p>
 
-        <div class="seg" role="group" aria-label="Perceptual Proof Selector" id="proof-seg" style="width:100%; justify-content:space-between;">
-          <button data-pf="r2" class="active-emerald" style="flex:1;">Blind R2 (26&rarr;47/48)</button>
-          <button data-pf="veto" style="flex:1;">Decoy Veto (6/8&rarr;0.11)</button>
-          <button data-pf="mask" style="flex:1;">Causal Mask (0.85&rarr;0.04)</button>
+        <div class="seg" role="group" aria-label="Perceptual Proof Selector" id="proof-seg">
+          <button data-pf="r2" class="active-emerald">Blind R2 (26&rarr;47/48)</button>
+          <button data-pf="veto">Decoy Veto (6/8&rarr;0.11)</button>
+          <button data-pf="mask">Causal Mask (0.85&rarr;0.04)</button>
+          <button data-pf="find">Find Anything (<span class="nowrap">--find</span>)</button>
         </div>
 
         <div class="two-copy-stage">
-          <svg id="proof-svg" viewBox="0 0 640 176" role="img" aria-label="Interactive jev-1.14.0 perceptual rescue and abstention proof"></svg>
+          <svg id="proof-svg" viewBox="0 0 640 176" role="img" aria-label="Interactive jev-1.14.0 perceptual rescue, abstention, and --find proof"></svg>
         </div>
 
         <div class="two-copy-scores" id="proof-scores"></div>
 
         <div class="hero-cta-row">
-          <a class="btn btn-sm btn-emerald" href="./challenge.html">Inspect Round 1 Offline (32/48) &rarr;</a>
-          <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss</a>
+          <a class="btn btn-sm btn-emerald" href="./challenge.html">Inspect 48-Board Exam &rarr;</a>
+          <a class="btn btn-sm btn-cyan" href="./nightmix.html">Watch 60 FPS Walkthrough &rarr;</a>
         </div>
       </div>
 
-      <!-- PILLAR B: SHORTLISTING + REAL JEV 1.14.0 SHARED-STATE PACKING LAW -->
+      <!-- PILLAR B: SHORTLISTING + REAL JEV 1.14.0 SHARED-STATE PACKING -->
       <div class="hero-pillar p-cyan">
         <div class="hero-pillar-hd">
-          <h2 class="hero-pillar-title">2. Shortlisting + Shared-State 1-Request Packing</h2>
+          <h2 class="hero-pillar-title">2. Fast Shortlist + 1-Request Packing</h2>
           <span class="pill pill-cyan">$0 Output Tokens</span>
         </div>
         <p class="hero-pillar-body">
-          <strong>--mode auto</strong> combines fast OpenCV Lowe-ratio pair selection with 1-call shared-<span class="code-chip">state</span> verification (<span class="mono">$0.042/1M</span> in, <strong>$0 out</strong>); shared-<span class="code-chip">state</span> packing scales multi-crop/multi-question fan-out in <span class="mono">--mode rank</span> + <span class="mono">--where</span> (<span class="mono">4,261&rarr;3,521</span> tok) and <span class="mono">Q&ge;2</span> pipelines.
+          Upload the reference once in <span class="code-chip">state</span>, ask every check in parallel, and pay <strong>$0</strong> for output tokens. <span class="mono nowrap">--mode auto</span> pairs quick local shortlisting with 1-call verification, while shared-<span class="code-chip">state</span> packing powers <span class="mono nowrap">--mode rank</span> + <span class="mono nowrap">--where</span> <span class="mono nowrap">(4,261&rarr;3,521 tok)</span> and <span class="mono">Q&ge;2</span> fan-out.
         </p>
 
         <div class="hero-stat-list">
           <div class="hero-stat-chip">
-            <div class="v" style="color:var(--emerald);">361.1 ms · 1 call</div>
+            <div class="v" style="color:var(--emerald);">361.1 ms &middot; 1 call</div>
             <div class="k">--mode auto (391.5 ms med)</div>
           </div>
           <div class="hero-stat-chip">
-            <div class="v" style="color:var(--cyan);">955 tok · $0.000040</div>
-            <div class="k">33.3&times; cheaper · 2.8&times; faster med vs pure</div>
+            <div class="v" style="color:var(--cyan);">955 tok &middot; $0.000040</div>
+            <div class="k">33.3&times; cheaper &middot; 2.8&times; faster med vs pure</div>
           </div>
           <div class="hero-stat-chip">
-            <div class="v">366.4 ms · 1,486&rarr;12</div>
-            <div class="k">--mode rank (3,385 tok · 2.20 px; main: 1,479)</div>
+            <div class="v">366.4 ms &middot; 1,486&rarr;12</div>
+            <div class="k">--mode rank (3,385 tok &middot; 2.20 px; main: 1,479)</div>
           </div>
           <div class="hero-stat-chip">
             <div class="v">6.0&times; (83%) fewer</div>
@@ -1105,32 +1172,32 @@ code, .code-chip {
         </div>
       </div>
 
-      <!-- PILLAR C: RADICAL HONESTY, OFFLINE REPLAY & GENERAL --where -->
+      <!-- PILLAR C: DAY 2 SUPERPOWERS, HONEST ABLATIONS & OFFLINE REPLAY -->
       <div class="hero-pillar p-amber">
         <div class="hero-pillar-hd">
-          <h2 class="hero-pillar-title">3. Honest Ablations, Replay &amp; General <span class="mono">--where</span></h2>
+          <h2 class="hero-pillar-title">3. Day 2 Stack, <span class="mono nowrap">--where</span> &amp; Honest Misses</h2>
           <span class="pill pill-rose">no match &rarr; exit 2</span>
         </div>
         <p class="hero-pillar-body">
-          Every recorded run replays offline with zero API keys via <span class="mono">replay.py</span>, and every miss or ablation is published beside wins. In <span class="mono">ranking.py</span>, natural-language <span class="mono">--where</span> adds visual-context + spatial grounding inside the same single request.
+          Runs locally as a <strong>60 FPS GPU visual launcher</strong> (<span class="mono">v1.0.0</span>), finds arbitrary objects from plain English via <span class="mono nowrap">--find</span> (scale-safe 4K/8K 1:1 tiling), breaks identical-pixel ties with <span class="mono nowrap">--where</span>, and replays every run offline with zero API keys.
         </p>
 
         <div class="hero-equation" style="border-color: rgba(245, 158, 11, 0.35);">
           <div style="font-size:11px; color:var(--text); margin-bottom:3px;">
-            <strong>48 Unseen Boards · 144 Queries (Jev 1.14.0):</strong>
+            <strong>48 Unseen Boards &middot; 144 Queries (Jev 1.14.0):</strong>
           </div>
           <div class="mono" style="font-size:11px; color:var(--muted); line-height:1.45;">
             Wide: <strong style="color:var(--rose);">26/48</strong> &middot; Local top-3: <strong style="color:var(--amber);">31/48</strong> &middot; Jev top-3: <strong style="color:var(--emerald);">47/48</strong> (95/96 hits, 48/48 rej)
           </div>
           <div style="font-size:11px; color:var(--muted); margin-top:3px;">
-            <strong>48/48 ablation honesty:</strong> Full-pool smallest stroke error (<span class="mono">48/48</span>) is a deliberate geometry-only ablation; Jev scored <strong>47/48</strong> because the 1 miss (<span class="mono">1.4 px</span>, <span class="mono">0.941 IoU</span>) ranked <strong>#5</strong> and abstained cleanly.
+            <strong>No cherry-picking:</strong> Full-pool <span class="mono">48/48</span> is a geometry-only ablation on synthetic marks; Jev honestly scored <strong>47/48</strong> because the 1 miss (<span class="mono">1.4 px</span>) ranked <strong>#5</strong> and abstained (<span class="mono">exit 2</span>). Optional zero-dep Rust accel ships on <span class="mono">main</span>.
           </div>
         </div>
 
         <div class="hero-cta-row">
-          <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP</a>
-          <a class="btn btn-sm" href="./intent.html">Spatial --where Demo &rarr;</a>
-          <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Same-pixels replay</a>
+          <a class="btn btn-sm" href="./intent.html">Spatial <span class="nowrap">--where</span> Demo &rarr;</a>
+          <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">GPU Launcher v1.0.0 &#8599;</a>
+          <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">RESEARCH.md &#8599;</a>
         </div>
       </div>
     </div>
@@ -1156,7 +1223,7 @@ code, .code-chip {
     </div>
     <div class="kpi-card k-cyan">
       <div class="kpi-val">1,083.6 ms</div>
-      <div class="kpi-lbl">Zero-CV Pure Med (804 min)</div>
+      <div class="kpi-lbl">Zero-CV Pure Med (804 ms min)</div>
       <div class="kpi-sub">[Recorded Live · --mode pure] 2 waves · 13 reqs · 31,819 tok · $0.001336</div>
     </div>
     <div class="kpi-card k-rose">
@@ -1334,7 +1401,7 @@ code, .code-chip {
           </p>
           <div style="display:flex; flex-wrap:wrap; gap:6px; font-size:11.5px;">
             <span class="pill pill-emerald">2 waves · 13 reqs</span>
-            <span class="pill pill-cyan">1,083.6 ms med (804.0 min)</span>
+            <span class="pill pill-cyan">1,083.6 ms med (804.0 ms min)</span>
             <span class="pill pill-slate">31,819 tok · $0.001336</span>
             <span class="pill pill-slate">IoU 0.546–0.686 (4 trials)</span>
           </div>
@@ -1400,8 +1467,8 @@ code, .code-chip {
             <strong>1 miss honesty:</strong> Orchard grp 5 line 95 (<span class="mono">1.4 px</span> err, <span class="mono">0.941 IoU</span>) received Jev <span class="mono">0.14</span> (#5 outside top-3) and cleanly abstained; <span class="mono">48/48</span> is the deliberate full-pool geometry-only ablation.
           </p>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss</a>
-            <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP</a>
+            <a class="btn btn-sm btn-active-amber" href="./challenge.html#replay-miss">Inspect the 1 miss &rarr;</a>
+            <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">Round 2 Audit (main) &#8599;</a>
           </div>
         </div>
 
@@ -1615,8 +1682,8 @@ code, .code-chip {
             <p class="card-sub">Round 2 (144 live queries, 487,440 tok, ~$0.02047, scored on the <span class="mono">blind-exam-v2-rc1</span> snapshot; <span class="mono">main</span> keeps identical Rank #1 accuracy with <span class="mono">fast_cv.py</span>) vs Round 1 offline local baseline (zero Jev calls).</p>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss</a>
-            <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP</a>
+            <a class="btn btn-sm btn-active-amber" href="./challenge.html#replay-miss">Inspect the 1 miss &rarr;</a>
+            <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">Round 2 Audit (main) &#8599;</a>
             <a class="btn btn-sm" href="./challenge.html">Round 1 Offline Control (32/48)</a>
           </div>
         </div>
@@ -1901,12 +1968,12 @@ code, .code-chip {
       <strong>*typesafe logo finder</strong> &middot; <span class="mono">jev-1.14.0</span> &middot;
       <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a> &middot;
       <a href="https://github.com/josh-p-dev/jev_logo_finder/tree/main" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a> &middot;
-      <a href="./nightmix.html">Interactive Walkthrough</a> (<a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" target="_blank" rel="noopener noreferrer">35.5s MP4</a>) &middot;
-      <a href="./intent.html">Spatial --where Demo</a> &middot;
+      <a href="./nightmix.html">Interactive Walkthrough</a> (<a href="./walkthrough.mp4">35.5s MP4</a>) &middot;
+      <a href="./intent.html">Spatial <span class="nowrap">--where</span> Demo</a> &middot;
       <a href="./challenge.html">Round 1 Offline (32/48)</a> &middot;
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" target="_blank" rel="noopener noreferrer">Round 1 ZIP</a> &middot;
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss</a> &middot;
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP</a> &middot;
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a> &middot;
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a> &middot;
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/</a> &middot;
       <a href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
     </div>
     <div class="mono">jev-1.14.0 &middot; TypeSafe-Danger-Zone-Images: true &middot; multipart/form-data &middot; [280, 1568] px</div>
@@ -2323,8 +2390,13 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
         ? (isFound ? `#${idx} LOCK 8/8` : `#${idx} VETOED 6/8`)
         : `#${idx} (${run.votes[idx]}/8)`;
 
+      const hitMinX = Math.max(0, Math.min(cx - r - 14, lblX - 96));
+      const hitMaxX = Math.min(1671, Math.max(cx + r + 14, lblX + 96));
+      const hitMinY = Math.max(0, Math.min(cy - r - 14, lblY - 22));
+      const hitMaxY = Math.min(941, Math.max(cy + r + 14, lblY + 10));
       svgParts.push(`
-        <g class="board-cand-box" data-cand="${idx}">
+        <g class="board-cand-box" data-cand="${idx}" pointer-events="all" style="scroll-margin-top:72px">
+          <rect x="${hitMinX}" y="${hitMinY}" width="${Math.max(40, hitMaxX - hitMinX)}" height="${Math.max(40, hitMaxY - hitMinY)}" fill="rgba(0,0,0,0)" pointer-events="all"/>
           ${isTopVote ? `<circle cx="${cx}" cy="${cy}" r="${r + 14}" fill="none" stroke="${color}" stroke-width="3" stroke-opacity="0.38"/>` : ""}
           <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#090d14" stroke-width="8"/>
           <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${isSelected ? 5 : 3.5}" ${!isFound && isTopVote ? 'stroke-dasharray="9,5"' : ""}/>
@@ -2432,14 +2504,20 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
     const bw = (b.right - b.left) * 100;
     const bh = (b.bottom - b.top) * 100;
     const boxColor = isFound ? "#10b981" : "#f43f5e";
+    const quadLeft = (bx + bw / 2) < 50 ? 0 : 50;
+    const quadTop = (by + bh / 2) < 50 ? 0 : 50;
+    const pillW = 38.4;
+    const pillH = 6.2;
+    const pillX = quadLeft + 1.4;
+    const pillY = quadTop + 42.6;
     document.getElementById("latin-box-svg").innerHTML = `
       <line x1="50" y1="0" x2="50" y2="100" stroke="rgba(34,211,238,0.28)" stroke-width="0.6" stroke-dasharray="2,2"/>
       <line x1="0" y1="50" x2="100" y2="50" stroke="rgba(34,211,238,0.28)" stroke-width="0.6" stroke-dasharray="2,2"/>
       <rect x="${bx.toFixed(2)}" y="${by.toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}"
             fill="${isFound ? "rgba(16,185,129,0.14)" : "rgba(244,63,94,0.14)"}"
             stroke="${boxColor}" stroke-width="1.35" ${isFound ? "" : 'stroke-dasharray="3,2"'} rx="1.2"/>
-      <rect x="${Math.min(bx, 56).toFixed(2)}" y="${Math.max(1, by - 7.5).toFixed(2)}" width="42" height="6.8" rx="1.2" fill="rgba(9,13,20,0.9)" stroke="${boxColor}" stroke-width="0.5"/>
-      <text x="${(Math.min(bx, 56) + 21).toFixed(2)}" y="${(Math.max(1, by - 7.5) + 4.8).toFixed(2)}" text-anchor="middle" fill="${boxColor}" font-family="ui-monospace,monospace" font-size="3.6" font-weight="700">
+      <rect class="jev-box-pill" x="${pillX.toFixed(2)}" y="${pillY.toFixed(2)}" width="${pillW}" height="${pillH}" rx="1.2" fill="rgba(9,13,20,0.94)" stroke="${boxColor}" stroke-width="0.6"/>
+      <text x="${(pillX + pillW / 2).toFixed(2)}" y="${(pillY + 4.35).toFixed(2)}" text-anchor="middle" fill="${boxColor}" font-family="ui-monospace,monospace" font-size="3.35" font-weight="700">
         Jev Box · conf ${call.answers.locate.confidence.toFixed(2)}
       </text>
     `;
@@ -2699,39 +2777,69 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
         : "";
     });
 
-    const W = 840;
-    const rowH = 54;
-    const padT = 42, padB = 22, leftX = 250, rightPad = 128;
-    const H = Math.max(270, padT + rows.length * rowH + padB);
-    const barW = W - leftX - rightPad;
+    const isMobile = window.innerWidth <= 640;
     const maxTok = Math.max(1000, ...rows.map(r => r.tok));
-
     const svg = document.getElementById("suites-svg");
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-
     const parts = [];
-    parts.push(`
-      <text x="12" y="22" fill="#f8fafc" font-size="13.5" font-weight="700">${esc(meta.title)}</text>
-      <text x="${W - 12}" y="22" text-anchor="end" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">${esc(meta.sub)}</text>
-      <line x1="10" y1="32" x2="${W - 10}" y2="32" stroke="rgba(148,163,184,0.2)"/>
-    `);
 
-    rows.forEach((r, idx) => {
-      const y = padT + idx * rowH;
-      const frac = isAcc ? r.pct : (r.tok / maxTok);
-      const w = r.tok === 0 && !isAcc ? 0 : Math.max(6, frac * barW);
-      const col = isAcc ? toneHex(r.tone) : (r.tok === 0 ? "#64748b" : "#22d3ee");
-      const valText = isAcc ? `${r.clean} (${(r.pct * 100).toFixed(1)}%)` : `${r.tokStr} tok`;
+    if (isMobile) {
+      const W = 356;
+      const padT = 46, padB = 14, rowH = 66;
+      const H = Math.max(220, padT + rows.length * rowH + padB);
+      const barX = 10, barW = W - 20;
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
       parts.push(`
-        <g class="suite-bar-row" data-ridx="${idx}" style="cursor:pointer">
-          <text x="12" y="${y + 18}" fill="#f8fafc" font-size="12.5" font-weight="700">${esc(r.method)}</text>
-          <text x="12" y="${y + 34}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">[${esc(r.tier)}] reqs: ${esc(r.reqs)} · p50: ${esc(r.p50)} ms</text>
-          <rect x="${leftX}" y="${y + 7}" width="${barW}" height="28" rx="6" fill="rgba(15,23,42,0.85)" stroke="rgba(51,65,85,0.55)"/>
-          ${w > 0 ? `<rect x="${leftX}" y="${y + 9}" width="${w.toFixed(1)}" height="24" rx="5" fill="${col}" fill-opacity="0.88"/>` : ""}
-          <text x="${leftX + barW + 10}" y="${y + 26}" fill="${col}" font-family="ui-monospace,monospace" font-size="12" font-weight="700">${esc(valText)}</text>
-        </g>
+        <text x="10" y="18" fill="#f8fafc" font-size="13" font-weight="800">${esc(meta.title)}</text>
+        <text x="10" y="34" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.2">${esc(meta.sub)}</text>
+        <line x1="10" y1="40" x2="${W - 10}" y2="40" stroke="rgba(148,163,184,0.22)"/>
       `);
-    });
+      rows.forEach((r, idx) => {
+        const y = padT + idx * rowH;
+        const frac = isAcc ? r.pct : (r.tok / maxTok);
+        const w = r.tok === 0 && !isAcc ? 0 : Math.max(6, frac * barW);
+        const col = isAcc ? toneHex(r.tone) : (r.tok === 0 ? "#64748b" : "#22d3ee");
+        const valText = isAcc ? `${r.clean} (${(r.pct * 100).toFixed(0)}%)` : `${r.tokStr} tok`;
+        parts.push(`
+          <g class="suite-bar-row" data-ridx="${idx}" style="cursor:pointer">
+            <text x="10" y="${y + 15}" fill="#f8fafc" font-size="12" font-weight="700">${esc(r.method)}</text>
+            <text x="${W - 10}" y="${y + 15}" text-anchor="end" fill="${col}" font-family="ui-monospace,monospace" font-size="12" font-weight="800">${esc(valText)}</text>
+            <text x="10" y="${y + 29}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">[${esc(r.tier)}] reqs: ${esc(r.reqs)} · p50: ${esc(r.p50)} ms</text>
+            <rect x="${barX}" y="${y + 36}" width="${barW}" height="18" rx="3" fill="rgba(15,23,42,0.9)" stroke="rgba(51,65,85,0.65)"/>
+            ${w > 0 ? `<rect x="${barX}" y="${y + 38}" width="${w.toFixed(1)}" height="14" rx="2" fill="${col}" fill-opacity="0.9"/>` : ""}
+          </g>
+        `);
+      });
+    } else {
+      const W = 840;
+      const rowH = 54;
+      const padT = 42, padB = 22, leftX = 250, rightPad = 128;
+      const H = Math.max(270, padT + rows.length * rowH + padB);
+      const barW = W - leftX - rightPad;
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
+      parts.push(`
+        <text x="12" y="22" fill="#f8fafc" font-size="13.5" font-weight="700">${esc(meta.title)}</text>
+        <text x="${W - 12}" y="22" text-anchor="end" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11">${esc(meta.sub)}</text>
+        <line x1="10" y1="32" x2="${W - 10}" y2="32" stroke="rgba(148,163,184,0.2)"/>
+      `);
+
+      rows.forEach((r, idx) => {
+        const y = padT + idx * rowH;
+        const frac = isAcc ? r.pct : (r.tok / maxTok);
+        const w = r.tok === 0 && !isAcc ? 0 : Math.max(6, frac * barW);
+        const col = isAcc ? toneHex(r.tone) : (r.tok === 0 ? "#64748b" : "#22d3ee");
+        const valText = isAcc ? `${r.clean} (${(r.pct * 100).toFixed(1)}%)` : `${r.tokStr} tok`;
+        parts.push(`
+          <g class="suite-bar-row" data-ridx="${idx}" style="cursor:pointer">
+            <text x="12" y="${y + 18}" fill="#f8fafc" font-size="12.5" font-weight="700">${esc(r.method)}</text>
+            <text x="12" y="${y + 34}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10">[${esc(r.tier)}] reqs: ${esc(r.reqs)} · p50: ${esc(r.p50)} ms</text>
+            <rect x="${leftX}" y="${y + 7}" width="${barW}" height="28" rx="6" fill="rgba(15,23,42,0.85)" stroke="rgba(51,65,85,0.55)"/>
+            ${w > 0 ? `<rect x="${leftX}" y="${y + 9}" width="${w.toFixed(1)}" height="24" rx="5" fill="${col}" fill-opacity="0.88"/>` : ""}
+            <text x="${leftX + barW + 10}" y="${y + 26}" fill="${col}" font-family="ui-monospace,monospace" font-size="12" font-weight="700">${esc(valText)}</text>
+          </g>
+        `);
+      });
+    }
 
     svg.innerHTML = parts.join("");
     svg.querySelectorAll(".suite-bar-row").forEach(el => {
@@ -2864,7 +2972,7 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
           name: "*typesafe --mode pure",
           sub: "2w · 13 reqs · 31,819 tok · $0.001336 [Live]",
           totalMs: 1083.6,
-          badge: "1,083.6 ms med (804 min)",
+          badge: "1,083.6 ms med (804 ms min)",
           badgeColor: "#ff1e8a",
           segs: [
             { start: 0, dur: 600, color: "#0284c7", label: "W1: 12x Box+Noul tiles" },
@@ -2926,55 +3034,95 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
     document.getElementById("btn-wf-absent").className = wfState.scenario === "absent" ? "active-rose" : "";
 
     const rows = getWaterfallRows();
-    const W = 920;
-    const H = Math.max(300, 32 + rows.length * 58 + 22);
+    const isMobile = window.innerWidth <= 640;
     const svg = document.getElementById("waterfall-svg");
-    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-    const leftX = 278, rightPad = 182;
-    const barW = W - leftX - rightPad;
     const maxMs = 1200;
-    const xOf = ms => leftX + (Math.min(ms, maxMs) / maxMs) * barW;
-
     const parts = [];
-    // Time axis grid
-    [0, 200, 400, 600, 800, 1000, 1200].forEach(ms => {
-      const x = xOf(ms);
-      parts.push(`
-        <line x1="${x.toFixed(1)}" y1="22" x2="${x.toFixed(1)}" y2="${H - 22}" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>
-        <text x="${x.toFixed(1)}" y="14" text-anchor="middle" fill="#64748b" font-family="ui-monospace,monospace" font-size="10.5">${ms === 0 ? "0 ms" : (ms >= 1000 ? (ms / 1000) + "s" : ms + "ms")}</text>
-      `);
-    });
 
-    // Sweep cursor
-    const sweepX = xOf(wfState.progressMs);
-    if (wfState.progressMs < maxMs) {
-      parts.push(`<line x1="${sweepX.toFixed(1)}" y1="20" x2="${sweepX.toFixed(1)}" y2="${H - 18}" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="4,3"/>`);
-    }
+    if (isMobile) {
+      const W = 356;
+      const rowH = 74;
+      const padT = 26, padB = 12;
+      const H = Math.max(240, padT + rows.length * rowH + padB);
+      const leftX = 10, barW = W - 20;
+      const xOf = ms => leftX + (Math.min(ms, maxMs) / maxMs) * barW;
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
 
-    rows.forEach((row, idx) => {
-      const y = 32 + idx * 58;
-      parts.push(`
-        <text x="8" y="${y + 15}" fill="#f8fafc" font-size="12.5" font-weight="700">${esc(row.name)}</text>
-        <text x="8" y="${y + 31}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9.6">${esc(row.sub)}</text>
-        <rect x="${leftX}" y="${y + 4}" width="${barW}" height="28" rx="6" fill="rgba(15,23,42,0.8)" stroke="rgba(51,65,85,0.5)"/>
-      `);
-
-      row.segs.forEach(seg => {
-        if (wfState.progressMs <= seg.start) return;
-        const visEnd = Math.min(seg.start + seg.dur, wfState.progressMs);
-        const sx = xOf(seg.start);
-        const sw = Math.max(2, xOf(visEnd) - sx);
-        parts.push(`<rect x="${sx.toFixed(1)}" y="${y + 6}" width="${sw.toFixed(1)}" height="24" rx="4" fill="${seg.color}" fill-opacity="0.88"/>`);
+      [0, 400, 800, 1200].forEach(ms => {
+        const x = xOf(ms);
+        const anchor = ms === 0 ? "start" : (ms === 1200 ? "end" : "middle");
+        parts.push(`
+          <line x1="${x.toFixed(1)}" y1="22" x2="${x.toFixed(1)}" y2="${H - 8}" stroke="rgba(148,163,184,0.16)" stroke-width="1"/>
+          <text x="${x.toFixed(1)}" y="14" text-anchor="${anchor}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.5">${ms === 0 ? "0 ms" : (ms >= 1000 ? (ms / 1000).toFixed(1) + "s" : ms + "ms")}</text>
+        `);
       });
 
-      // Row end badge once complete
-      if (wfState.progressMs >= row.totalMs) {
-        const bx = xOf(row.totalMs) + 8;
-        parts.push(`
-          <text x="${bx.toFixed(1)}" y="${y + 22}" fill="${row.badgeColor}" font-family="ui-monospace,monospace" font-size="11.2" font-weight="700">${esc(row.badge)}</text>
-        `);
+      const sweepX = xOf(wfState.progressMs);
+      if (wfState.progressMs < maxMs) {
+        parts.push(`<line x1="${sweepX.toFixed(1)}" y1="20" x2="${sweepX.toFixed(1)}" y2="${H - 8}" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="4,3"/>`);
       }
-    });
+
+      rows.forEach((row, idx) => {
+        const y = padT + idx * rowH;
+        parts.push(`
+          <text x="10" y="${y + 15}" fill="#f8fafc" font-size="11.8" font-weight="800">${esc(row.name)}</text>
+          <text x="${W - 10}" y="${y + 15}" text-anchor="end" fill="${row.badgeColor}" font-family="ui-monospace,monospace" font-size="10.2" font-weight="800">${wfState.progressMs >= row.totalMs ? esc(row.badge) : ""}</text>
+          <text x="10" y="${y + 30}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9.6">${esc(row.sub)}</text>
+          <rect x="${leftX}" y="${y + 37}" width="${barW}" height="22" rx="3" fill="rgba(15,23,42,0.88)" stroke="rgba(51,65,85,0.65)"/>
+        `);
+        row.segs.forEach(seg => {
+          if (wfState.progressMs <= seg.start) return;
+          const visEnd = Math.min(seg.start + seg.dur, wfState.progressMs);
+          const sx = xOf(seg.start);
+          const sw = Math.max(2, xOf(visEnd) - sx);
+          parts.push(`<rect x="${sx.toFixed(1)}" y="${y + 39}" width="${sw.toFixed(1)}" height="18" rx="2" fill="${seg.color}" fill-opacity="0.9"/>`);
+        });
+      });
+    } else {
+      const W = 920;
+      const H = Math.max(300, 32 + rows.length * 58 + 22);
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      const leftX = 278, rightPad = 182;
+      const barW = W - leftX - rightPad;
+      const xOf = ms => leftX + (Math.min(ms, maxMs) / maxMs) * barW;
+
+      [0, 200, 400, 600, 800, 1000, 1200].forEach(ms => {
+        const x = xOf(ms);
+        parts.push(`
+          <line x1="${x.toFixed(1)}" y1="22" x2="${x.toFixed(1)}" y2="${H - 22}" stroke="rgba(148,163,184,0.14)" stroke-width="1"/>
+          <text x="${x.toFixed(1)}" y="14" text-anchor="middle" fill="#64748b" font-family="ui-monospace,monospace" font-size="10.5">${ms === 0 ? "0 ms" : (ms >= 1000 ? (ms / 1000) + "s" : ms + "ms")}</text>
+        `);
+      });
+
+      const sweepX = xOf(wfState.progressMs);
+      if (wfState.progressMs < maxMs) {
+        parts.push(`<line x1="${sweepX.toFixed(1)}" y1="20" x2="${sweepX.toFixed(1)}" y2="${H - 18}" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="4,3"/>`);
+      }
+
+      rows.forEach((row, idx) => {
+        const y = 32 + idx * 58;
+        parts.push(`
+          <text x="8" y="${y + 15}" fill="#f8fafc" font-size="12.5" font-weight="700">${esc(row.name)}</text>
+          <text x="8" y="${y + 31}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9.6">${esc(row.sub)}</text>
+          <rect x="${leftX}" y="${y + 4}" width="${barW}" height="28" rx="6" fill="rgba(15,23,42,0.8)" stroke="rgba(51,65,85,0.5)"/>
+        `);
+
+        row.segs.forEach(seg => {
+          if (wfState.progressMs <= seg.start) return;
+          const visEnd = Math.min(seg.start + seg.dur, wfState.progressMs);
+          const sx = xOf(seg.start);
+          const sw = Math.max(2, xOf(visEnd) - sx);
+          parts.push(`<rect x="${sx.toFixed(1)}" y="${y + 6}" width="${sw.toFixed(1)}" height="24" rx="4" fill="${seg.color}" fill-opacity="0.88"/>`);
+        });
+
+        if (wfState.progressMs >= row.totalMs) {
+          const bx = xOf(row.totalMs) + 8;
+          parts.push(`
+            <text x="${bx.toFixed(1)}" y="${y + 22}" fill="${row.badgeColor}" font-family="ui-monospace,monospace" font-size="11.2" font-weight="700">${esc(row.badge)}</text>
+          `);
+        }
+      });
+    }
 
     svg.innerHTML = parts.join("");
   }
@@ -3029,26 +3177,47 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
       ? `<span class="pill pill-emerald">OPTIMAL: ${r.T} CONCURRENT STATE-SHARED CALLS (${r.savingsRatio.toFixed(2)}x cheaper visual)</span>`
       : `<span class="pill pill-cyan">OPTIMAL: 1-CALL INSTRUCTIONS FAN-OUT (${r.savingsRatio.toFixed(2)}x cheaper visual)</span>`;
 
-    // SVG horizontal bars
+    // SVG horizontal bars (mobile stacked on <= 640px)
+    const isMob = window.innerWidth <= 640;
     const maxTok = Math.max(r.totOneCall, r.totConcurrent, 1);
-    const w1 = (r.totOneCall / maxTok) * 340;
-    const w2 = (r.totConcurrent / maxTok) * 340;
     const col1 = r.concurrentWins ? "#f43f5e" : "#10b981";
     const col2 = r.concurrentWins ? "#10b981" : "#f59e0b";
+    const packSvg = document.getElementById("pack-bar-svg");
+    if (isMob) {
+      packSvg.setAttribute("viewBox", "0 0 356 176");
+      const w1 = (r.totOneCall / maxTok) * 340;
+      const w2 = (r.totConcurrent / maxTok) * 340;
+      packSvg.innerHTML = `
+        <text x="8" y="18" fill="#f8fafc" font-size="12" font-weight="800">1-Call instructions Packing</text>
+        <text x="348" y="18" text-anchor="end" fill="${col1}" font-family="ui-monospace,monospace" font-size="11.5" font-weight="800">${r.totOneCall.toLocaleString()} tok ($${r.costOneCall.toFixed(6)})</text>
+        <rect x="8" y="26" width="340" height="20" rx="3" fill="#090d14" stroke="#1f2937"/>
+        <rect x="8" y="26" width="${Math.max(4, w1).toFixed(1)}" height="20" rx="3" fill="${col1}" fill-opacity="0.88"/>
+        <text x="8" y="61" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.2">Vis: ${r.visOneCall.toLocaleString()} (${r.vRef}+${r.T}×${r.Q}×${r.vp}) · Txt: ${r.txtOneCall.toLocaleString()}</text>
 
-    document.getElementById("pack-bar-svg").innerHTML = `
-      <text x="4" y="18" fill="#cbd5e1" font-size="12" font-weight="700">1-Call instructions Packing (V_ref + T·Q·V_p)</text>
-      <rect x="4" y="26" width="340" height="24" rx="5" fill="#090d14" stroke="#1f2937"/>
-      <rect x="4" y="26" width="${Math.max(4, w1).toFixed(1)}" height="24" rx="5" fill="${col1}" fill-opacity="0.85"/>
-      <text x="354" y="42" fill="${col1}" font-family="ui-monospace,monospace" font-size="12" font-weight="700">${r.totOneCall.toLocaleString()} tok ($${r.costOneCall.toFixed(6)})</text>
-      <text x="4" y="64" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.5">Visual: ${r.visOneCall.toLocaleString()} tok (${r.vRef} + ${r.T}×${r.Q}×${r.vp}) · Text: ${r.txtOneCall.toLocaleString()} tok</text>
+        <text x="8" y="96" fill="#f8fafc" font-size="12" font-weight="800">${r.T} Concurrent state Calls</text>
+        <text x="348" y="96" text-anchor="end" fill="${col2}" font-family="ui-monospace,monospace" font-size="11.5" font-weight="800">${r.totConcurrent.toLocaleString()} tok ($${r.costConcurrent.toFixed(6)})</text>
+        <rect x="8" y="104" width="340" height="20" rx="3" fill="#090d14" stroke="#1f2937"/>
+        <rect x="8" y="104" width="${Math.max(4, w2).toFixed(1)}" height="20" rx="3" fill="${col2}" fill-opacity="0.88"/>
+        <text x="8" y="139" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.2">Vis: ${r.visConcurrent.toLocaleString()} (${r.T}×(${r.vRef}+${r.vp})) · Txt: ${r.txtConcurrent.toLocaleString()}</text>
+      `;
+    } else {
+      packSvg.setAttribute("viewBox", "0 0 600 154");
+      const w1 = (r.totOneCall / maxTok) * 340;
+      const w2 = (r.totConcurrent / maxTok) * 340;
+      packSvg.innerHTML = `
+        <text x="4" y="18" fill="#cbd5e1" font-size="12" font-weight="700">1-Call instructions Packing (V_ref + T·Q·V_p)</text>
+        <rect x="4" y="26" width="340" height="24" rx="5" fill="#090d14" stroke="#1f2937"/>
+        <rect x="4" y="26" width="${Math.max(4, w1).toFixed(1)}" height="24" rx="5" fill="${col1}" fill-opacity="0.85"/>
+        <text x="354" y="42" fill="${col1}" font-family="ui-monospace,monospace" font-size="12" font-weight="700">${r.totOneCall.toLocaleString()} tok ($${r.costOneCall.toFixed(6)})</text>
+        <text x="4" y="64" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.5">Visual: ${r.visOneCall.toLocaleString()} tok (${r.vRef} + ${r.T}×${r.Q}×${r.vp}) · Text: ${r.txtOneCall.toLocaleString()} tok</text>
 
-      <text x="4" y="94" fill="#cbd5e1" font-size="12" font-weight="700">${r.T} Concurrent state-Shared Calls (T·(V_ref + V_p))</text>
-      <rect x="4" y="102" width="340" height="24" rx="5" fill="#090d14" stroke="#1f2937"/>
-      <rect x="4" y="102" width="${Math.max(4, w2).toFixed(1)}" height="24" rx="5" fill="${col2}" fill-opacity="0.85"/>
-      <text x="354" y="118" fill="${col2}" font-family="ui-monospace,monospace" font-size="12" font-weight="700">${r.totConcurrent.toLocaleString()} tok ($${r.costConcurrent.toFixed(6)})</text>
-      <text x="4" y="140" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.5">Visual: ${r.visConcurrent.toLocaleString()} tok (${r.T}×(${r.vRef}+${r.vp})) · Text: ${r.txtConcurrent.toLocaleString()} tok</text>
-    `;
+        <text x="4" y="94" fill="#cbd5e1" font-size="12" font-weight="700">${r.T} Concurrent state-Shared Calls (T·(V_ref + V_p))</text>
+        <rect x="4" y="102" width="340" height="24" rx="5" fill="#090d14" stroke="#1f2937"/>
+        <rect x="4" y="102" width="${Math.max(4, w2).toFixed(1)}" height="24" rx="5" fill="${col2}" fill-opacity="0.85"/>
+        <text x="354" y="118" fill="${col2}" font-family="ui-monospace,monospace" font-size="12" font-weight="700">${r.totConcurrent.toLocaleString()} tok ($${r.costConcurrent.toFixed(6)})</text>
+        <text x="4" y="140" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.5">Visual: ${r.visConcurrent.toLocaleString()} tok (${r.T}×(${r.vRef}+${r.vp})) · Text: ${r.txtConcurrent.toLocaleString()} tok</text>
+      `;
+    }
 
     document.getElementById("pack-ineq-readout").innerHTML =
       `LHS = (${r.T} - 1) × ${r.vRef} = <strong>${r.lhs.toLocaleString()}</strong> &nbsp; ${r.lhs < r.rhs ? "&lt;" : "&ge;"} &nbsp; ` +
@@ -3614,6 +3783,16 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
     const pillEl = document.getElementById("proof-mode-pill");
     if (!svg || !scoresEl || !pillEl) return;
 
+    const mob = window.innerWidth <= 640;
+    const W = mob ? 380 : 640;
+    const H = mob ? 196 : 176;
+    const pad = mob ? 10 : 16;
+    const bw = W - pad * 2;
+    const fsH = mob ? 10.6 : 11.5;
+    const fsL = mob ? 11.2 : 12;
+    const fsV = mob ? 11.5 : 13;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
     document.querySelectorAll("#proof-seg button").forEach(btn => {
       const m = btn.dataset.pf;
       btn.className = m === proofMode ? (m === "veto" ? "active-rose" : (m === "mask" ? "active-cyan" : "active-emerald")) : "";
@@ -3628,22 +3807,22 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
             <stop offset="0%" stop-color="#00f0ff"/><stop offset="100%" stop-color="#d6ff2a"/>
           </linearGradient>
         </defs>
-        <rect x="0" y="0" width="640" height="176" fill="#05060a"/>
-        <text x="16" y="24" fill="#d6ff2a" font-family="ui-monospace,monospace" font-size="11.5" font-weight="800">01 // BLIND ROUND 2 (48 UNSEEN BOARDS · 144 QUERIES · 0 REGRESSIONS)</text>
-        <text x="16" y="52" fill="#ffffff" font-family="ui-monospace,monospace" font-size="12" font-weight="800">JEV --mode rank (0 FA)</text>
-        <text x="624" y="52" text-anchor="end" fill="#d6ff2a" font-family="ui-monospace,monospace" font-size="13" font-weight="800">47/48 (97.9%)</text>
-        <rect x="16" y="60" width="608" height="16" rx="2" fill="#13192b"/>
-        <rect x="16" y="60" width="595" height="16" rx="2" fill="url(#pf-g1)"/>
+        <rect x="0" y="0" width="${W}" height="${H}" fill="#05060a"/>
+        <text x="${pad}" y="22" fill="#d6ff2a" font-family="ui-monospace,monospace" font-size="${fsH}" font-weight="800">${mob ? "01 // BLIND R2 (48 BOARDS · 144 QUERIES)" : "01 // BLIND ROUND 2 (48 UNSEEN BOARDS · 144 QUERIES · 0 REGRESSIONS)"}</text>
+        <text x="${pad}" y="${mob ? 54 : 52}" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${fsL}" font-weight="800">JEV --mode rank (0 FA)</text>
+        <text x="${W - pad}" y="${mob ? 54 : 52}" text-anchor="end" fill="#d6ff2a" font-family="ui-monospace,monospace" font-size="${fsV}" font-weight="800">47/48 (97.9%)</text>
+        <rect x="${pad}" y="${mob ? 62 : 60}" width="${bw}" height="16" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="${mob ? 62 : 60}" width="${(bw * 47 / 48).toFixed(1)}" height="16" rx="2" fill="url(#pf-g1)"/>
 
-        <text x="16" y="98" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="11.5" font-weight="700">LOCAL TOP-3 + STROKE</text>
-        <text x="624" y="98" text-anchor="end" fill="#f59e0b" font-family="ui-monospace,monospace" font-size="12" font-weight="700">31/48 (64.6%)</text>
-        <rect x="16" y="106" width="608" height="13" rx="2" fill="#13192b"/>
-        <rect x="16" y="106" width="393" height="13" rx="2" fill="#64748b"/>
+        <text x="${pad}" y="${mob ? 106 : 98}" fill="#cbd5e1" font-family="ui-monospace,monospace" font-size="${fsL}" font-weight="700">LOCAL TOP-3 + STROKE</text>
+        <text x="${W - pad}" y="${mob ? 106 : 98}" text-anchor="end" fill="#f59e0b" font-family="ui-monospace,monospace" font-size="${fsV}" font-weight="700">31/48 (64.6%)</text>
+        <rect x="${pad}" y="${mob ? 114 : 106}" width="${bw}" height="14" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="${mob ? 114 : 106}" width="${(bw * 31 / 48).toFixed(1)}" height="14" rx="2" fill="#64748b"/>
 
-        <text x="16" y="140" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11.5" font-weight="700">WIDE NCC CUTOFF (3 FA)</text>
-        <text x="624" y="140" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="12" font-weight="700">26/48 (54.2%)</text>
-        <rect x="16" y="148" width="608" height="13" rx="2" fill="#13192b"/>
-        <rect x="16" y="148" width="329" height="13" rx="2" fill="#ff1e8a" fill-opacity="0.72"/>
+        <text x="${pad}" y="${mob ? 156 : 140}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="${fsL}" font-weight="700">WIDE NCC CUTOFF (3 FA)</text>
+        <text x="${W - pad}" y="${mob ? 156 : 140}" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="${fsV}" font-weight="700">26/48 (54.2%)</text>
+        <rect x="${pad}" y="${mob ? 164 : 148}" width="${bw}" height="14" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="${mob ? 164 : 148}" width="${(bw * 26 / 48).toFixed(1)}" height="14" rx="2" fill="#ff1e8a" fill-opacity="0.72"/>
       `;
       scoresEl.innerHTML = `
         <div class="two-copy-box is-win">
@@ -3663,22 +3842,22 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
       pillEl.className = "pill pill-rose";
       pillEl.textContent = "example/absent.json · 472.6 ms · exit 2";
       svg.innerHTML = `
-        <rect x="0" y="0" width="640" height="176" fill="#05060a"/>
-        <text x="16" y="24" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="11.5" font-weight="800">02 // DECOY VETO (TARGET ERASED · 1,485 PROPOSALS · 4x 2x2 GRIDS)</text>
-        <text x="16" y="54" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="12" font-weight="700">FORCED box+choice VOTES [1, 6, 1, 0]</text>
-        <text x="624" y="54" text-anchor="end" fill="#f59e0b" font-family="ui-monospace,monospace" font-size="12" font-weight="800">6/8 DECOY HALLUCINATION</text>
-        <rect x="16" y="62" width="608" height="16" rx="2" fill="#13192b"/>
-        <rect x="16" y="62" width="456" height="16" rx="2" fill="#f59e0b"/>
+        <rect x="0" y="0" width="${W}" height="${H}" fill="#05060a"/>
+        <text x="${pad}" y="22" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="${fsH}" font-weight="800">${mob ? "02 // DECOY VETO (TARGET ERASED)" : "02 // DECOY VETO (TARGET ERASED · 1,485 PROPOSALS · 4x 2x2 GRIDS)"}</text>
+        <text x="${pad}" y="54" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="${fsL}" font-weight="700">${mob ? "FORCED VOTES [1,6,1,0]" : "FORCED box+choice VOTES [1, 6, 1, 0]"}</text>
+        <text x="${W - pad}" y="54" text-anchor="end" fill="#f59e0b" font-family="ui-monospace,monospace" font-size="${fsL}" font-weight="800">6/8 DECOY</text>
+        <rect x="${pad}" y="62" width="${bw}" height="16" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="62" width="${(bw * 0.75).toFixed(1)}" height="16" rx="2" fill="#f59e0b"/>
 
-        <text x="16" y="108" fill="#ffffff" font-family="ui-monospace,monospace" font-size="12" font-weight="800">COMPANION noul (median)</text>
-        <text x="624" y="108" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="13" font-weight="800">0.11 &le; 0.50 &rarr; VETO</text>
-        <rect x="16" y="116" width="608" height="16" rx="2" fill="#13192b"/>
-        <rect x="16" y="116" width="67" height="16" rx="2" fill="#ff1e8a"/>
-        <line x1="320" y1="106" x2="320" y2="142" stroke="#ffffff" stroke-width="2" stroke-dasharray="4,3"/>
-        <text x="326" y="140" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.5">0.50 gate</text>
+        <text x="${pad}" y="${mob ? 110 : 108}" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${fsL}" font-weight="800">COMPANION noul</text>
+        <text x="${W - pad}" y="${mob ? 110 : 108}" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="${fsV}" font-weight="800">0.11 &le; 0.50 &rarr; VETO</text>
+        <rect x="${pad}" y="${mob ? 118 : 116}" width="${bw}" height="16" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="${mob ? 118 : 116}" width="${(bw * 0.11).toFixed(1)}" height="16" rx="2" fill="#ff1e8a"/>
+        <line x1="${(pad + bw * 0.5).toFixed(1)}" y1="${mob ? 110 : 106}" x2="${(pad + bw * 0.5).toFixed(1)}" y2="${mob ? 144 : 142}" stroke="#ffffff" stroke-width="2" stroke-dasharray="4,3"/>
+        <text x="${(pad + bw * 0.5 + 6).toFixed(1)}" y="${mob ? 143 : 140}" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="10.5">0.50 gate</text>
 
-        <rect x="16" y="148" width="608" height="20" rx="2" fill="rgba(255,30,138,0.14)" stroke="#ff1e8a"/>
-        <text x="320" y="162" text-anchor="middle" fill="#ffffff" font-family="ui-monospace,monospace" font-size="11" font-weight="800">VETO: NO MATCH (exit 2) · box_xywh: null · 6/8 forced decoy votes overruled</text>
+        <rect x="${pad}" y="${mob ? 156 : 148}" width="${bw}" height="24" rx="2" fill="rgba(255,30,138,0.14)" stroke="#ff1e8a"/>
+        <text x="${(W / 2).toFixed(1)}" y="${mob ? 172 : 163}" text-anchor="middle" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${mob ? 10 : 11}" font-weight="800">${mob ? "VETO: NO MATCH (exit 2) · 6/8 decoy blocked" : "VETO: NO MATCH (exit 2) · box_xywh: null · 6/8 forced decoy votes overruled"}</text>
       `;
       scoresEl.innerHTML = `
         <div class="two-copy-box is-tie">
@@ -3694,7 +3873,7 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
           <div class="mono" style="color:var(--muted); margin-top:2px;">4 calls &middot; 472.6 ms &middot; returns null (exit 2)</div>
         </div>
       `;
-    } else {
+    } else if (proofMode === "mask") {
       pillEl.className = "pill pill-cyan";
       pillEl.textContent = "example/pure.json · Zero-CV Causal Mask";
       svg.innerHTML = `
@@ -3703,20 +3882,20 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
             <stop offset="0%" stop-color="#ff1e8a"/><stop offset="100%" stop-color="#00f0ff"/>
           </linearGradient>
         </defs>
-        <rect x="0" y="0" width="640" height="176" fill="#05060a"/>
-        <text x="16" y="24" fill="#00f0ff" font-family="ui-monospace,monospace" font-size="11.5" font-weight="800">03 // CAUSAL MASK DELETION (ZERO-CV --mode pure · 20x26 PREDICTED BOX)</text>
-        <text x="16" y="54" fill="#ffffff" font-family="ui-monospace,monospace" font-size="12" font-weight="800">SHOW PREDICTED BOX (unmasked crop)</text>
-        <text x="624" y="54" text-anchor="end" fill="#00f0ff" font-family="ui-monospace,monospace" font-size="13" font-weight="800">noul 0.85</text>
-        <rect x="16" y="62" width="608" height="16" rx="2" fill="#13192b"/>
-        <rect x="16" y="62" width="517" height="16" rx="2" fill="url(#pf-g3)"/>
+        <rect x="0" y="0" width="${W}" height="${H}" fill="#05060a"/>
+        <text x="${pad}" y="22" fill="#00f0ff" font-family="ui-monospace,monospace" font-size="${fsH}" font-weight="800">${mob ? "03 // CAUSAL MASK (--mode pure)" : "03 // CAUSAL MASK DELETION (ZERO-CV --mode pure · 20x26 PREDICTED BOX)"}</text>
+        <text x="${pad}" y="54" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${fsL}" font-weight="800">${mob ? "SHOW BOX (unmasked)" : "SHOW PREDICTED BOX (unmasked crop)"}</text>
+        <text x="${W - pad}" y="54" text-anchor="end" fill="#00f0ff" font-family="ui-monospace,monospace" font-size="${fsV}" font-weight="800">noul 0.85</text>
+        <rect x="${pad}" y="62" width="${bw}" height="16" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="62" width="${(bw * 0.85).toFixed(1)}" height="16" rx="2" fill="url(#pf-g3)"/>
 
-        <text x="16" y="108" fill="#ffffff" font-family="ui-monospace,monospace" font-size="12" font-weight="800">MASK ONLY 20x26 BOX (counterfactual)</text>
-        <text x="624" y="108" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="13" font-weight="800">noul 0.04 (&Delta; -0.81)</text>
-        <rect x="16" y="116" width="608" height="16" rx="2" fill="#13192b"/>
-        <rect x="16" y="116" width="25" height="16" rx="2" fill="#ff1e8a"/>
+        <text x="${pad}" y="${mob ? 110 : 108}" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${fsL}" font-weight="800">${mob ? "ERASE 20x26 BOX" : "MASK ONLY 20x26 BOX (counterfactual)"}</text>
+        <text x="${W - pad}" y="${mob ? 110 : 108}" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="${fsV}" font-weight="800">noul 0.04 (&Delta; -0.81)</text>
+        <rect x="${pad}" y="${mob ? 118 : 116}" width="${bw}" height="16" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="${mob ? 118 : 116}" width="${(bw * 0.04).toFixed(1)}" height="16" rx="2" fill="#ff1e8a"/>
 
-        <rect x="16" y="148" width="608" height="20" rx="2" fill="rgba(0,240,255,0.10)" stroke="#00f0ff"/>
-        <text x="320" y="162" text-anchor="middle" fill="#ffffff" font-family="ui-monospace,monospace" font-size="11" font-weight="800">CAUSAL LOCK CONFIRMED · 5/5 other clusters rejected (0.07–0.16) · IoU 0.546–0.686</text>
+        <rect x="${pad}" y="${mob ? 156 : 148}" width="${bw}" height="24" rx="2" fill="rgba(0,240,255,0.10)" stroke="#00f0ff"/>
+        <text x="${(W / 2).toFixed(1)}" y="${mob ? 172 : 163}" text-anchor="middle" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${mob ? 10 : 11}" font-weight="800">${mob ? "CAUSAL LOCK · 5/5 rivals rejected (0.07–0.16)" : "CAUSAL LOCK CONFIRMED · 5/5 other clusters rejected (0.07–0.16) · IoU 0.546–0.686"}</text>
       `;
       scoresEl.innerHTML = `
         <div class="two-copy-box is-win">
@@ -3730,6 +3909,47 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
             <span>Zero-CV Baseline</span><span class="mono" style="color:var(--text);">1,083.6 ms med</span>
           </div>
           <div class="mono" style="color:var(--muted); margin-top:2px;">13 reqs / 2 waves &middot; 31,819 tok &middot; $0.001336</div>
+        </div>
+      `;
+    } else if (proofMode === "find") {
+      pillEl.className = "pill pill-emerald";
+      pillEl.textContent = "Live --find · No Reference Image";
+      svg.innerHTML = `
+        <defs>
+          <linearGradient id="pf-g4" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#00f0ff"/><stop offset="100%" stop-color="#ccff00"/>
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="${W}" height="${H}" fill="#05060a"/>
+        <text x="${pad}" y="22" fill="#ccff00" font-family="ui-monospace,monospace" font-size="${fsH}" font-weight="800">${mob ? "04 // PLAIN-ENGLISH --find (NO REF)" : "04 // PLAIN-ENGLISH --find (ZERO REFERENCE IMAGE · CAUSAL ERASE GATE)"}</text>
+
+        <text x="${pad}" y="${mob ? 54 : 52}" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${mob ? 10.6 : 11.5}" font-weight="800">${mob ? "HERO TEXT-ONLY (IoU 0.77)" : "HERO LOGO BY TEXT ONLY (GT IoU 0.7692 · 734.2 ms)"}</text>
+        <text x="${W - pad}" y="${mob ? 54 : 52}" text-anchor="end" fill="#ccff00" font-family="ui-monospace,monospace" font-size="${mob ? 11 : 12}" font-weight="800">0.89 &rarr; 0.07 LOCK</text>
+        <rect x="${pad}" y="${mob ? 62 : 60}" width="${bw}" height="14" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="${mob ? 62 : 60}" width="${(bw * 0.89).toFixed(1)}" height="14" rx="2" fill="url(#pf-g4)"/>
+
+        <text x="${pad}" y="${mob ? 104 : 96}" fill="#ffffff" font-family="ui-monospace,monospace" font-size="${mob ? 10.6 : 11.5}" font-weight="800">${mob ? "120+ CROWD WALDO (543ms)" : '120+ CROWD WALDO ("red-white striped shirt + beanie")'}</text>
+        <text x="${W - pad}" y="${mob ? 104 : 96}" text-anchor="end" fill="#00f0ff" font-family="ui-monospace,monospace" font-size="${mob ? 11 : 12}" font-weight="800">0.75 &rarr; 0.06</text>
+        <rect x="${pad}" y="${mob ? 112 : 104}" width="${bw}" height="14" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="${mob ? 112 : 104}" width="${(bw * 0.75).toFixed(1)}" height="14" rx="2" fill="#00f0ff"/>
+
+        <text x="${pad}" y="${mob ? 154 : 140}" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="${mob ? 10.6 : 11.5}" font-weight="700">${mob ? "ABSENT BUS CONTROL" : "ABSENT YELLOW SCHOOL BUS CONTROL (409.0 ms)"}</text>
+        <text x="${W - pad}" y="${mob ? 154 : 140}" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="${mob ? 11 : 12}" font-weight="800">0.07 &rarr; exit 2</text>
+        <rect x="${pad}" y="${mob ? 162 : 148}" width="${bw}" height="14" rx="2" fill="#13192b"/>
+        <rect x="${pad}" y="${mob ? 162 : 148}" width="${(bw * 0.07).toFixed(1)}" height="14" rx="2" fill="#ff1e8a"/>
+      `;
+      scoresEl.innerHTML = `
+        <div class="two-copy-box is-win">
+          <div style="display:flex; justify-content:space-between; font-weight:700; color:#f8fafc;">
+            <span>Waldo Plaza Lock</span><span class="mono" style="color:var(--lime);">542.9 ms</span>
+          </div>
+          <div class="mono" style="color:var(--muted); margin-top:2px;">[906, 481, 40, 76] &middot; 22,759 tok &middot; $0.000956</div>
+        </div>
+        <div class="two-copy-box">
+          <div style="display:flex; justify-content:space-between; font-weight:700; color:#f8fafc;">
+            <span>Absent Control + 4K/8K</span><span class="mono" style="color:var(--rose);">0.07 &rarr; exit 2</span>
+          </div>
+          <div class="mono" style="color:var(--muted); margin-top:2px;">1:1 native tiles (&le;36) &middot; 13,476 tok &middot; $0.000566</div>
         </div>
       `;
     }
@@ -3750,6 +3970,17 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
       if (bar) bar.scrollIntoView({ behavior: "smooth", block: "start" });
     });
   }
+
+  let resizeTick = null;
+  window.addEventListener("resize", () => {
+    if (resizeTick) clearTimeout(resizeTick);
+    resizeTick = setTimeout(() => {
+      renderProofHero();
+      renderSuitesChart();
+      renderWaterfall();
+      renderPackingLab();
+    }, 120);
+  });
 
   /* --------------------------------------------------------------------------
    * BOOTSTRAP ALL 4 TABS + HERO PERCEPTUAL PROOF
