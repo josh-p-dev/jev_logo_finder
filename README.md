@@ -12,14 +12,16 @@
 
 Find a tiny `21 × 30 px` logo in a crowded `1,671 × 941 px` board — with zero-hallucination abstention and natural-language visual-context filtering — in **one `POST /v1/systemone` request (on clear matches and ranked pools)** powered by [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images). Local code proposes boxes and verifies stroke geometry; **Jev supplies the perceptual, visual-context, and presence judgments classical CV cannot compute.**
 
-**[Watch the Film](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
+**[Interactive Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
-  <img src="assets/readme/live-demo.gif" alt="4-step animated hunt on the 1671x941 puzzle: local scan (1,486 to 12), 1 shared-state Jev call, 77% vs 6% target lock, and 11% decoy veto" width="680">
+  <a href="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
+    <img src="assets/readme/live-demo.gif" alt="4-step animated hunt on the 1671x941 puzzle: local scan (1,486 to 12), 1 shared-state Jev call, 77% vs 6% target lock, and 11% decoy veto" width="100%">
+  </a>
 </p>
 
 <p align="center">
-  <em>Real 4-step animated run recorded from our live receipts: fast local shortlist → 1 shared-state Jev call → 77% vs 6% target lock → 11% clean NO MATCH veto.</em>
+  <em>4-step animated run recorded from our live receipts: fast local shortlist → 1 shared-state Jev call → 77% vs 6% target lock → 11% clean NO MATCH veto (click to open the interactive walkthrough).</em>
 </p>
 
 <p align="center"><img src="assets/readme/divider-rail.svg" alt="" width="100%"></p>
@@ -62,7 +64,7 @@ $$(T - 1)\,V_{\text{ref}} < T(Q - 1)\,V_p$$
 
 Every live run exports a self-contained offline receipt: step through every search stage and toggle **`show` vs `hide`** with [`replay.py`](replay.py) (`replay.html`), or render the 4-grid balanced vote proof sheet with [`proof.py`](proof.py) (`proof.png`).
 
-**[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)** · **[60 fps Film Release (Latest)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1)** · **[Round 1 release](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1)** · [Round 2 release (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1) · [Blind exam protocol](blind_exam/README.md) · [Experiment log](RESEARCH.md) · [ECOC screening](docs/ecoc-screening.md) · [PR integrity gate](docs/jev-pr-gate.md) · [Metacognitive Jev](docs/metacognitive-jev.md) · [Jev 1.14 guide](docs/jev/README.md) · [CI quality gates](docs/quality-gates.md) · [Review history](https://github.com/josh-p-dev/jev_logo_finder/pulls?q=is%3Apr+is%3Aclosed)
+**[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)** · **[Walkthrough Release (Latest)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1)** · **[Round 1 release](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1)** · [Round 2 release (frozen Round 2 solver)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1) · [Blind exam protocol](blind_exam/README.md) · [Experiment log](RESEARCH.md) · [ECOC screening](docs/ecoc-screening.md) · [PR integrity gate](docs/jev-pr-gate.md) · [Metacognitive Jev](docs/metacognitive-jev.md) · [Jev 1.14 guide](docs/jev/README.md) · [CI quality gates](docs/quality-gates.md) · [Review history](https://github.com/josh-p-dev/jev_logo_finder/pulls?q=is%3Apr+is%3Aclosed)
 
 <p align="center"><img src="assets/readme/divider-rail.svg" alt="" width="100%"></p>
 
