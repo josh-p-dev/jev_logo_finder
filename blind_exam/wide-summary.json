@@ -1,0 +1,44 @@
+{
+  "all": {
+    "hit": 76,
+    "wrong_location": 1,
+    "abstained_present": 19,
+    "false_alarm": 2,
+    "correct_rejection": 46,
+    "error": 0,
+    "boards": 48,
+    "clean_boards": 29,
+    "present": 96,
+    "absent": 48,
+    "present_in_pool": 96,
+    "present_ranked_first": 77
+  },
+  "Orchard": {
+    "hit": 34,
+    "wrong_location": 0,
+    "abstained_present": 14,
+    "false_alarm": 0,
+    "correct_rejection": 24,
+    "error": 0,
+    "boards": 24,
+    "clean_boards": 12,
+    "present": 48,
+    "absent": 24,
+    "present_in_pool": 48,
+    "present_ranked_first": 34
+  },
+  "Radial": {
+    "hit": 42,
+    "wrong_location": 1,
+    "abstained_present": 5,
+    "false_alarm": 2,
+    "correct_rejection": 22,
+    "error": 0,
+    "boards": 24,
+    "clean_boards": 17,
+    "present": 48,
+    "absent": 24,
+    "present_in_pool": 48,
+    "present_ranked_first": 43
+  }
+}

@@ -1,1 +1,2 @@
 benchmarks/*.json text eol=lf
+blind_exam/* text eol=lf
