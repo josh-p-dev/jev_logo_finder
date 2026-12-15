@@ -42,6 +42,7 @@ __all__ = [
     "crop",
     "decide",
     "find",
+    "find_anything",
     "fit",
     "foreground",
     "grid_of",
@@ -303,9 +304,45 @@ def validate_options(
     *,
     offline,
     where=None,
+    find_query=None,
+    has_reference=True,
     any_angle=False,
     compress="none",
 ):
+    if find_query is not None:
+        if (
+            not isinstance(find_query, str)
+            or not find_query.strip()
+            or len(find_query) > 256
+        ):
+            raise ValueError(
+                "--find requires a target description of 1 to 256 characters"
+            )
+        if has_reference:
+            raise ValueError(
+                "Cannot combine a reference image with --find; omit the reference image for reference-free search"
+            )
+        if offline:
+            raise ValueError(
+                "--find requires live Jev inference and cannot run with --offline"
+            )
+        if mode not in ("hybrid", "pure", "find"):
+            raise ValueError(
+                "--find cannot be combined with --mode auto or --mode rank"
+            )
+        if where is not None:
+            raise ValueError("Cannot combine --find with --where")
+        if screen is not None or quarter_turns or any_angle:
+            raise ValueError("--find has no local screen or template rotation")
+        if compress not in COMPRESS_MODES:
+            raise ValueError(f"Choose compress from {COMPRESS_MODES}")
+        return 4
+    if mode == "find":
+        raise ValueError("--mode find requires --find '<target description>'")
+    if not has_reference:
+        raise ValueError(
+            "Provide a reference image path or --find '<target description>'"
+        )
     if screen is None:
         screen = ranking.POOL if mode == "rank" else 4
     if mode not in ("hybrid", "auto", "pure", "rank") or not 4 <= screen <= 16:
@@ -329,12 +366,13 @@ def validate_options(
 
 def find(
     board,
-    reference,
+    reference=None,
     key=None,
     *,
     mode="hybrid",
     screen=None,
     where=None,
+    find_query=None,
     quarter_turns=False,
     any_angle=False,
     compress="none",
@@ -345,13 +383,18 @@ def find(
         quarter_turns,
         offline=not key,
         where=where,
+        find_query=find_query,
+        has_reference=reference is not None,
         any_angle=any_angle,
         compress=compress,
     )
+    effective_mode = "find" if find_query is not None else mode
     start = perf_counter()
     client = Jev(key, compress=compress) if key else None
     try:
-        if mode == "pure":
+        if effective_mode == "find":
+            result = pyramid.search_query(client, board, find_query.strip())
+        elif effective_mode == "pure":
             result = pyramid.search(client, board, reference)
         else:
             result = hybrid(
@@ -360,13 +403,13 @@ def find(
                 client,
                 screen,
                 quarter_turns,
-                adaptive=mode == "auto" and screen == 4,
-                rank=mode == "rank",
+                adaptive=effective_mode == "auto" and screen == 4,
+                rank=effective_mode == "rank",
                 where=where,
                 any_angle=any_angle,
             )
             if (
-                mode == "auto"
+                effective_mode == "auto"
                 and not result["box_xywh"]
                 and result.get("decision") != "no_screen_support"
             ):
@@ -383,7 +426,7 @@ def find(
         if client is not None:
             client.close()
     result.update(
-        requested_mode=mode,
+        requested_mode=effective_mode,
         size_wh=list(board.shape[1::-1]),
         search_ms=round((perf_counter() - start) * 1000, 1),
     )
@@ -391,6 +434,11 @@ def find(
         x, y, w, h = result["box_xywh"]
         result["center_xy"] = [x + w // 2, y + h // 2]
     return result
+
+
+def find_anything(board, query, key, *, compress="none"):
+    """Reference-free plain-English visual search (no target image required)."""
+    return find(board, None, key, mode="find", find_query=query, compress=compress)
 
 
 def read_key(path):
@@ -448,12 +496,26 @@ def save_result(out, board, result, *, html=None):
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", type=Path)
-    parser.add_argument("reference", type=Path)
+    parser.add_argument(
+        "reference",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="Reference target image (omit when using --find)",
+    )
+    parser.add_argument(
+        "--find",
+        dest="find_query",
+        help=(
+            "Reference-free plain-English target description (no target image required), "
+            "e.g. 'Waldo in a red-and-white striped shirt'"
+        ),
+    )
     parser.add_argument(
         "--mode",
-        choices=("hybrid", "pure", "auto", "rank"),
+        choices=("hybrid", "pure", "auto", "rank", "find"),
         default="hybrid",
-        help="Balanced grids, Jev-only search, adaptive fallback or single-request ranking",
+        help="Balanced grids, Jev-only search, adaptive fallback, single-request ranking, or reference-free --find",
     )
     parser.add_argument(
         "--where",
@@ -512,20 +574,24 @@ def main(argv=None):
             args.quarter_turns,
             offline=args.offline,
             where=args.where,
+            find_query=args.find_query,
+            has_reference=args.reference is not None,
             any_angle=args.any_angle,
             compress=args.compress,
         )
         key = None if args.offline else read_key(args.key_file)
         board = read_image(args.board)
+        ref_image = read_image(args.reference) if args.reference is not None else None
         result = find(
             board,
-            read_image(args.reference),
+            ref_image,
             key,
             quarter_turns=args.quarter_turns,
             any_angle=args.any_angle,
             mode=args.mode,
             screen=args.screen,
             where=args.where,
+            find_query=args.find_query,
             compress=args.compress,
         )
         html = None
@@ -552,6 +618,7 @@ def main(argv=None):
                         "calls",
                         "levels",
                         "regions",
+                        "refinements",
                         "checks",
                         "fallback_from",
                         "screen",

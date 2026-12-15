@@ -10,6 +10,11 @@ from jev import encode
 
 REF = "img-reference"
 MAX_TILES = 12
+MIN_COARSE_SCORE = 0.2
+CAUSAL_MIN_SHOW = 0.5
+CAUSAL_MAX_HIDE = 0.5
+CAUSAL_MIN_DROP = 0.25
+NEUTRAL_MASK_VALUE = 128
 
 
 def iou(a, b):
@@ -294,5 +299,266 @@ def search(client, board, reference):
         "waves": waves,
         "levels": levels,
         "regions": regions,
+        "checks": checks,
+    }
+
+
+def frontier_query(client, board, query):
+    """Prune a coarse overlapping pyramid for reference-free natural-language search."""
+    h, w = board.shape[:2]
+    beam = [((0, 0, w, h), 1.0)]
+    levels = []
+    while True:
+        for side in (384, 520, 672):
+            tiles = [b for region, _ in beam for b in split(region, side)]
+            if len(tiles) <= MAX_TILES:
+                return tiles, levels
+        nodes = []
+        for (x, y, a, b), prior in beam:
+            for left, width in spans(a, 2 if a > 672 else 1):
+                for top, height in spans(b, 2 if b > 672 else 1):
+                    nodes.append(((x + left, y + top, width, height), prior))
+        questions, images = {}, {}
+        for i, (region, _) in enumerate(nodes):
+            tag = f"img-region-{i}"
+            images[tag], _ = frame(cut(board, region), 672, jpeg=True)
+            questions[str(i)] = {
+                "type": "noul",
+                "instructions": (
+                    f"Could `target` appear anywhere inside {tag}? "
+                    "Answer yes even if the subject is small, partially occluded, or stylized."
+                ),
+            }
+        ans = client.ask({"target": query}, questions, images)["answers"]
+        beam = [
+            (b, prior * max(0.001, ans[str(i)]["noul"]))
+            for i, (b, prior) in enumerate(nodes)
+        ]
+        levels.append(
+            [
+                {"box_xywh": list(b), "score": ans[str(i)]["noul"]}
+                for i, (b, _) in enumerate(nodes)
+            ]
+        )
+        beam = sorted(beam, key=lambda p: -p[1])[:2]
+
+
+def locate_query(client, board, query, region):
+    """Score one overlapping tile for presence (Noul) and coarse location (Box)."""
+    image, trans = frame(
+        cut(board, region),
+        min(1568, max(560, round(1.5 * max(region[2:])))),
+        jpeg=True,
+    )
+    questions = {
+        "locate": {
+            "type": "box",
+            "instructions": "Tightly bound `target` inside `tile`.",
+        },
+        "present": {
+            "type": "noul",
+            "instructions": "Is `target` clearly visible anywhere inside `tile`?",
+            "criteria": {
+                "true": "A clear visual match for `target` appears inside `tile`.",
+                "false": "Only unrelated people, objects, symbols, or background appear in `tile`.",
+            },
+        },
+    }
+    ans = client.ask(
+        {"target": query, "tile": "img-tile"},
+        questions,
+        {"img-tile": image},
+    )["answers"]
+    prop = unmap(ans["locate"]["box"], trans, region)
+    return {
+        "box_xywh": list(region),
+        "score": ans["present"]["noul"],
+        "confidence": ans["locate"].get("confidence"),
+        "proposal": list(prop) if prop is not None else None,
+    }
+
+
+def refine_query(client, board, query, candidates):
+    """Wave 2: zoom into padded windows around top-K coarse boxes in one single request."""
+    questions, images, entries = {}, {}, []
+    for i, (box, support) in enumerate(candidates):
+        region = zoom(box, board.shape, 3.0)
+        tag = f"img-zoom-{i}"
+        images[tag], trans = frame(cut(board, region), 560, jpeg=True)
+        questions[f"present{i}"] = {
+            "type": "noul",
+            "instructions": {
+                "question": "Is `target` clearly visible inside `crop`?",
+                "crop": tag,
+            },
+            "criteria": {
+                "true": "The requested `target` is clearly visible inside `crop`.",
+                "false": "The requested `target` is absent from `crop` or only a weak lookalike appears.",
+            },
+        }
+        questions[f"box{i}"] = {
+            "type": "box",
+            "instructions": {
+                "task": "Tightly bound `target` inside `crop`.",
+                "crop": tag,
+            },
+        }
+        entries.append(
+            {
+                "box_xywh": list(region),
+                "coarse": list(box),
+                "support": support,
+                "transform": trans,
+            }
+        )
+    ans = client.ask({"target": query}, questions, images)["answers"]
+    refined = []
+    for i, entry in enumerate(entries):
+        trans = entry.pop("transform")
+        prop = unmap(ans[f"box{i}"]["box"], trans, tuple(entry["box_xywh"]))
+        entry.update(
+            score=ans[f"present{i}"]["noul"],
+            confidence=ans[f"box{i}"].get("confidence"),
+            proposal=list(prop) if prop is not None else None,
+        )
+        refined.append(entry)
+    return refined
+
+
+def verify_query(client, board, query, candidates):
+    """Wave 3: causal show-vs-hide masked deletion verification in one single request."""
+    questions, images, checks = {}, {}, []
+    for i, (box, support) in enumerate(candidates):
+        region = zoom(box, board.shape, 2.2)
+        pixels = cut(board, region)
+        name, control = f"img-view-{i}", f"img-hide-{i}"
+        images[name], trans = frame(pixels, 448, jpeg=True)
+        masked = pixels.copy()
+        x, y, w, h = box
+        left, top = x - region[0], y - region[1]
+        masked[top : top + h, left : left + w] = NEUTRAL_MASK_VALUE
+        images[control], _ = frame(masked, 448, jpeg=True)
+        for kind, tag in (("show", name), ("hide", control)):
+            questions[f"{kind}{i}"] = {
+                "type": "noul",
+                "instructions": {
+                    "question": "Is `target` clearly visible in `closeup`?",
+                    "closeup": tag,
+                },
+                "criteria": {
+                    "true": "The requested `target` is clearly visible and recognizable in `closeup`.",
+                    "false": "The requested `target` is missing, erased, masked out, or not present in `closeup`.",
+                },
+            }
+        questions[f"box{i}"] = {
+            "type": "box",
+            "instructions": {
+                "task": "Tightly bound `target` inside `closeup`.",
+                "closeup": name,
+            },
+        }
+        checks.append(
+            {
+                "box_xywh": list(region),
+                "coarse": list(box),
+                "support": support,
+                "transform": trans,
+            }
+        )
+    answers = client.ask({"target": query}, questions, images)["answers"]
+    for i, c in enumerate(checks):
+        trans = c.pop("transform")
+        box = unmap(answers[f"box{i}"]["box"], trans, tuple(c["box_xywh"]))
+        score = answers[f"show{i}"]["noul"]
+        hidden = answers[f"hide{i}"]["noul"]
+        drop = score - hidden
+        agreement = iou(box, tuple(c["coarse"])) if box else 0.0
+        accepted = (
+            score > CAUSAL_MIN_SHOW
+            and hidden <= CAUSAL_MAX_HIDE
+            and drop >= CAUSAL_MIN_DROP
+            and agreement >= 0.2
+        )
+        c.update(
+            proposal=list(box) if box is not None else None,
+            score=score,
+            hidden=hidden,
+            causal_drop=round(drop, 4),
+            overlap=agreement,
+            accepted=accepted,
+        )
+        if accepted:
+            c["estimate"] = list(midpoint(tuple(c["coarse"]), box, board.shape))
+    return checks
+
+
+def search_query(client, board, query):
+    """Reference-free hierarchical beam search + zoom-refine + causal deletion verification."""
+    tiles, levels = frontier_query(client, board, query)
+    with ThreadPoolExecutor(len(tiles)) as pool:
+        regions = list(
+            pool.map(lambda region: locate_query(client, board, query, region), tiles)
+        )
+    waves = len(levels) + 1
+    peak_coarse = max((r["score"] for r in regions), default=0.0)
+    if peak_coarse < MIN_COARSE_SCORE:
+        return {
+            "mode": "find",
+            "find_query": query,
+            "status": "uncertain",
+            "decision": "no_coarse_match",
+            "box_xywh": None,
+            "presence": None,
+            "causal_drop": None,
+            "peak_visible": peak_coarse,
+            "waves": waves,
+            "levels": levels,
+            "regions": regions,
+            "refinements": [],
+            "checks": [],
+        }
+
+    coarse_beam = list(cluster(regions))[:4]
+    refinements = refine_query(client, board, query, coarse_beam) if coarse_beam else []
+    if refinements:
+        waves += 1
+
+    verify_pool = list(
+        cluster([r for r in refinements if r["score"] >= MIN_COARSE_SCORE])
+    )[:4]
+    if not verify_pool and coarse_beam:
+        verify_pool = coarse_beam[:2]
+    checks = verify_query(client, board, query, verify_pool) if verify_pool else []
+    if checks:
+        waves += 1
+
+    hits = [c for c in checks if c["accepted"]]
+    hits.sort(key=lambda c: c["score"] - c["hidden"], reverse=True)
+    unique = bool(hits) and all(
+        iou(tuple(c["proposal"]), tuple(hits[0]["proposal"])) > 0.3 for c in hits[1:]
+    )
+    box = hits[0]["estimate"] if unique else None
+    peak_visible = max((c["score"] for c in checks), default=peak_coarse)
+    if box is not None:
+        decision = "causal_verified"
+    elif hits and not unique:
+        decision = "ambiguous_match"
+    elif any(c["score"] > CAUSAL_MIN_SHOW for c in checks):
+        decision = "causal_veto"
+    else:
+        decision = "no_verified_match"
+    return {
+        "mode": "find",
+        "find_query": query,
+        "status": "found" if box is not None else "uncertain",
+        "decision": decision,
+        "box_xywh": box,
+        "presence": hits[0]["score"] if unique else None,
+        "causal_drop": hits[0]["causal_drop"] if unique else None,
+        "peak_visible": peak_visible,
+        "waves": waves,
+        "levels": levels,
+        "regions": regions,
+        "refinements": refinements,
         "checks": checks,
     }
