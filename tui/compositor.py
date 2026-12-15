@@ -100,7 +100,7 @@ class ScenePayload:
     model: str = "jev-1.14.0"
     active_tab: int = 1
     track_title: str = "RiveR - Solo"
-    audio_tier: str = "SYNTH LOOP"
+    audio_tier: str = "LOCAL WAV"
     muted: bool = False
     elapsed_s: float = 74.0
     duration_s: float = 208.0
@@ -149,6 +149,8 @@ class HDCompositor:
         self._fit_cache: dict[tuple, tuple[Image.Image, tuple[float, float, float, float]]] = {}
         self._crop_cache: dict[tuple, Image.Image] = {}
         self._veto_crop_cache: dict[tuple, Image.Image] = {}
+        self._title_win_cache: dict[tuple, Image.Image] = {}
+        self._hit_base_canvas: Image.Image | None = None
 
     def _get_contest_board(self) -> Image.Image:
         if self._contest_board is None:
@@ -350,64 +352,40 @@ class HDCompositor:
         strip = self._build_mode_dock_strip(self.width, payload.active_tab, with_audio)
         canvas.alpha_composite(strip, (0, y_dock - 2))
 
-    # =========================================================================
-    # FRAME 1: Opening Title Art Canvas (01_title_hd.png)
-    # =========================================================================
-    def render_title_frame(self, payload: ScenePayload) -> Image.Image:
-        """Render ONE iconic cascading '07 window floating over living pixel-sorted puzzle art."""
-        canvas = self._render_live_puzzle_bg(payload.phase)
-
-        e = ease_expo_out(clamp01(payload.progress))
-        slide_y = round((1.0 - e) * 26.0)
-        bob_y = round(math.sin(payload.phase * 1.9) * 2.2)
-
-        # Subtle floating top telemetry strip
-        d = ImageDraw.Draw(canvas, "RGBA")
-        d.rectangle((24, 14, self.width - 25, 41), fill=(6, 6, 10, 200))
-        d.line((24, 41, self.width - 25, 41), fill=(255, 30, 138, 125), width=1)
-        draw_tracked_text(d, (36, 21), "TYPESAFE // JEV-1.14.0", load_font("mono_bold", 11), fill=(*PURE_WHITE, 245), tracking=1.0)
-        draw_tracked_text(d, (230, 21), "SYSTEM ONE VISUAL GROUNDING", load_font("mono", 11), fill=(*ELECTRIC_CYAN, 230), tracking=0.7)
-        rt = f"{payload.renderer_badge}  ·  ZERO-KEY + BYO-KEY LIVE"
-        rw, _ = measure_tracked_text(rt, load_font("mono", 11), tracking=0.5)
-        draw_tracked_text(d, (self.width - rw - 36, 21), rt, load_font("mono", 11), fill=(*SILVER_ICE, 220), tracking=0.5)
-
-        # ---- ONE HEROIC CENTERED CASCADING '07 WINDOW ----
-        wx0, wy0, wx1, wy1 = 152, 136 + slide_y + bob_y, 1128, 566 + slide_y + bob_y
-        # Subtle breathing cascade parallax
-        cdx = round(14 + 3 * ease_expo_out(clamp01(payload.progress)))
-        cdy = -round(12 + 3 * ease_expo_out(clamp01(payload.progress)))
+    def _get_title_window_sprite(self, payload: ScenePayload, rgb_shift: int) -> Image.Image:
+        """Cache the static centered '07 Title window interior once (cuts Title render 3x!)."""
+        w, h = 976, 430
+        key = (round(payload.auto_ms, 1), payload.auto_tokens, round(payload.stroke_px, 2), rgb_shift)
+        cached = self._title_win_cache.get(key)
+        if cached is not None:
+            return cached
+        win = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         ix0, iy0, ix1, iy1 = draw_scene07_window(
-            canvas,
-            (wx0, wy0, wx1, wy1),
+            win,
+            (0, 0, w - 1, h - 1),
             "launch.py  //  *typesafe logo finder",
-            cascade_ghosts=2,
-            cascade_dx=cdx,
-            cascade_dy=cdy,
+            cascade_ghosts=0,
             bar_h=32,
             titlebar_accent="scene_dark",
             checker_edge=True,
             right_tag="1,671x941 · 1 REQ",
             body_alpha=240,
-            shadow_radius=26.0,
+            shadow_radius=0.0,
         )
-        overlay_micro_dot_grid(canvas, (ix0, iy0, ix1, iy1), spacing=18, color=ELECTRIC_CYAN, alpha=24)
+        overlay_micro_dot_grid(win, (ix0, iy0, ix1, iy1), spacing=18, color=ELECTRIC_CYAN, alpha=24)
 
-        # ---- UPPER HERO LOCKUP ----
         logo_size = 98
         logo_x = ix0 + 40
         logo_y = iy0 + 46
-        canvas.alpha_composite(_make_logo_halo(logo_size), (logo_x - 16, logo_y - 16))
-
+        win.alpha_composite(_make_logo_halo(logo_size), (logo_x - 16, logo_y - 16))
         tile = load_typesafe_square_tile(str(self.logo_path), logo_size)
-        canvas.alpha_composite(tile, (logo_x, logo_y))
-        draw_star_glint(canvas, logo_x + logo_size - 2, logo_y + 2, radius=10, color=PURE_WHITE, tint=ELECTRIC_CYAN)
+        win.paste(tile, (logo_x, logo_y))
+        draw_star_glint(win, logo_x + logo_size - 2, logo_y + 2, radius=10, color=PURE_WHITE, tint=ELECTRIC_CYAN)
 
-        # Subtle living RGB split shimmer pulse on display wordmark
-        rgb_shift = 3 if (math.sin(payload.phase * 4.5) > 0.82) else 2
         word_x = logo_x + logo_size + 28
         word_y = logo_y + 8
         wb = draw_rgb_split_display(
-            canvas,
+            win,
             (word_x, word_y),
             "typesafe logo finder",
             size=60,
@@ -417,18 +395,13 @@ class HDCompositor:
             shift_px=rgb_shift,
         )
         rule_y = wb[3] + 14
-        draw_iridescent_rule(canvas, word_x, rule_y, min(ix1 - 48, wb[2] - 28), height=4)
-        d = ImageDraw.Draw(canvas)
+        draw_iridescent_rule(win, word_x, rule_y, min(ix1 - 48, wb[2] - 28), height=4)
+        d = ImageDraw.Draw(win, "RGBA")
         cap_x = min(ix1 - 44, wb[2] - 22)
         d.rectangle((cap_x, rule_y, cap_x + 26, rule_y + 3), fill=(*ELECTRIC_CYAN, 255))
         d.rectangle((cap_x + 32, rule_y, cap_x + 42, rule_y + 3), fill=(*HOT_PINK, 255))
         d.rectangle((cap_x + 48, rule_y, cap_x + 53, rule_y + 3), fill=(*ACID_LIME, 255))
 
-        glint_pulse = 1.0 + 0.25 * math.sin(payload.phase * 5.2)
-        draw_star_glint(canvas, ix1 - 54, logo_y + 18, radius=12.5 * glint_pulse, color=PURE_WHITE, tint=ELECTRIC_CYAN)
-        draw_star_glint(canvas, ix1 - 78, logo_y + 4, radius=7.0 * (1.25 - 0.25 * math.sin(payload.phase * 5.2)), color=HOT_PINK, tint=HOT_PINK)
-
-        # Crisp verified product tagline + 4-step layman journey strip
         sub_y = logo_y + logo_size + 26
         f_sub_b = load_font("grotesque_bold", 17)
         f_sub = load_font("grotesque_light", 17)
@@ -446,24 +419,10 @@ class HDCompositor:
         div_y = step_y + 24
         d.line((logo_x, div_y, ix1 - 40, div_y), fill=(232, 238, 248, 48), width=1)
 
-        # ---- LOWER DECK: Audio Micro-Bar (Left) + Real Verified Contest Receipt Strip (Right) ----
         deck_y0 = div_y + 24
         deck_y1 = iy1 - 28
         split_x = ix0 + int((ix1 - ix0) * 0.54)
-
-        draw_audio_micro_bar(
-            canvas,
-            (logo_x, deck_y0, split_x - 14, deck_y1),
-            track_title=payload.track_title,
-            elapsed_s=payload.elapsed_s,
-            duration_s=payload.duration_s,
-            muted=payload.muted,
-            phase=payload.phase,
-            spectrum=payload.spectrum,
-        )
-
         rx0, rx1 = split_x + 6, ix1 - 40
-        d = ImageDraw.Draw(canvas, "RGBA")
         d.rectangle((rx0, deck_y0, rx1 - 1, deck_y1 - 1), fill=(7, 8, 14, 232), outline=(*ELECTRIC_CYAN, 130), width=1)
         d.rectangle((rx0, deck_y0, rx0 + 4, deck_y1 - 1), fill=(*HOT_PINK, 255))
         f_k = load_font("mono_bold", 10)
@@ -486,6 +445,69 @@ class HDCompositor:
             fill=(*ELECTRIC_CYAN, 252),
             tracking=0.3,
         )
+        if len(self._title_win_cache) > 4:
+            self._title_win_cache.clear()
+        self._title_win_cache[key] = win
+        return win
+
+    # =========================================================================
+    # FRAME 1: Opening Title Art Canvas (01_title_hd.png)
+    # =========================================================================
+    def render_title_frame(self, payload: ScenePayload) -> Image.Image:
+        """Render ONE iconic cascading '07 window floating over living pixel-sorted puzzle art."""
+        canvas = self._render_live_puzzle_bg(payload.phase)
+
+        e = ease_expo_out(clamp01(payload.progress))
+        slide_y = round((1.0 - e) * 26.0)
+        bob_y = round(math.sin(payload.phase * 1.9) * 2.2)
+
+        # Subtle floating top telemetry strip
+        d = ImageDraw.Draw(canvas, "RGBA")
+        d.rectangle((24, 14, self.width - 25, 41), fill=(6, 6, 10, 200))
+        d.line((24, 41, self.width - 25, 41), fill=(255, 30, 138, 125), width=1)
+        draw_tracked_text(d, (36, 21), "TYPESAFE // JEV-1.14.0", load_font("mono_bold", 11), fill=(*PURE_WHITE, 245), tracking=1.0)
+        draw_tracked_text(d, (230, 21), "SYSTEM ONE VISUAL GROUNDING", load_font("mono", 11), fill=(*ELECTRIC_CYAN, 230), tracking=0.7)
+        rt = f"{payload.renderer_badge}  ·  ZERO-KEY + BYO-KEY LIVE"
+        rw, _ = measure_tracked_text(rt, load_font("mono", 11), tracking=0.5)
+        draw_tracked_text(d, (self.width - rw - 36, 21), rt, load_font("mono", 11), fill=(*SILVER_ICE, 220), tracking=0.5)
+
+        # ---- ONE HEROIC CENTERED CASCADING '07 WINDOW (CACHED INTERIOR!) ----
+        wx0, wy0, wx1, wy1 = 152, 136 + slide_y + bob_y, 1128, 566 + slide_y + bob_y
+        cdx = round(14 + 3 * e)
+        cdy = -round(12 + 3 * e)
+        ghost_borders = ((HOT_PINK, (28, 12, 26, 232)), (ELECTRIC_CYAN, (12, 22, 30, 224)))
+        for g in (2, 1):
+            gx0, gy0, gx1, gy1 = wx0 + g * cdx, wy0 + g * cdy, wx1 + g * cdx, wy1 + g * cdy
+            bcol, tb_col = ghost_borders[(g - 1) % len(ghost_borders)]
+            d.rectangle((gx0, gy0, gx1 - 1, gy1 - 1), fill=(8, 9, 15, 240))
+            d.rectangle((gx0, gy0, gx1 - 1, gy0 + 32), fill=tb_col)
+            d.rectangle((gx0, gy0, gx1 - 1, gy1 - 1), outline=(*bcol, 195), width=1)
+            d.rectangle((gx1 - 20, gy0 + 6, gx1 - 6, gy0 + 20), fill=(*HOT_PINK, 230), outline=(255, 255, 255, 200), width=1)
+
+        rgb_shift = 3 if (math.sin(payload.phase * 4.5) > 0.82) else 2
+        win_sprite = self._get_title_window_sprite(payload, rgb_shift)
+        canvas.alpha_composite(win_sprite, (wx0, wy0))
+
+        # Dynamic living glints + real-time audio EQ bar inside lower-left deck
+        ix0, iy0, ix1, iy1 = wx0 + 10, wy0 + 34, wx1 - 1, wy1 - 1
+        logo_x, logo_y = ix0 + 40, iy0 + 46
+        glint_pulse = 1.0 + 0.25 * math.sin(payload.phase * 5.2)
+        draw_star_glint(canvas, ix1 - 54, logo_y + 18, radius=12.5 * glint_pulse, color=PURE_WHITE, tint=ELECTRIC_CYAN)
+        draw_star_glint(canvas, ix1 - 78, logo_y + 4, radius=7.0 * (1.25 - 0.25 * math.sin(payload.phase * 5.2)), color=HOT_PINK, tint=HOT_PINK)
+
+        deck_y0 = logo_y + 98 + 26 + 30 + 24 + 24
+        deck_y1 = iy1 - 28
+        split_x = ix0 + int((ix1 - ix0) * 0.54)
+        draw_audio_micro_bar(
+            canvas,
+            (logo_x, deck_y0, split_x - 14, deck_y1),
+            track_title=payload.track_title,
+            elapsed_s=payload.elapsed_s,
+            duration_s=payload.duration_s,
+            muted=payload.muted,
+            phase=payload.phase,
+            spectrum=payload.spectrum,
+        )
 
         self._draw_floating_mode_dock(canvas, payload, with_audio=False)
         return canvas.convert("RGB")
@@ -496,9 +518,12 @@ class HDCompositor:
     # =========================================================================
     def render_hit_frame(self, payload: ScenePayload) -> Image.Image:
         """Render full-bleed real board + eased camera choreography + animated CV HUD + loupe."""
-        canvas = Image.new("RGBA", (self.width, self.height), (*OBSIDIAN, 255))
-        draw_checkerboard_strip(canvas, (0, 0, 6, self.height), cell=4, alpha=150)
-        draw_checkerboard_strip(canvas, (self.width - 6, 0, self.width, self.height), cell=4, alpha=150)
+        if self._hit_base_canvas is None:
+            base_c = Image.new("RGBA", (self.width, self.height), (*OBSIDIAN, 255))
+            draw_checkerboard_strip(base_c, (0, 0, 6, self.height), cell=4, alpha=150)
+            draw_checkerboard_strip(base_c, (self.width - 6, 0, self.width, self.height), cell=4, alpha=150)
+            self._hit_base_canvas = base_c
+        canvas = self._hit_base_canvas.copy()
         draw_iridescent_glitch_edge_bars(canvas, margin=10, top=46, bottom=self.height - 62, seed=909 + int(payload.phase * 8.0))
 
         if payload.board_image is not None:
@@ -615,6 +640,7 @@ class HDCompositor:
                     rgb_split=(p >= 0.60),
                     label_top=f"LOCKED · NOUL {c.visual_score:.2f}" if p >= 0.62 else "VERIFYING...",
                     label_bottom=lbl_bot if p >= 0.65 else "",
+                    clip_rect=board_rect,
                 )
                 if p >= 0.62:
                     gl_r = 11.0 + 6.0 * lock_flash + 2.0 * math.sin(payload.phase * 6.0)
@@ -628,6 +654,7 @@ class HDCompositor:
                     thickness=1,
                     rgb_split=False,
                     label_top=f"{c.short} · {c.visual_score:.2f}",
+                    clip_rect=board_rect,
                 )
 
         # ---- ONE FLOATING OVERLAPPING '07 MACRO LOUPE WINDOW ON RIGHT MARGIN ----

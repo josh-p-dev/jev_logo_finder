@@ -297,11 +297,8 @@ def encode_kitty(
 def _compress_sixel_blanks(raw: str) -> str:
     """Pure C-speed Sixel RLE for empty `?` runs (zero regex / zero Python callbacks)."""
     return (
-        raw.replace("?" * 128, "!128?")
-        .replace("?" * 64, "!64?")
-        .replace("?" * 32, "!32?")
+        raw.replace("?" * 64, "!64?")
         .replace("?" * 16, "!16?")
-        .replace("?" * 8, "!8?")
         .replace("?" * 4, "!4?")
     )
 
@@ -317,9 +314,9 @@ def _rle_sixel_row(codes: np.ndarray) -> str:
 def encode_sixel(
     image: Image.Image,
     *,
-    max_width: int = 448,
-    max_height: int = 252,
-    colors: int = 28,
+    max_width: int = 384,
+    max_height: int = 216,
+    colors: int = 22,
     dither: bool = False,
 ) -> str:
     """Encode an HD PIL image into a compact, vectorized RLE-compressed Sixel sequence."""
@@ -547,7 +544,7 @@ class TerminalDisplay:
         renderer: RendererKind = "auto",
         *,
         stream=None,
-        sixel_colors: int = 28,
+        sixel_colors: int = 22,
         probe_tty: bool = True,
     ) -> None:
         self.resolved: ResolvedRenderer = detect_renderer(renderer, probe_tty=probe_tty)
@@ -608,8 +605,8 @@ class TerminalDisplay:
         if self.resolved == "sixel":
             return encode_sixel(
                 image,
-                max_width=min(448, geom.pixel_width),
-                max_height=min(252, geom.pixel_height),
+                max_width=min(384, geom.pixel_width),
+                max_height=min(216, geom.pixel_height),
                 colors=self.sixel_colors,
             )
         return encode_braille(

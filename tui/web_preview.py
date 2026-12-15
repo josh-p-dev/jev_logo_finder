@@ -732,7 +732,7 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillText(isMuted ? "[M] OFF" : "[M] ON", x + w - 60, cy + 4);
   }}
 
-  function drawCvBox(x0, y0, x1, y1, col, corner, rgbSplit, topLbl, botLbl) {{
+  function drawCvBox(x0, y0, x1, y1, col, corner, rgbSplit, topLbl, botLbl, clipRect = null) {{
     const cl = Math.max(4, Math.min(corner, (x1 - x0) / 2, (y1 - y0) / 2));
     const drawBr = (ox, oy, c, lw) => {{
       ctx.strokeStyle = c; ctx.lineWidth = lw;
@@ -753,18 +753,31 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.globalAlpha = 1;
     drawBr(0, 0, col, rgbSplit ? 2 : 1.5);
 
+    const minX = clipRect ? clipRect.x + 4 : 4;
+    const maxX = clipRect ? clipRect.x + clipRect.w - 4 : W - 4;
+    const minY = clipRect ? clipRect.y + 4 : 4;
+    const maxY = clipRect ? clipRect.y + clipRect.h - 4 : H - 4;
+
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     if (topLbl) {{
       const tw = ctx.measureText(topLbl).width + 12;
-      ctx.fillStyle = "rgba(6,7,12,0.92)"; ctx.fillRect(x0, Math.max(4, y0 - 20), tw, 17);
-      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, Math.max(4, y0 - 20) + 0.5, tw - 1, 16);
-      ctx.fillStyle = col; ctx.fillText(topLbl, x0 + 6, Math.max(16, y0 - 8));
+      const lx = Math.max(minX, Math.min(maxX - tw, x0));
+      let ly = y0 - 20;
+      if (ly < minY) {{
+        // Flip cleanly inside/below box so top label NEVER overlaps the top header bar!
+        ly = (!botLbl && y1 + 21 <= maxY) ? (y1 + 4) : Math.min(maxY - 17, Math.max(minY, y0 + 4));
+      }}
+      ctx.fillStyle = "rgba(6,7,12,0.92)"; ctx.fillRect(lx, ly, tw, 17);
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(lx + 0.5, ly + 0.5, tw - 1, 16);
+      ctx.fillStyle = col; ctx.fillText(topLbl, lx + 6, ly + 12);
     }}
     if (botLbl) {{
       const tw = ctx.measureText(botLbl).width + 12;
-      ctx.fillStyle = "rgba(6,7,12,0.92)"; ctx.fillRect(x0, y1 + 4, tw, 17);
-      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, y1 + 4.5, tw - 1, 16);
-      ctx.fillStyle = "#FFFFFF"; ctx.fillText(botLbl, x0 + 6, y1 + 16);
+      const lx = Math.max(minX, Math.min(maxX - tw, x0));
+      const ly = Math.max(minY, Math.min(maxY - 17, y1 + 4));
+      ctx.fillStyle = "rgba(6,7,12,0.92)"; ctx.fillRect(lx, ly, tw, 17);
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.strokeRect(lx + 0.5, ly + 0.5, tw - 1, 16);
+      ctx.fillStyle = "#FFFFFF"; ctx.fillText(botLbl, lx + 6, ly + 12);
     }}
   }}
 
@@ -971,7 +984,11 @@ _HTML_PAGE = f"""<!doctype html>
       box, cands,
       req: scene === "exam" ? 144 : Number(src?.metrics?.requests ?? 1),
       tok,
-      ms: Number(src?.search_ms ?? 366.4),
+      ms: scene === "exam" ? null : Number(src?.search_ms ?? 366.4),
+      tailMetric: scene === "exam" ? "47/48 clean · 0 FA" : `${{Number(src?.search_ms ?? 366.4).toFixed(1)}} ms`,
+      subMeta: scene === "pure" ? "MODEL jev-1.14.0 · zero-CV causal mask"
+             : scene === "exam" ? "MODEL jev-1.14.0 · 48 unseen boards · 0 FA"
+             : `MODEL jev-1.14.0 · ${{Number(src?.proposals ?? 1486).toLocaleString()}} proposals`,
       proposals: Number(src?.proposals ?? 1486),
       img: boardImg,
     }};
@@ -999,7 +1016,8 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "#FFFFFF";
     ctx.fillText(`${{d.title}}  //  ${{d.head}}`, lockedNow ? 156 : 186, 27);
     const costStr = scene === "exam" ? "$0.020470" : `$${{(d.tok * 0.042 / 1e6).toFixed(6)}}`;
-    const rTxt = `${{d.req}} REQ · ${{d.tok.toLocaleString()}} TOK · ${{costStr}} · ${{d.ms.toFixed(1)}} ms`;
+    const tailStr = d.tailMetric || `${{Number(d.ms ?? 0).toFixed(1)}} ms`;
+    const rTxt = `${{d.req}} REQ · ${{d.tok.toLocaleString()}} TOK · ${{costStr}} · ${{tailStr}}`;
     ctx.fillStyle = "#E8EEF8"; ctx.fillText(rTxt, W - 26 - ctx.measureText(rTxt).width, 27);
     drawIridescentBar(26, 44, W - 52, 2);
 
@@ -1055,7 +1073,9 @@ _HTML_PAGE = f"""<!doctype html>
       pts.push({{ c, x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 }});
     }}
 
+    const boardClip = {{ x: vx + 1, y: vy + 1, w: vw - 2, h: vh - 2 }};
     ctx.save();
+    ctx.beginPath(); ctx.rect(boardClip.x, boardClip.y, boardClip.w, boardClip.h); ctx.clip();
     ctx.setLineDash([7, 5]);
     ctx.lineDashOffset = -t * 28;
     for (let i = 0; i < Math.min(4, pts.length); i++) {{
@@ -1065,7 +1085,7 @@ _HTML_PAGE = f"""<!doctype html>
         ctx.beginPath(); ctx.moveTo(pts[i].cx, pts[i].cy); ctx.lineTo(pts[j].cx, pts[j].cy); ctx.stroke();
       }}
     }}
-    ctx.restore();
+    ctx.setLineDash([]);
 
     let lockCtr = pts[0] || {{ cx: 650, cy: 360 }};
     for (const pt of pts) {{
@@ -1077,13 +1097,15 @@ _HTML_PAGE = f"""<!doctype html>
           pt.x0 - pad, pt.y0 - pad, pt.x1 + pad, pt.y1 + pad,
           lockedNow ? "#FFFFFF" : "#00F0FF", 16, lockedNow,
           lockedNow ? `LOCKED · ${{pct}}% (${{pt.c.score.toFixed(2)}})` : "VERIFYING...",
-          lockedNow ? (pt.c.stroke > 0 ? `STROKE ${{pt.c.stroke.toFixed(2)}} px · IoU 1.000` : "IoU 1.000") : ""
+          lockedNow ? (pt.c.stroke > 0 ? `STROKE ${{pt.c.stroke.toFixed(2)}} px · IoU 1.000` : "IoU 1.000") : "",
+          boardClip
         );
         if (lockedNow) drawStar(pt.x1 + 5, pt.y0 - 5, 11 + lockFlash * 7 + Math.sin(t * 6) * 2, "#FFFFFF");
       }} else if (pt.cx < loupeX - 60) {{
-        drawCvBox(pt.x0, pt.y0, pt.x1, pt.y1, "#00F0FF", 9, false, `${{pt.c.short}} · ${{Math.round(pt.c.score * 100)}}%`, "");
+        drawCvBox(pt.x0, pt.y0, pt.x1, pt.y1, "#00F0FF", 9, false, `${{pt.c.short}} · ${{Math.round(pt.c.score * 100)}}%`, "", boardClip);
       }}
     }}
+    ctx.restore();
 
     // Floating right-margin '07 Loupe window
     if (loupeX < W - 12) {{
@@ -1131,7 +1153,7 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.fillText(`BOX ${{d.box ? `[${{d.box.join(", ")}}]` : "null"}} · IoU 1.000`, cx0, cy0 + ch + 22);
       ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = "#00F0FF";
-      ctx.fillText(`MODEL jev-1.14.0 · ${{d.proposals.toLocaleString()}} proposals`, cx0, cy0 + ch + 38);
+      ctx.fillText(d.subMeta || `MODEL jev-1.14.0 · ${{d.proposals.toLocaleString()}} proposals`, cx0, cy0 + ch + 38);
 
       // Spring-animated probability bars
       let ry = cy0 + ch + 66;
@@ -1161,7 +1183,7 @@ _HTML_PAGE = f"""<!doctype html>
       }}
       ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = "#E8EEF8";
-      ctx.fillText(`${{d.req}} req · ${{d.tok.toLocaleString()}} tok · ${{costStr}} · ${{d.ms.toFixed(1)}} ms`, cx0, lw.iy + lw.ih - 12);
+      ctx.fillText(`${{d.req}} req · ${{d.tok.toLocaleString()}} tok · ${{costStr}} · ${{tailStr}}`, cx0, lw.iy + lw.ih - 12);
     }}
 
     // 4-step plain-English layman narrative ribbon along bottom of board
