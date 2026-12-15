@@ -3,7 +3,9 @@
 Outputs ``typesafe-logo-finder-v<version>.zip`` (defaulting to
 ``.local/day2-swarm/release/`` — never tracked in git) containing ONLY git-tracked
 repository files verified against ``scripts/check_repo_hygiene.py`` and an explicit
-defense-in-depth secret/cache denylist.
+defense-in-depth secret/cache denylist, plus the optionally compiled native Rust
+accelerator library (``jev_fast.dll`` / ``libjev_fast.so`` / ``libjev_fast.dylib``)
+placed at the archive root when ``rust/jev_fast/Cargo.toml`` and ``cargo`` are present.
 """
 
 from __future__ import annotations
@@ -13,16 +15,28 @@ import hashlib
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 DETERMINISTIC_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 BUNDLE_NAME_PREFIX = "typesafe-logo-finder"
 DEFAULT_VERSION = "1.0.0"
+
+RUST_MANIFEST_REL = PurePosixPath("rust/jev_fast/Cargo.toml")
+ALLOWED_RUST_LIB_NAMES = frozenset(
+    {
+        "jev_fast.dll",
+        "libjev_fast.so",
+        "libjev_fast.dylib",
+    }
+)
+VALID_RUST_MODES = frozenset({"auto", "require", "none"})
 
 FORBIDDEN_DIR_NAMES = frozenset(
     {
@@ -46,9 +60,24 @@ FORBIDDEN_FILE_NAMES = frozenset(
     }
 )
 
-FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".pyc", ".pyo")
+FORBIDDEN_SUFFIXES = (
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".pyc",
+    ".pyo",
+    ".pdb",
+    ".exp",
+    ".lib",
+)
 
-FORBIDDEN_EXACT_PATHS = frozenset({"assets/contest_tweet.jpg"})
+FORBIDDEN_EXACT_PATHS = frozenset(
+    {
+        "assets/contest_tweet.jpg",
+        "rust/jev_fast/cargo.lock",
+    }
+)
 
 CORE_REQUIRED_FILES = (
     "run-windows.bat",
@@ -74,6 +103,17 @@ class BundleReport:
     sha256: str
     has_launcher: bool
     has_tui: bool
+    rust_libs: tuple[str, ...] = ()
+
+
+def host_rust_lib_name(platform: str | None = None) -> str:
+    """Return the expected compiled ``jev_fast`` shared library filename for ``platform``."""
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        return "jev_fast.dll"
+    if plat == "darwin":
+        return "libjev_fast.dylib"
+    return "libjev_fast.so"
 
 
 def _load_hygiene_module(root: Path):
@@ -119,6 +159,12 @@ def is_forbidden_archive_path(rel: str) -> str | None:
         return f"Unsafe path traversal component in {rel!r}"
     if rel.lower() in FORBIDDEN_EXACT_PATHS:
         return f"Explicitly excluded path: {rel}"
+    if (
+        len(parts) >= 2
+        and parts[0].lower() == "rust"
+        and any(part.lower() == "target" for part in parts[1:])
+    ):
+        return f"Forbidden Rust build directory 'target' in {rel}"
     for part in parts[:-1]:
         if part.lower() in FORBIDDEN_DIR_NAMES:
             return f"Forbidden directory '{part}' in {rel}"
@@ -186,6 +232,77 @@ def _validate_launcher_line_endings(root: Path, tracked_set: set[str]) -> None:
             raise ValueError("run-windows.bat must use CRLF line endings.")
 
 
+def build_rust_accelerator(root: Path) -> Path:
+    """Compile ``rust/jev_fast`` in release mode and return the built shared library path."""
+    manifest = root / Path(*RUST_MANIFEST_REL.parts)
+    if not manifest.is_file():
+        raise ValueError(f"Rust manifest not found: {manifest}")
+    cargo_exe = shutil.which("cargo")
+    if cargo_exe is None:
+        raise ValueError(
+            "Rust build requested (--with-rust), but 'cargo' was not found on PATH."
+        )
+    proc = subprocess.run(
+        [cargo_exe, "build", "--release", "--manifest-path", str(manifest)],
+        cwd=str(root),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        details = (proc.stderr or proc.stdout).strip()
+        raise RuntimeError(
+            f"cargo build --release failed (exit {proc.returncode}):\n{details}"
+        )
+    lib_name = host_rust_lib_name()
+    built = manifest.parent / "target" / "release" / lib_name
+    if not built.is_file():
+        raise RuntimeError(
+            f"cargo build succeeded but expected native library was missing: {built}"
+        )
+    return built
+
+
+def _resolve_rust_libraries(
+    root: Path,
+    *,
+    rust_mode: str,
+    extra_rust_libs: Sequence[Path],
+) -> list[tuple[str, Path]]:
+    if rust_mode not in VALID_RUST_MODES:
+        raise ValueError(
+            f"Invalid rust_mode {rust_mode!r}; expected one of {sorted(VALID_RUST_MODES)}."
+        )
+
+    selected: dict[str, Path] = {}
+    for raw_path in extra_rust_libs:
+        lib_path = raw_path.resolve()
+        if not lib_path.is_file() or lib_path.is_symlink():
+            raise ValueError(f"Specified --rust-lib is missing or invalid: {raw_path}")
+        if lib_path.name not in ALLOWED_RUST_LIB_NAMES:
+            raise ValueError(
+                f"Unsupported --rust-lib filename {lib_path.name!r}; "
+                f"expected one of {sorted(ALLOWED_RUST_LIB_NAMES)}."
+            )
+        selected[lib_path.name] = lib_path
+
+    if rust_mode == "none":
+        return sorted(selected.items(), key=lambda pair: pair[0])
+
+    manifest = root / Path(*RUST_MANIFEST_REL.parts)
+    host_name = host_rust_lib_name()
+    if host_name in selected:
+        return sorted(selected.items(), key=lambda pair: pair[0])
+
+    if rust_mode == "require" or (
+        manifest.is_file() and shutil.which("cargo") is not None
+    ):
+        built = build_rust_accelerator(root)
+        selected[built.name] = built
+
+    return sorted(selected.items(), key=lambda pair: pair[0])
+
+
 def build_release_bundle(
     root: Path,
     *,
@@ -194,6 +311,8 @@ def build_release_bundle(
     output_path: Path | None = None,
     write_sha256: bool = True,
     require_launcher: bool = False,
+    rust_mode: str = "auto",
+    rust_libs: Sequence[Path] = (),
 ) -> BundleReport:
     """Build a deterministic, hygiene-verified release ZIP from git-tracked files."""
     root = root.resolve()
@@ -220,6 +339,10 @@ def build_release_bundle(
         reason = is_forbidden_archive_path(rel)
         if reason is not None:
             forbidden_hits.append(reason)
+        elif PurePosixPath(rel).name.lower() in ALLOWED_RUST_LIB_NAMES:
+            forbidden_hits.append(
+                f"Tracked native binary must not be committed in git: {rel}"
+            )
     if forbidden_hits:
         raise ValueError(
             "Refusing to bundle forbidden tracked file(s):\n"
@@ -248,6 +371,31 @@ def build_release_bundle(
 
     _validate_launcher_line_endings(root, tracked_set)
 
+    bundled_rust = _resolve_rust_libraries(
+        root, rust_mode=rust_mode, extra_rust_libs=rust_libs
+    )
+
+    # Build a single deterministically sorted list of (archive_rel, disk_path, unix_mode).
+    archive_entries: list[tuple[str, Path, int]] = []
+    for rel, git_mode in tracked:
+        full_path = root / PurePosixPath(rel)
+        if not full_path.is_file() or full_path.is_symlink():
+            raise ValueError(f"Tracked file missing or is a symlink on disk: {rel}")
+        resolved_file = full_path.resolve()
+        try:
+            resolved_file.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"Tracked file escapes repository root: {rel}") from exc
+        unix_mode = (
+            0o100755 if (git_mode == "100755" or rel.endswith(".sh")) else 0o100644
+        )
+        archive_entries.append((rel, full_path, unix_mode))
+
+    for lib_name, lib_path in bundled_rust:
+        archive_entries.append((lib_name, lib_path, 0o100755))
+
+    archive_entries.sort(key=lambda item: item[0])
+
     if output_path is not None:
         final_zip = output_path.resolve()
     else:
@@ -273,27 +421,15 @@ def build_release_bundle(
             compression=zipfile.ZIP_DEFLATED,
             compresslevel=9,
         ) as zf:
-            for rel, git_mode in tracked:
-                full_path = root / PurePosixPath(rel)
-                if not full_path.is_file() or full_path.is_symlink():
-                    raise ValueError(
-                        f"Tracked file missing or is a symlink on disk: {rel}"
-                    )
-                resolved_file = full_path.resolve()
-                try:
-                    resolved_file.relative_to(root)
-                except ValueError as exc:
-                    raise ValueError(
-                        f"Tracked file escapes repository root: {rel}"
-                    ) from exc
-
+            for rel, full_path, unix_mode in archive_entries:
                 data = full_path.read_bytes()
                 info = zipfile.ZipInfo(filename=rel, date_time=DETERMINISTIC_ZIP_DATE)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.create_system = 3  # Unix permissions preserved on macOS/Linux
-                unix_mode = 0o100755 if (git_mode == "100755" or rel.endswith(".sh")) else 0o100644
                 info.external_attr = unix_mode << 16
-                zf.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+                zf.writestr(
+                    info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9
+                )
 
         with zipfile.ZipFile(tmp_zip, mode="r") as check_zf:
             bad_entry = check_zf.testzip()
@@ -319,11 +455,12 @@ def build_release_bundle(
         archive_path=final_zip,
         checksum_path=checksum_path,
         version=bundle_version,
-        file_count=len(tracked),
+        file_count=len(archive_entries),
         size_bytes=size_bytes,
         sha256=digest,
         has_launcher=has_launcher,
         has_tui=has_tui,
+        rust_libs=tuple(name for name, _ in bundled_rust),
     )
 
 
@@ -363,6 +500,33 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Fail if launch.py or tui/ is not yet tracked in git.",
     )
+    rust_group = parser.add_mutually_exclusive_group()
+    rust_group.add_argument(
+        "--with-rust",
+        dest="rust_mode",
+        action="store_const",
+        const="require",
+        help="Require building and bundling the native Rust accelerator library.",
+    )
+    rust_group.add_argument(
+        "--no-rust",
+        dest="rust_mode",
+        action="store_const",
+        const="none",
+        help="Skip compiling/bundling the native Rust accelerator library.",
+    )
+    parser.set_defaults(rust_mode="auto")
+    parser.add_argument(
+        "--rust-lib",
+        dest="rust_libs",
+        action="append",
+        type=Path,
+        default=[],
+        help=(
+            "Explicit prebuilt jev_fast shared library path to place at archive root "
+            "(repeatable for cross-platform bundles)."
+        ),
+    )
     return parser
 
 
@@ -377,18 +541,24 @@ def main(argv: list[str] | None = None) -> int:
             output_path=args.output,
             write_sha256=not args.no_sha256,
             require_launcher=args.require_launcher,
+            rust_mode=args.rust_mode,
+            rust_libs=args.rust_libs,
         )
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
     size_kib = report.size_bytes / 1024.0
+    rust_label = ",".join(report.rust_libs) if report.rust_libs else "none"
     print(f"OK: built {report.archive_path}")
     print(
         f"    version={report.version} files={report.file_count} "
         f"size={size_kib:.1f} KiB sha256={report.sha256}"
     )
-    print(f"    launcher={report.has_launcher} tui={report.has_tui}")
+    print(
+        f"    launcher={report.has_launcher} tui={report.has_tui} "
+        f"rust_libs={rust_label}"
+    )
     if report.checksum_path is not None:
         print(f"    checksum={report.checksum_path}")
     return 0

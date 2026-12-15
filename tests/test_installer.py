@@ -404,6 +404,12 @@ class InstallerTests(unittest.TestCase):
             "certs/dev.pem",
             "keys/service.key",
             "assets/contest_tweet.jpg",
+            "rust/jev_fast/target/release/jev_fast.dll",
+            "rust/jev_fast/target/debug/libjev_fast.so",
+            "rust/jev_fast/Cargo.lock",
+            "jev_fast.pdb",
+            "jev_fast.exp",
+            "jev_fast.lib",
             "../escape.txt",
             "/etc/passwd",
             r"win\backslash.py",
@@ -425,6 +431,11 @@ class InstallerTests(unittest.TestCase):
             "finder.py",
             "assets/typesafeLogo.png",
             "example/rank.json",
+            "rust/jev_fast/Cargo.toml",
+            "rust/jev_fast/src/lib.rs",
+            "jev_fast.dll",
+            "libjev_fast.so",
+            "libjev_fast.dylib",
         )
         for path in allowed:
             self.assertIsNone(
@@ -537,6 +548,78 @@ class InstallerTests(unittest.TestCase):
             self.assertIn("launch.py", str(ctx.exception))
             self.assertIn("tui/", str(ctx.exception))
 
+    def test_rust_lib_bundling_modes_and_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo_rust"
+            _make_synthetic_git_repo(repo, include_launcher=True)
+
+            # Explicit --rust-lib places allowed native shared library at archive root.
+            fake_dll = tmp_path / "prebuilt" / "jev_fast.dll"
+            fake_dll.parent.mkdir(parents=True, exist_ok=True)
+            fake_dll.write_bytes(b"MZ_FAKE_DLL_BYTES")
+
+            report = bundler.build_release_bundle(
+                repo,
+                out_dir=tmp_path / "out_prebuilt",
+                rust_mode="none",
+                rust_libs=[fake_dll],
+            )
+            self.assertEqual(report.rust_libs, ("jev_fast.dll",))
+            with zipfile.ZipFile(report.archive_path, "r") as zf:
+                names = zf.namelist()
+                self.assertEqual(names, sorted(names))
+                self.assertIn("jev_fast.dll", names)
+                self.assertEqual(zf.read("jev_fast.dll"), b"MZ_FAKE_DLL_BYTES")
+                dll_info = zf.getinfo("jev_fast.dll")
+                self.assertEqual(dll_info.date_time, bundler.DETERMINISTIC_ZIP_DATE)
+                self.assertEqual((dll_info.external_attr >> 16) & 0o777, 0o755)
+
+            # Unsupported shared-library filename must be rejected.
+            bad_dll = tmp_path / "prebuilt" / "untrusted.dll"
+            bad_dll.write_bytes(b"NOPE")
+            with self.assertRaises(ValueError):
+                bundler.build_release_bundle(
+                    repo,
+                    out_dir=tmp_path / "out_bad_name",
+                    rust_mode="none",
+                    rust_libs=[bad_dll],
+                )
+
+            # --with-rust must fail loudly when rust/jev_fast/Cargo.toml is absent.
+            with self.assertRaises(ValueError):
+                bundler.build_release_bundle(
+                    repo,
+                    out_dir=tmp_path / "out_missing_manifest",
+                    rust_mode="require",
+                )
+
+            # Untracked rust/jev_fast/target/ artifacts must never enter the archive.
+            _write_bytes(repo, "rust/jev_fast/target/release/jev_fast.dll", b"UNTRACKED")
+            _write_bytes(repo, "rust/jev_fast/Cargo.lock", b"# lock\n")
+            no_rust_report = bundler.build_release_bundle(
+                repo,
+                out_dir=tmp_path / "out_no_rust",
+                rust_mode="none",
+            )
+            self.assertEqual(no_rust_report.rust_libs, ())
+            with zipfile.ZipFile(no_rust_report.archive_path, "r") as zf:
+                self.assertFalse(
+                    any("target/" in n or n.endswith(".dll") for n in zf.namelist())
+                )
+
+            # Force-tracked compiled binary in git must be rejected.
+            _write_bytes(repo, "jev_fast.dll", b"TRACKED_BINARY")
+            subprocess.run(
+                ["git", "-C", str(repo), "add", "-f", "jev_fast.dll"], check=True
+            )
+            with self.assertRaises(ValueError):
+                bundler.build_release_bundle(
+                    repo,
+                    out_dir=tmp_path / "out_tracked_dll",
+                    rust_mode="none",
+                )
+
     def test_build_release_bundle_real_repo_is_clean_and_deterministic(self) -> None:
         if not (REPO_ROOT / ".git").exists():
             self.skipTest("Running outside a git checkout (e.g. extracted release archive).")
@@ -549,10 +632,15 @@ class InstallerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            r1 = bundler.build_release_bundle(REPO_ROOT, out_dir=tmp_path / "a")
-            r2 = bundler.build_release_bundle(REPO_ROOT, out_dir=tmp_path / "b")
+            r1 = bundler.build_release_bundle(
+                REPO_ROOT, out_dir=tmp_path / "a", rust_mode="none"
+            )
+            r2 = bundler.build_release_bundle(
+                REPO_ROOT, out_dir=tmp_path / "b", rust_mode="none"
+            )
 
             self.assertEqual(r1.sha256, r2.sha256)
+            self.assertEqual(r1.rust_libs, ())
             self.assertEqual(
                 hashlib.sha256(r1.archive_path.read_bytes()).hexdigest(), r1.sha256
             )
@@ -560,6 +648,7 @@ class InstallerTests(unittest.TestCase):
             with zipfile.ZipFile(r1.archive_path, "r") as zf:
                 self.assertIsNone(zf.testzip())
                 names = zf.namelist()
+                self.assertEqual(names, sorted(names))
                 for required in bundler.CORE_REQUIRED_FILES:
                     self.assertIn(required, names)
                 self.assertTrue(any(n.startswith("assets/") for n in names))
@@ -569,6 +658,64 @@ class InstallerTests(unittest.TestCase):
                         bundler.is_forbidden_archive_path(name),
                         f"Forbidden file entered real release bundle: {name}",
                     )
+
+            # When cargo and rust/jev_fast exist, verify auto Rust bundling + extracted load.
+            manifest = REPO_ROOT / "rust" / "jev_fast" / "Cargo.toml"
+            if manifest.is_file() and shutil.which("cargo") is not None:
+                rust_r1 = bundler.build_release_bundle(
+                    REPO_ROOT, out_dir=tmp_path / "rust_a", rust_mode="auto"
+                )
+                rust_r2 = bundler.build_release_bundle(
+                    REPO_ROOT, out_dir=tmp_path / "rust_b", rust_mode="auto"
+                )
+                expected_lib = bundler.host_rust_lib_name()
+                self.assertEqual(rust_r1.rust_libs, (expected_lib,))
+                self.assertEqual(rust_r1.sha256, rust_r2.sha256)
+
+                extracted = tmp_path / "extracted_rust"
+                with zipfile.ZipFile(rust_r1.archive_path, "r") as zf:
+                    self.assertIsNone(zf.testzip())
+                    rnames = zf.namelist()
+                    self.assertEqual(rnames, sorted(rnames))
+                    self.assertIn(expected_lib, rnames)
+                    self.assertFalse(
+                        any(n.startswith("rust/jev_fast/target/") for n in rnames)
+                    )
+                    zf.extract(expected_lib, extracted)
+                    zf.extract("jev_fast.py", extracted)
+
+                # Load jev_fast from the extracted root in an isolated subprocess.
+                sub_env = dict(os.environ)
+                sub_env.pop("JEV_DISABLE_RUST", None)
+                sub_env.pop("JEV_RUST_LIB", None)
+                probe = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        (
+                            "import pathlib, sys; "
+                            "root = pathlib.Path(sys.argv[1]).resolve(); "
+                            "sys.path.insert(0, str(root)); "
+                            "import jev_fast; "
+                            "assert jev_fast.available(), 'jev_fast did not load'; "
+                            "assert jev_fast.library_path().resolve().parent == root"
+                        ),
+                        str(extracted),
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=sub_env,
+                    timeout=30,
+                )
+                self.assertEqual(
+                    probe.returncode,
+                    0,
+                    msg=(
+                        "Extracted release ZIP failed to load bundled Rust library:\n"
+                        f"STDOUT: {probe.stdout}\nSTDERR: {probe.stderr}"
+                    ),
+                )
 
 
 if __name__ == "__main__":
