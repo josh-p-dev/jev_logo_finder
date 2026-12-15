@@ -202,6 +202,43 @@ class PackingAndOpenAPITests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ecoc.build_ecoc_requests(ecoc.PG23, mode="noul_only", image_bytes=oversized)
 
+        # Partial image_bytes dict missing pool keys is rejected (never defaults to 0).
+        with self.assertRaises(ValueError):
+            ecoc.build_ecoc_requests(
+                ecoc.PG23, mode="noul_only", image_bytes={"<img:ref>": 1000}
+            )
+
+        # Even with image_bytes=None, reserved part names, overlaps, and key-only refs fail.
+        bad_reserved = {
+            "model": ecoc.MODEL,
+            "state": {"reference": "<img:ref>"},
+            "assets": {"<img:ref>": {"type": "image", "part": "request"}},
+            "questions": {"q": {"type": "noul", "instructions": "Check `reference`."}},
+        }
+        with self.assertRaises(ValueError):
+            ecoc._verify_expanded_budget(bad_reserved, None)
+
+        bad_key_only = {
+            "model": ecoc.MODEL,
+            "state": {"<img:ref>": "not a placeholder value"},
+            "assets": {"<img:ref>": {"type": "image", "part": "img_ref"}},
+            "questions": {"q": {"type": "noul", "instructions": "Check text."}},
+        }
+        with self.assertRaises(ValueError):
+            ecoc._verify_expanded_budget(bad_key_only, None)
+
+        bad_overlap = {
+            "model": ecoc.MODEL,
+            "state": {"a": "img_1", "b": "img_10"},
+            "assets": {
+                "img_1": {"type": "image", "part": "p1"},
+                "img_10": {"type": "image", "part": "p10"},
+            },
+            "questions": {"q": {"type": "noul", "instructions": "Compare `a` and `b`."}},
+        }
+        with self.assertRaises(ValueError):
+            ecoc._verify_expanded_budget(bad_overlap, None)
+
 
 class DecoderTests(unittest.TestCase):
     def test_pg22_one_error_self_correction_exact_margins(self) -> None:
@@ -388,6 +425,53 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(res_fluke.status, "absent")
         self.assertEqual(res_fluke.decoded_ids, ())
 
+    def test_decode_ecoc_abstains_on_exact_ties_and_rejects_malformed_choice_probs(
+        self,
+    ) -> None:
+        # Uniform-high noul across all pools gives zero candidate discrimination -> abstain.
+        uniform_high = [ecoc.PoolObservation(t, 0.90) for t in range(ecoc.PG22.num_items)]
+        res_tie = ecoc.decode_ecoc(ecoc.PG22, uniform_high, max_targets=1)
+        self.assertEqual(res_tie.status, "absent")
+        self.assertEqual(res_tie.decoded_ids, ())
+
+        # Unnormalized choice_probs (sum=2.85) raises ValueError.
+        bad_unnorm = [
+            ecoc.PoolObservation(
+                t, 0.90, dict.fromkeys(ecoc.PG22.slots, 0.95)
+            )
+            for t in range(ecoc.PG22.num_items)
+        ]
+        with self.assertRaises(ValueError):
+            ecoc.decode_ecoc(ecoc.PG22, bad_unnorm)
+
+        # NaN choice_probs even on a negative pool (noul=0.05) raises ValueError.
+        bad_neg_nan = [
+            ecoc.PoolObservation(t, 0.05, _uniform_choice(ecoc.PG22))
+            for t in range(ecoc.PG22.num_items)
+        ]
+        bad_neg_nan[0] = ecoc.PoolObservation(
+            0, 0.05, {"left": float("nan"), "center": 0.5, "right": 0.5}
+        )
+        with self.assertRaises(ValueError):
+            ecoc.decode_ecoc(ecoc.PG22, bad_neg_nan)
+
+        # Unknown slot key, negative choice_weight, and invalid eps raise ValueError.
+        bad_slot = [
+            ecoc.PoolObservation(t, 0.05, _uniform_choice(ecoc.PG22))
+            for t in range(ecoc.PG22.num_items)
+        ]
+        bad_slot[0] = ecoc.PoolObservation(0, 0.90, {"upper_left": 1.0})
+        with self.assertRaises(ValueError):
+            ecoc.decode_ecoc(ecoc.PG22, bad_slot)
+
+        clean_obs = [ecoc.PoolObservation(t, 0.05) for t in range(ecoc.PG22.num_items)]
+        with self.assertRaises(ValueError):
+            ecoc.decode_ecoc(ecoc.PG22, clean_obs, choice_weight=-0.5)
+        with self.assertRaises(ValueError):
+            ecoc.decode_ecoc(ecoc.PG22, clean_obs, eps=0.0)
+        with self.assertRaises(ValueError):
+            ecoc.decode_ecoc(ecoc.PG22, clean_obs, eps=0.5)
+
 
 class ScoreGateTests(unittest.TestCase):
     def test_four_level_score_mad_gate_discriminates_all_regimes(self) -> None:
@@ -429,6 +513,18 @@ class ScoreGateTests(unittest.TestCase):
         self.assertFalse(bimodal.accepted)
         self.assertTrue(bimodal.bimodal_veto)
 
+        # Mirror-tie symmetry: tied modes break conservatively and symmetrically.
+        left_tie = ecoc.score_mad_confidence((0.40, 0.40, 0.10, 0.10))
+        right_tie = ecoc.score_mad_confidence((0.10, 0.10, 0.40, 0.40))
+        self.assertAlmostEqual(left_tie, 0.10, places=6)
+        self.assertAlmostEqual(left_tie, right_tie, places=6)
+
+        # Booleans and non-contiguous probability dicts raise ValueError (not KeyError).
+        with self.assertRaises(ValueError):
+            ecoc.evaluate_score_gate([True, False, False, False])
+        with self.assertRaises(ValueError):
+            ecoc.evaluate_score_gate({"probabilities": {"0": 0.5, "2": 0.5}})
+
 
 class EValueAbstentionTests(unittest.TestCase):
     def test_conformal_e_value_null_expectation_and_dependence_safety(self) -> None:
@@ -452,10 +548,66 @@ class EValueAbstentionTests(unittest.TestCase):
         self.assertLessEqual(float(np.mean(avg_e_values)), 1.05)
 
     def test_parametric_fallback_provenance_and_supermartingale_regimes(self) -> None:
-        fb = ecoc.score_to_e_value(0.85, calibration_negatives=None)
+        # Counterexample 2: uncalibrated rlcd_e_value(0.99) (~99) must NEVER yield
+        # formal reject_null=True even when passed to TestSupermartingale or fixed-horizon test.
+        fb = ecoc.rlcd_e_value(0.99)
         self.assertTrue(fb.parametric_fallback)
         self.assertEqual(fb.calibration_basis, "parametric_fallback")
         self.assertIsNone(fb.p_value)
+        self.assertGreater(fb.e_value, 90.0)
+
+        sm_fb = ecoc.TestSupermartingale(alpha=0.05)
+        snap_fb = sm_fb.update(
+            fb.e_value, conditionally_calibrated=True, parametric_fallback=True
+        )
+        self.assertFalse(snap_fb.reject_null)
+        self.assertEqual(snap_fb.calibration_basis, "parametric_fallback")
+
+        sm_fb_fh = ecoc.TestSupermartingale(alpha=0.05, fixed_horizon=1)
+        snap_fb_fh = sm_fb_fh.update(fb.e_value, parametric_fallback=True)
+        self.assertFalse(snap_fb_fh.reject_null)
+
+        fh_fb = ecoc.fixed_horizon_vovk_wang_test(
+            [fb.e_value], alpha=0.05, parametric_fallback=True
+        )
+        self.assertFalse(fh_fb.reject_null)
+
+        # Counterexample 1: 3-outcome null where each wave has exact marginal mean 1.0:
+        # (20, 0) w.p. 0.05, (0, 40) w.p. 0.025, (0, 0) w.p. 0.925.
+        outcomes = [
+            ((20.0, 0.0), 0.05),
+            ((0.0, 40.0), 0.025),
+            ((0.0, 0.0), 0.925),
+        ]
+        self.assertAlmostEqual(sum(pair[0] * p for pair, p in outcomes), 1.0)
+        self.assertAlmostEqual(sum(pair[1] * p for pair, p in outcomes), 1.0)
+
+        # Default TestSupermartingale without conditional calibration or fixed_horizon
+        # forbids optional stopping on running means (Type-I error 0.0 <= 0.05).
+        stop_prob_default = 0.0
+        for (e1, e2), prob in outcomes:
+            sm = ecoc.TestSupermartingale(alpha=0.05)
+            s1 = sm.update(e1, conditionally_calibrated=False)
+            s2 = sm.update(e2, conditionally_calibrated=False)
+            self.assertEqual([s1.reject_null, s2.reject_null], [False, False])
+            if s1.reject_null or s2.reject_null:
+                stop_prob_default += prob
+        self.assertLessEqual(stop_prob_default, 0.05)
+
+        # Prespecified fixed_horizon=2 evaluates ONLY at wave 2 -> [F,F], [F,T], [F,F]
+        # (exact Type-I error 0.025 <= 0.05; no peeking at wave 1).
+        stop_prob_fh = 0.0
+        for (e1, e2), prob in outcomes:
+            sm_fh = ecoc.TestSupermartingale(alpha=0.05, fixed_horizon=2)
+            s1 = sm_fh.update(e1, conditionally_calibrated=False)
+            self.assertFalse(s1.reject_null)
+            s2 = sm_fh.update(e2, conditionally_calibrated=False)
+            if s1.reject_null or s2.reject_null:
+                stop_prob_fh += prob
+            with self.assertRaises(ValueError):
+                sm_fh.update(1.0, conditionally_calibrated=False)
+        self.assertAlmostEqual(stop_prob_fh, 0.025)
+        self.assertLessEqual(stop_prob_fh, 0.05)
 
         # Conditional supermartingale multiplies across waves and rejects null.
         sm_cond = ecoc.TestSupermartingale(alpha=0.05)
@@ -466,14 +618,17 @@ class EValueAbstentionTests(unittest.TestCase):
         self.assertGreaterEqual(snap.wealth, 20.0)
         self.assertTrue(snap.reject_null)
 
-        # Unconditional waves conservatively gate on the dependence-free cross-scale average.
-        sm_uncond = ecoc.TestSupermartingale(alpha=0.05)
-        sm_uncond.update(8.0, betting_fraction=0.75, conditionally_calibrated=False)
-        snap_u = sm_uncond.update(8.0, betting_fraction=0.75, conditionally_calibrated=False)
-        self.assertEqual(snap_u.calibration_basis, "unconditional_cross_scale_average")
-        self.assertGreaterEqual(snap_u.wealth, 20.0)
-        self.assertAlmostEqual(snap_u.dependence_free_average, 8.0)
-        self.assertFalse(snap_u.reject_null)
+        # Boolean inputs and invalid cap/eps bounds raise ValueError (not ZeroDivisionError).
+        with self.assertRaises(ValueError):
+            ecoc.rlcd_e_value(True)
+        with self.assertRaises(ValueError):
+            ecoc.rlcd_e_value(1.0, cap=1.0)
+        with self.assertRaises(ValueError):
+            ecoc.rlcd_e_value(0.5, eps=0.9, cap=0.5)
+        with self.assertRaises(ValueError):
+            ecoc.vovk_wang_average([True])
+        with self.assertRaises(ValueError):
+            ecoc.TestSupermartingale().update(True)
 
     def test_recorded_absent_and_found_runs_regression(self) -> None:
         absent_data = json.loads((EXAMPLE_DIR / "absent.json").read_text(encoding="utf-8"))

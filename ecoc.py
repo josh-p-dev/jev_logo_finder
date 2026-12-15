@@ -371,30 +371,63 @@ def _slot_description(slot: str) -> str:
     return slot.replace("_", " ") + " slot"
 
 
+def _require_finite_number(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number (got {value!r})")
+    return float(value)
+
+
+def _iter_strings(obj: Any) -> list[str]:
+    """Collect model-visible string values (matching `jev.py`, ignoring dict keys)."""
+    out: list[str] = []
+    if isinstance(obj, str):
+        out.append(obj)
+    elif isinstance(obj, dict):
+        for value in obj.values():
+            out.extend(_iter_strings(value))
+    elif isinstance(obj, list):
+        for item in obj:
+            out.extend(_iter_strings(item))
+    return out
+
+
 def _verify_expanded_budget(
     request_body: dict[str, Any], image_bytes: dict[str, int] | None
 ) -> int:
     payload = json.dumps(request_body, allow_nan=False, separators=(",", ":")).encode()
-    if not image_bytes:
-        return len(payload)
-    expanded = len(payload)
-    placeholders = list(request_body.get("assets", {}).keys())
+    assets = request_body.get("assets", {})
+    placeholders = list(assets.keys())
     if any(a in b for a in placeholders for b in placeholders if a != b):
         raise ValueError("Overlapping image placeholders in request")
-    for placeholder, asset_meta in request_body.get("assets", {}).items():
+
+    visible_strings = _iter_strings(request_body.get("state")) + _iter_strings(
+        request_body.get("questions")
+    )
+    uses_by_placeholder: dict[str, int] = {}
+    for placeholder, asset_meta in assets.items():
         part_name = asset_meta["part"]
         if part_name == "request":
             raise ValueError("Multipart part name 'request' is reserved")
-        size = image_bytes.get(placeholder, 0)
+        uses = sum(text.count(placeholder) for text in visible_strings)
+        if uses < 1:
+            raise ValueError(f"Unused image placeholder {placeholder}")
+        uses_by_placeholder[placeholder] = uses
+
+    if image_bytes is None:
+        return len(payload)
+
+    missing = [p for p in placeholders if p not in image_bytes]
+    if missing:
+        raise ValueError(f"Missing image_bytes entries for assets: {missing}")
+
+    expanded = len(payload)
+    for placeholder in placeholders:
+        size = image_bytes[placeholder]
         if not isinstance(size, int) or isinstance(size, bool) or size < 0:
             raise ValueError(f"Invalid byte size for {placeholder}: {size!r}")
         if size > MAX_SINGLE_FILE_BYTES:
             raise ValueError(f"Image {placeholder} exceeds 16 MiB single-file limit")
-        # Subtract the asset-key occurrence; placeholder appears only in string values.
-        uses = payload.count(placeholder.encode()) - 1
-        if uses < 1:
-            raise ValueError(f"Unused image placeholder {placeholder}")
-        expanded += uses * size
+        expanded += uses_by_placeholder[placeholder] * size
     if expanded > MAX_BODY_BYTES:
         raise ValueError(f"Expanded request ({expanded} B) exceeds 32 MiB Jev limit")
     return expanded
@@ -559,6 +592,27 @@ def _clip_prob(value: float, eps: float) -> float:
     return min(max(float(value), eps), 1.0 - eps)
 
 
+def _validate_choice_probs(
+    choice_probs: dict[str, float], slots: tuple[str, ...]
+) -> dict[str, float]:
+    if not isinstance(choice_probs, dict) or not choice_probs:
+        raise ValueError("choice_probs must be a non-empty dict")
+    allowed = set(slots)
+    unknown = set(choice_probs.keys()) - allowed
+    if unknown:
+        raise ValueError(f"Unknown choice_probs slot keys: {sorted(unknown)}")
+    validated: dict[str, float] = {}
+    for slot, raw in choice_probs.items():
+        val = _require_finite_number(raw, f"choice_probs[{slot!r}]")
+        if not 0.0 <= val <= 1.0:
+            raise ValueError(f"choice_probs[{slot!r}] out of [0, 1]: {val!r}")
+        validated[slot] = val
+    total = sum(validated.values())
+    if total <= 0.0 or not math.isclose(total, 1.0, rel_tol=1e-2, abs_tol=1e-2):
+        raise ValueError(f"choice_probs must sum to ~1.0 (got {total})")
+    return validated
+
+
 def decode_ecoc(
     design: ProjectiveDesign,
     observations: Sequence[PoolObservation],
@@ -567,6 +621,7 @@ def decode_ecoc(
     max_targets: int = 1,
     choice_weight: float = 1.0,
     min_absent_margin: float = 0.0,
+    min_runner_up_margin: float = 1e-9,
     cardinality_penalty: float = 0.0,
     presence_threshold: float = 0.5,
     min_positive_pools: int = 2,
@@ -582,17 +637,31 @@ def decode_ecoc(
         BF_choice(i) = sum_{t: i in Pool_t, p_t > threshold}
                        p_t * log(m * max(q_{t, slot(t,i)}, eps))
     Every decoded candidate must also have at least `min_positive_pools` containing pools
-    with `noul > presence_threshold` (preventing unanimous negative `noul` + concentrated
-    forced `choice` false positives).
+    with `noul > presence_threshold`, and must strictly beat the runner-up hypothesis by
+    at least `min_runner_up_margin` (abstaining on exact ties such as uniform-high `noul`).
     """
     if max_targets not in (1, 2):
         raise ValueError("max_targets must be 1 or 2")
-    if not 0.0 <= presence_threshold < 1.0:
+    choice_w = _require_finite_number(choice_weight, "choice_weight")
+    if choice_w < 0.0:
+        raise ValueError("choice_weight must be >= 0")
+    eps_val = _require_finite_number(eps, "eps")
+    if not 0.0 < eps_val < 0.5:
+        raise ValueError("eps must be in (0, 0.5)")
+    min_abs = _require_finite_number(min_absent_margin, "min_absent_margin")
+    min_run = _require_finite_number(min_runner_up_margin, "min_runner_up_margin")
+    if min_run < 0.0:
+        raise ValueError("min_runner_up_margin must be >= 0")
+    card_pen = _require_finite_number(cardinality_penalty, "cardinality_penalty")
+    if card_pen < 0.0:
+        raise ValueError("cardinality_penalty must be >= 0")
+    pres_thresh = _require_finite_number(presence_threshold, "presence_threshold")
+    if not 0.0 <= pres_thresh < 1.0:
         raise ValueError("presence_threshold must be in [0, 1)")
-    if min_positive_pools < 1 or min_positive_pools > design.pool_size:
+    if isinstance(min_positive_pools, bool) or not 1 <= min_positive_pools <= design.pool_size:
         raise ValueError(f"min_positive_pools must be in [1, {design.pool_size}]")
     n_cands = design.num_items if num_candidates is None else num_candidates
-    if not 1 <= n_cands <= design.num_items:
+    if isinstance(n_cands, bool) or not 1 <= n_cands <= design.num_items:
         raise ValueError(f"num_candidates must be in [1, {design.num_items}]")
     if len(observations) != len(design.pools):
         raise ValueError(
@@ -600,23 +669,30 @@ def decode_ecoc(
         )
 
     obs_by_pool: dict[int, PoolObservation] = {}
+    validated_choice: dict[int, dict[str, float] | None] = {}
     for obs in observations:
-        if not 0 <= obs.pool_idx < len(design.pools):
+        if isinstance(obs.pool_idx, bool) or not 0 <= obs.pool_idx < len(design.pools):
             raise ValueError(f"Observation pool_idx out of range: {obs.pool_idx}")
         if obs.pool_idx in obs_by_pool:
             raise ValueError(f"Duplicate observation for pool {obs.pool_idx}")
         obs_by_pool[obs.pool_idx] = obs
+        pool = design.pools[obs.pool_idx]
+        validated_choice[obs.pool_idx] = (
+            _validate_choice_probs(obs.choice_probs, pool.slots)
+            if obs.choice_probs is not None
+            else None
+        )
 
-    clipped_p = [_clip_prob(obs_by_pool[t].noul, eps) for t in range(len(design.pools))]
+    clipped_p = [_clip_prob(obs_by_pool[t].noul, eps_val) for t in range(len(design.pools))]
     observed_syndrome = tuple(
-        1 if obs_by_pool[t].noul > presence_threshold else 0
+        1 if obs_by_pool[t].noul > pres_thresh else 0
         for t in range(len(design.pools))
     )
     positive_pool_counts = [
         sum(
             1
             for pool in design.pools
-            if i in pool.members and obs_by_pool[pool.pool_idx].noul > presence_threshold
+            if i in pool.members and obs_by_pool[pool.pool_idx].noul > pres_thresh
         )
         for i in range(n_cands)
     ]
@@ -642,25 +718,21 @@ def decode_ecoc(
             ]
             if active_slots:
                 ll_noul += math.log(p_t)
-                choice_probs = obs_by_pool[pool.pool_idx].choice_probs
+                choice_probs = validated_choice[pool.pool_idx]
                 if (
                     choice_probs is not None
-                    and choice_weight != 0.0
-                    and obs_by_pool[pool.pool_idx].noul > presence_threshold
+                    and choice_w != 0.0
+                    and obs_by_pool[pool.pool_idx].noul > pres_thresh
                 ):
-                    slot_vals = [
-                        _clip_prob(choice_probs.get(slot, 0.0), 0.0)
-                        for slot in active_slots
-                    ]
-                    mass = sum(slot_vals)
-                    ratio = (m / len(active_slots)) * max(mass, eps)
+                    mass = sum(choice_probs.get(slot, 0.0) for slot in active_slots)
+                    ratio = (m / len(active_slots)) * max(mass, eps_val)
                     bf_choice += p_t * math.log(ratio)
             else:
                 ll_noul += math.log(1.0 - p_t)
 
         noul_scores[subset] = ll_noul
-        penalty = cardinality_penalty * max(0, len(subset) - 1)
-        total_scores[subset] = ll_noul + choice_weight * bf_choice - penalty
+        penalty = card_pen * max(0, len(subset) - 1)
+        total_scores[subset] = ll_noul + choice_w * bf_choice - penalty
 
     eligible_scores = {
         subset: score
@@ -676,11 +748,18 @@ def decode_ecoc(
     best_subset, best_score = ranked[0]
     absent_score = total_scores[()]
     margin_over_absent = best_score - absent_score
+    runner_up_score = ranked[1][1] if len(ranked) > 1 else absent_score
+    separation = best_score - runner_up_score
 
-    if best_subset and margin_over_absent >= min_absent_margin:
+    if (
+        best_subset
+        and margin_over_absent >= min_abs
+        and separation > 0.0
+        and separation >= min_run
+        and not math.isclose(best_score, runner_up_score, rel_tol=0.0, abs_tol=1e-9)
+    ):
         decoded = best_subset
-        runner_up_score = ranked[1][1] if len(ranked) > 1 else absent_score
-        margin_over_runner_up = best_score - runner_up_score
+        margin_over_runner_up = separation
         status = "found" if len(decoded) == 1 else "multi_found"
     else:
         decoded = ()
@@ -734,12 +813,23 @@ def _extract_score_probs(raw: Sequence[float] | dict[str, Any]) -> tuple[float, 
         prob_map = raw.get("probabilities", raw)
         if not isinstance(prob_map, dict) or not prob_map:
             raise ValueError("Score answer dict missing 'probabilities' mapping")
-        ordered = [float(prob_map[str(i)]) for i in range(len(prob_map))]
+        expected_keys = {str(i) for i in range(len(prob_map))}
+        if set(prob_map.keys()) != expected_keys:
+            raise ValueError(
+                f"Score probabilities must have contiguous string keys 0..{len(prob_map) - 1}"
+            )
+        ordered = [
+            _require_finite_number(prob_map[str(i)], f"probabilities[{i!r}]")
+            for i in range(len(prob_map))
+        ]
     else:
-        ordered = [float(v) for v in raw]
+        ordered = [
+            _require_finite_number(v, f"probabilities[{i}]")
+            for i, v in enumerate(raw)
+        ]
     if len(ordered) < 2:
         raise ValueError("Score probability distribution requires at least 2 levels")
-    if any(not math.isfinite(p) or p < 0.0 for p in ordered):
+    if any(p < 0.0 for p in ordered):
         raise ValueError(f"Invalid score probabilities: {ordered!r}")
     total = sum(ordered)
     if total <= 0.0 or not math.isclose(total, 1.0, rel_tol=1e-2, abs_tol=1e-2):
@@ -748,14 +838,23 @@ def _extract_score_probs(raw: Sequence[float] | dict[str, Any]) -> tuple[float, 
 
 
 def score_mad_confidence(probabilities: Sequence[float] | dict[str, Any]) -> float:
-    """Official Jev `score` MAD confidence: max(0, 1 - sum p_i |i - mode| / MAD_unif)."""
+    """Official Jev `score` MAD confidence: max(0, 1 - sum p_i |i - mode| / MAD_unif).
+
+    Breaks exact modal ties conservatively (maximum MAD / minimum confidence across
+    tied modes) so confidence is symmetric under level reversal.
+    """
     probs = _extract_score_probs(probabilities)
     n = len(probs)
     center = (n - 1) / 2.0
     mad_unif = sum(abs(i - center) for i in range(n)) / n
-    mode = max(range(n), key=lambda i: probs[i])
-    mad = sum(probs[i] * abs(i - mode) for i in range(n))
-    return max(0.0, 1.0 - mad / mad_unif)
+    max_p = max(probs)
+    tied_modes = [
+        i for i, p in enumerate(probs) if math.isclose(p, max_p, rel_tol=0.0, abs_tol=1e-12)
+    ]
+    worst_mad = max(
+        sum(probs[i] * abs(i - mode) for i in range(n)) for mode in tied_modes
+    )
+    return max(0.0, 1.0 - worst_mad / mad_unif)
 
 
 def evaluate_score_gate(
@@ -855,13 +954,23 @@ def conformal_e_value(score: float, calibration_negatives: Sequence[float]) -> E
 def rlcd_e_value(
     probability: float, *, eps: float = 1e-4, cap: float = 0.99, z0: float = 1.0
 ) -> EValueResult:
-    """Uninformed bounded odds fallback, explicitly tagged `parametric_fallback`."""
-    if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
+    """Uncalibrated bounded-odds heuristic (NOT a valid null-calibrated e-value).
+
+    Explicitly tagged `parametric_fallback=True`. Formal null rejection is disabled
+    for this heuristic path unless a verified null calibration bound is supplied.
+    """
+    prob = _require_finite_number(probability, "probability")
+    if not 0.0 <= prob <= 1.0:
         raise ValueError(f"probability must be in [0, 1] (got {probability!r})")
-    if z0 <= 0.0 or not math.isfinite(z0):
+    eps_val = _require_finite_number(eps, "eps")
+    cap_val = _require_finite_number(cap, "cap")
+    if not 0.0 < eps_val <= cap_val < 1.0:
+        raise ValueError(f"Require 0 < eps <= cap < 1 (got eps={eps!r}, cap={cap!r})")
+    z0_val = _require_finite_number(z0, "z0")
+    if z0_val <= 0.0:
         raise ValueError("z0 must be positive and finite")
-    p_clip = min(max(float(probability), eps), cap)
-    e_val = (p_clip / (1.0 - p_clip)) / z0
+    p_clip = min(max(prob, eps_val), cap_val)
+    e_val = (p_clip / (1.0 - p_clip)) / z0_val
     return EValueResult(
         e_value=e_val,
         p_value=None,
@@ -876,7 +985,7 @@ def score_to_e_value(
     *,
     z0: float = 1.0,
 ) -> EValueResult:
-    """Convert a score to a conformal e-value when calibration data exist, else parametric fallback."""
+    """Convert a score to a conformal e-value when calibration data exist, else heuristic fallback."""
     if calibration_negatives:
         return conformal_e_value(score, calibration_negatives)
     return rlcd_e_value(score, z0=z0)
@@ -888,30 +997,32 @@ def vovk_wang_average(
     """Vovk & Wang (2021, Thm 3.1) arithmetic average valid under arbitrary dependence."""
     if not e_values:
         raise ValueError("e_values must be non-empty")
-    if any(not math.isfinite(e) or e < 0.0 for e in e_values):
+    clean_e = [_require_finite_number(e, f"e_values[{i}]") for i, e in enumerate(e_values)]
+    if any(e < 0.0 for e in clean_e):
         raise ValueError(f"e-values must be finite and non-negative (got {e_values!r})")
     if weights is None:
-        return sum(e_values) / len(e_values)
-    if len(weights) != len(e_values):
+        return sum(clean_e) / len(clean_e)
+    if len(weights) != len(clean_e):
         raise ValueError("weights must match e_values length")
-    if any(not math.isfinite(w) or w < 0.0 for w in weights):
+    clean_w = [_require_finite_number(w, f"weights[{i}]") for i, w in enumerate(weights)]
+    if any(w < 0.0 for w in clean_w):
         raise ValueError("weights must be finite and non-negative")
-    total_w = sum(weights)
+    total_w = sum(clean_w)
     if total_w <= 0.0:
         raise ValueError("weights must sum to a positive value")
-    return sum(w * e for w, e in zip(weights, e_values, strict=True)) / total_w
+    return sum(w * e for w, e in zip(clean_w, clean_e, strict=True)) / total_w
 
 
 def cross_scale_safe_average(
     wave_e_values: Sequence[float], weights: Sequence[float] | None = None
 ) -> float:
-    """Dependence-free cross-scale average valid even without conditional wave calibration."""
+    """Fixed-horizon Vovk-Wang cross-scale average (valid at a prespecified horizon only)."""
     return vovk_wang_average(wave_e_values, weights=weights)
 
 
 @dataclass(frozen=True)
 class SupermartingaleSnapshot:
-    """Immutable snapshot of multi-wave Ramdas test supermartingale state."""
+    """Immutable snapshot of multi-wave statistical gate state."""
 
     waves: int
     wealth: float
@@ -922,21 +1033,70 @@ class SupermartingaleSnapshot:
     calibration_basis: str
     parametric_fallback: bool
     wave_e_values: tuple[float, ...]
+    fixed_horizon: int | None = None
+
+
+def fixed_horizon_vovk_wang_test(
+    wave_e_values: Sequence[float],
+    *,
+    alpha: float = 0.05,
+    weights: Sequence[float] | None = None,
+    parametric_fallback: bool = False,
+) -> SupermartingaleSnapshot:
+    """Evaluate a prespecified fixed-horizon Vovk-Wang average (not anytime-valid).
+
+    Formal null rejection (`reject_null=True`) is enabled only when `parametric_fallback=False`
+    (verified null calibration) and evaluated once at the prespecified horizon.
+    """
+    alpha_val = _require_finite_number(alpha, "alpha")
+    if not 0.0 < alpha_val < 1.0:
+        raise ValueError(f"alpha must be in (0, 1) (got {alpha!r})")
+    avg = cross_scale_safe_average(wave_e_values, weights=weights)
+    threshold = 1.0 / alpha_val
+    basis = "parametric_fallback" if parametric_fallback else "fixed_horizon_vovk_wang"
+    return SupermartingaleSnapshot(
+        waves=len(wave_e_values),
+        wealth=1.0,
+        dependence_free_average=avg,
+        alpha=alpha_val,
+        threshold=threshold,
+        reject_null=(not parametric_fallback) and avg >= threshold,
+        calibration_basis=basis,
+        parametric_fallback=parametric_fallback,
+        wave_e_values=tuple(float(e) for e in wave_e_values),
+        fixed_horizon=len(wave_e_values),
+    )
 
 
 class TestSupermartingale:
     """Ramdas et al. (2023) anytime-valid test supermartingale across search waves.
 
     M_0 = 1, M_t = prod_{tau=1}^t ((1 - lambda_tau) + lambda_tau * E_bar^{(tau)}).
-    Strict conditional validity of the product M_t requires calibrating wave tau on
-    negatives surviving wave tau - 1; otherwise `reject_null` conservatively gates on
-    the dependence-free cross-scale average `dependence_free_average`.
+
+    Statistical validity contract:
+    - Anytime-valid optional stopping (`reject_null = wealth >= 1 / alpha`) applies ONLY
+      when every wave satisfies conditional calibration (`conditionally_calibrated=True`,
+      E[E_t | F_{t-1}] <= 1 with predictable betting fractions) and `parametric_fallback=False`.
+    - When waves are unconditionally calibrated (`conditionally_calibrated=False`), running
+      averages are NOT anytime-valid under optional stopping; formal rejection is allowed
+      ONLY at a prespecified `fixed_horizon` (`waves == fixed_horizon`), and stays `False`
+      at all intermediate steps (or whenever `fixed_horizon is None`).
+    - When `parametric_fallback=True` (uncalibrated heuristic such as `rlcd_e_value`),
+      formal rejection is ALWAYS disabled (`reject_null=False`).
     """
 
-    def __init__(self, *, alpha: float = 0.05) -> None:
-        if not 0.0 < alpha < 1.0:
+    def __init__(self, *, alpha: float = 0.05, fixed_horizon: int | None = None) -> None:
+        alpha_val = _require_finite_number(alpha, "alpha")
+        if not 0.0 < alpha_val < 1.0:
             raise ValueError(f"alpha must be in (0, 1) (got {alpha!r})")
-        self.alpha = alpha
+        if fixed_horizon is not None and (
+            isinstance(fixed_horizon, bool)
+            or not isinstance(fixed_horizon, int)
+            or fixed_horizon < 1
+        ):
+            raise ValueError("fixed_horizon must be a positive int or None")
+        self.alpha = alpha_val
+        self.fixed_horizon = fixed_horizon
         self.wealth = 1.0
         self._wave_e_values: list[float] = []
         self._all_conditional = True
@@ -950,19 +1110,29 @@ class TestSupermartingale:
         conditionally_calibrated: bool = False,
         parametric_fallback: bool = False,
     ) -> SupermartingaleSnapshot:
-        if not math.isfinite(wave_e_value) or wave_e_value < 0.0:
-            raise ValueError(f"wave_e_value must be finite and >= 0 (got {wave_e_value!r})")
-        if not 0.0 <= betting_fraction <= 1.0:
+        e_val = _require_finite_number(wave_e_value, "wave_e_value")
+        if e_val < 0.0:
+            raise ValueError(f"wave_e_value must be >= 0 (got {wave_e_value!r})")
+        lam = _require_finite_number(betting_fraction, "betting_fraction")
+        if not 0.0 <= lam <= 1.0:
             raise ValueError("betting_fraction must be in [0, 1]")
+        if (
+            self.fixed_horizon is not None
+            and len(self._wave_e_values) >= self.fixed_horizon
+        ):
+            raise ValueError(
+                f"Cannot update beyond prespecified fixed_horizon={self.fixed_horizon}"
+            )
 
-        self.wealth *= (1.0 - betting_fraction) + betting_fraction * wave_e_value
-        self._wave_e_values.append(float(wave_e_value))
-        self._all_conditional &= conditionally_calibrated
-        self._any_parametric |= parametric_fallback
+        self.wealth *= (1.0 - lam) + lam * e_val
+        self._wave_e_values.append(e_val)
+        self._all_conditional &= bool(conditionally_calibrated)
+        self._any_parametric |= bool(parametric_fallback)
         return self.snapshot()
 
     def snapshot(self) -> SupermartingaleSnapshot:
         threshold = 1.0 / self.alpha
+        n_waves = len(self._wave_e_values)
         safe_avg = (
             cross_scale_safe_average(self._wave_e_values)
             if self._wave_e_values
@@ -970,21 +1140,25 @@ class TestSupermartingale:
         )
         if self._any_parametric:
             basis = "parametric_fallback"
-            active_stat = safe_avg
-        elif self._all_conditional and self._wave_e_values:
+            reject = False
+        elif self._all_conditional and n_waves > 0:
             basis = "conditional_supermartingale"
-            active_stat = self.wealth
+            reject = self.wealth >= threshold
+        elif self.fixed_horizon is not None and n_waves == self.fixed_horizon:
+            basis = "fixed_horizon_vovk_wang"
+            reject = safe_avg >= threshold
         else:
-            basis = "unconditional_cross_scale_average"
-            active_stat = safe_avg
+            basis = "unconditional_no_optional_stopping"
+            reject = False
         return SupermartingaleSnapshot(
-            waves=len(self._wave_e_values),
+            waves=n_waves,
             wealth=self.wealth,
             dependence_free_average=safe_avg,
             alpha=self.alpha,
             threshold=threshold,
-            reject_null=bool(self._wave_e_values) and active_stat >= threshold,
+            reject_null=reject,
             calibration_basis=basis,
             parametric_fallback=self._any_parametric,
             wave_e_values=tuple(self._wave_e_values),
+            fixed_horizon=self.fixed_horizon,
         )

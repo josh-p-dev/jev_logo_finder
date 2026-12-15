@@ -49,12 +49,13 @@ $$(T - 1)\,V_{\text{ref}} < T(Q - 1)\,V_p$$
 
 ## 4. Dependence-Safe E-Value Abstention
 
-- Conformal calibration `conformal_e_value()` computes $u(s) = (1 + \#\{s_j \ge s\}) / (M + 1)$ and $E(s) = 1 / (2\sqrt{u(s)})$ with $\mathbb{E}_{H_0}[E] \le 1$; when no held-out absent calibration scores exist, `rlcd_e_value()` explicitly marks `parametric_fallback=True`.
-- `vovk_wang_average()` averages within-wave e-values (valid under 100% vote correlation such as [`example/absent.json`](../example/absent.json)).
-- `TestSupermartingale` tracks Ramdas's product wealth $M_t$ when waves are conditionally calibrated and otherwise conservatively gates on the dependence-free cross-scale average.
+- Conformal calibration `conformal_e_value()` computes $u(s) = (1 + \#\{s_j \ge s\}) / (M + 1)$ and $E(s) = 1 / (2\sqrt{u(s)})$ with $\mathbb{E}_{H_0}[E] \le 1$.
+- `rlcd_e_value()` is an **uncalibrated bounded-odds heuristic** (`parametric_fallback=True`), not a valid null-calibrated e-value; formal null rejection (`reject_null=True`) is always disabled on `parametric_fallback=True` paths unless a verified null calibration bound is supplied.
+- `vovk_wang_average()` averages e-values within a wave (valid under 100% vote correlation such as [`example/absent.json`](../example/absent.json)).
+- `TestSupermartingale` reserves anytime-valid optional stopping (`wealth >= 1 / alpha`) strictly for conditionally calibrated waves ($\mathbb{E}[E_t \mid \mathcal{F}_{t-1}] \le 1$ with predictable betting fractions). Because running averages over unconditionally calibrated waves are **not** anytime-valid under optional stopping, unconditional averages only evaluate `reject_null` once at a prespecified `fixed_horizon` (`TestSupermartingale(fixed_horizon=H)` or `fixed_horizon_vovk_wang_test()`).
 
 ## Honest Limits
 
 - Projective-plane pools are for full-resolution cropped candidates (`>= 280x280` per slot); shrinking whole boards into pool grids violates the Human Test.
 - Full `Q=4` concurrent screening spends more input tokens than a clear-pair shortcut on clean boards and is intended for ambiguous shortlists or dedicated screening.
-- Conditional multi-wave supermartingale validity requires stage-conditional negative calibration; unconditional runs expose `calibration_basis="unconditional_cross_scale_average"` and gate on the cross-scale average.
+- `TestSupermartingale` optional stopping requires genuine conditional calibration ($\mathbb{E}[E_t \mid \mathcal{F}_{t-1}] \le 1$) on hard negatives surviving wave $t - 1$; unconditionally calibrated averages are valid only at a prespecified fixed horizon, and `rlcd_e_value()` is an uncalibrated heuristic that never emits `reject_null=True`.
