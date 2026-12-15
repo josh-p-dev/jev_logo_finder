@@ -10,7 +10,7 @@
 4. For every reference ink pixel, look up the distance to candidate ink. Repeat in reverse. The maximum of both sets is the **stroke error**. One direction catches a missing stroke and the other catches an added one.
 5. Accept the first of the three highest-ranked eligible crops whose error is at most four pixels. Abstain if none passes or another eligible, geometrically valid crop ties the winner, even outside the first three. Save distances for the full pool so a reviewer can remove Jev and rescore the same proposals.
 
-This is a symmetric Hausdorff distance on normalized masks. Four pixels is a development tolerance, one sixteenth of the canvas width. It is **not** a calibrated probability of presence. A speck of noise can veto a real match. A pair of subtly different symbols can pass together. The top-three budget can also discard a true match. [Round 1](../../RESEARCH.md) measures that tradeoff.
+This approximates the symmetric [Hausdorff distance](https://people.eecs.berkeley.edu/~malik/cs294/Huttenlocher93.pdf) on normalized masks. Four pixels is a development tolerance, one sixteenth of the canvas width. It is **not** a calibrated probability of presence. A speck of noise can veto a real match. A pair of subtly different symbols can pass together. The top-three budget can also discard a true match. [Round 1](../../RESEARCH.md) measures that tradeoff.
 
 ## Ask for a place in plain English
 

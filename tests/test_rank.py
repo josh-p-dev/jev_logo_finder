@@ -32,10 +32,12 @@ class RankTests(unittest.TestCase):
             self.assertEqual(state["reference"], "img-target")
             self.assertEqual(len(assets), 13)
             self.assertEqual(state.get("location_request"), where)
-            self.assertEqual(len(questions), 16 if where else 12)
+            sides = {name for name in questions if not name.isdigit()}
+            self.assertEqual(len(questions), 12 + len(sides))
+            self.assertLessEqual(len(sides), 4 if where else 0)
             answers = {}
             if where:
-                for side in ("top_left", "top_right", "bottom_left", "bottom_right"):
+                for side in sides:
                     spatial = questions[side]
                     self.assertEqual(spatial["type"], "noul")
                     self.assertIn(side.replace("_", " "), spatial["instructions"])
@@ -56,6 +58,10 @@ class RankTests(unittest.TestCase):
         self.ask.assert_called_once()
         self.assertEqual(result["metrics"]["waves"], 1)
         self.assertEqual(len(result["screen"]), 12)
+        if where:
+            positions = {row["position"].replace(" ", "_") for row in result["screen"]}
+            names = self.ask.call_args.args[1]
+            self.assertEqual(positions, {n for n in names if not n.isdigit()})
         return result
 
     def test_weak_relative_leader_can_win(self):
@@ -116,6 +122,7 @@ class RankTests(unittest.TestCase):
         for options in (
             {"mode": "unknown"},
             {"mode": "rank", "key": None},
+            {"mode": "rank", "screen": 4},
             {"mode": "rank", "screen": 8},
             {"mode": "rank", "where": " "},
             {"mode": "rank", "where": "x" * 257},

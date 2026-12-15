@@ -115,8 +115,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--out", type=Path, default=Path("results/benchmark"))
-    parser.add_argument("--mode", choices=["hybrid", "pure", "auto"], default="hybrid")
-    parser.add_argument("--screen", type=int, default=4)
+    parser.add_argument(
+        "--mode", choices=["hybrid", "pure", "auto", "rank"], default="hybrid"
+    )
+    parser.add_argument("--screen", type=int)
     parser.add_argument("--quarter-turns", action="store_true")
     parser.add_argument(
         "--live", action="store_true", help="Send images to Jev for paid inference"
@@ -124,7 +126,7 @@ def main():
     parser.add_argument("--key-file", type=Path, default=Path("typesafeAPI_key.txt"))
     args = parser.parse_args()
     try:
-        validate_options(
+        args.screen = validate_options(
             args.mode, args.screen, args.quarter_turns, offline=not args.live
         )
     except ValueError as error:

@@ -388,11 +388,13 @@ def hybrid(
 
 
 def validate_options(mode, screen, quarter_turns, *, offline, where=None):
+    if screen is None:
+        screen = ranking.POOL if mode == "rank" else 4
     if mode not in ("hybrid", "auto", "pure", "rank") or not 4 <= screen <= 16:
         raise ValueError(
             "Choose hybrid, pure, auto or rank with screen size 4 through 16"
         )
-    if mode == "rank" and screen not in (4, ranking.POOL):
+    if mode == "rank" and screen != ranking.POOL:
         raise ValueError("Rank uses a fixed pool of 12. Omit --screen.")
     if where is not None and (mode != "rank" or not where.strip() or len(where) > 256):
         raise ValueError(
@@ -402,6 +404,7 @@ def validate_options(mode, screen, quarter_turns, *, offline, where=None):
         raise ValueError("Offline mode supports only the default local shortlist")
     if mode == "pure" and (screen != 4 or quarter_turns):
         raise ValueError("Pure mode has no local screen or template rotation")
+    return screen
 
 
 def find(
@@ -410,11 +413,11 @@ def find(
     key=None,
     *,
     mode="hybrid",
-    screen=4,
+    screen=None,
     quarter_turns=False,
     where=None,
 ):
-    validate_options(mode, screen, quarter_turns, offline=not key, where=where)
+    screen = validate_options(mode, screen, quarter_turns, offline=not key, where=where)
     start = perf_counter()
     client = Jev(key) if key else None
     if mode == "pure":
@@ -522,9 +525,8 @@ def main():
     parser.add_argument(
         "--screen",
         type=int,
-        default=4,
         metavar="K",
-        help="5 to 16 enables a batched candidate screen and dense window search",
+        help="5 to 16 enables dense search. Rank always uses 12.",
     )
     parser.add_argument(
         "--quarter-turns",
