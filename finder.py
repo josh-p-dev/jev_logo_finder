@@ -14,82 +14,54 @@ import requests
 
 import pyramid
 import ranking
+from fast_cv import (
+    correlations,
+    crop,
+    fit,
+    foreground,
+    ink_layers,
+    make_tiles,
+    patches_for,
+    proposals,
+    shortlist,
+    tile,
+    windows,
+)
 from imaging import read_image
 from jev import MODEL, Jev, encode
-from windows import ink_layers, windows
 
 SLOTS = ("upper_left", "upper_right", "lower_left", "lower_right")
+COMPRESS_MODES = ("none", "auto", "zstd", "gzip")
 
-
-def foreground(image):
-    """Estimate the background on a small sample and keep contrast of either polarity."""
-
-    def contrast(background):
-        b, g, r = cv.split(cv.absdiff(image, background))
-        ink = cv.max(cv.max(b, g), r)
-        cut, binary = cv.threshold(ink, 0, 255, cv.THRESH_OTSU)
-        return ink, cut, binary
-
-    sample = cv.resize(image, (64, 64), interpolation=cv.INTER_NEAREST).reshape(-1, 3)
-    ink, cut, binary = contrast(tuple(int(np.bincount(c).argmax()) for c in sample.T))
-    # On a gradient the most frequent exact color can be the glyphs themselves.
-    if cv.countNonZero(binary) > ink.size / 2:
-        ink, cut, _ = contrast(tuple(np.median(sample, axis=0).tolist()))
-    # Keep the dim antialiased edges of thin strokes.
-    noise = cv.mean(ink, cv.compare(ink, int(cut), cv.CMP_LE))[0]
-    mask = cv.compare(ink, round((noise + cut) / 2), cv.CMP_GT)
-    return cv.subtract(ink, int(noise)), mask
-
-
-def crop(image, box):
-    x, y, w, h = box
-    return image[y : y + h, x : x + w]
-
-
-def fit(patch, side, margin):
-    """Preserve the aspect ratio of every glyph, including the reference."""
-    h, w = patch.shape
-    scale = (side - 2 * margin) / max(h, w)
-    w, h = max(1, round(w * scale)), max(1, round(h * scale))
-    x, y = (side - w) // 2, (side - h) // 2
-    canvas = np.zeros((side, side), np.uint8)
-    method = cv.INTER_AREA if scale < 1 else cv.INTER_LINEAR
-    canvas[y : y + h, x : x + w] = cv.resize(patch, (w, h), interpolation=method)
-    return canvas
-
-
-def correlations(patches, ref, quarter_turns):
-    """Compare all boxes against one or four orientations in one matrix pass."""
-    templates = [np.rot90(ref, k) for k in range(4)] if quarter_turns else [ref]
-    # Smooth only the descriptors. Jev still sees the original stroke detail.
-    samples = np.stack(
-        [cv.GaussianBlur(fit(p, 24, 1), (3, 3), 0) for p in patches + templates]
-    ).astype(np.float32)
-    rows = samples.reshape(len(samples), -1)
-    rows -= rows.mean(axis=1, keepdims=True)
-    rows /= np.linalg.norm(rows, axis=1, keepdims=True).clip(min=1)
-    n = len(patches)
-    return np.einsum("ij,kj->ik", rows[:n], rows[n:])
-
-
-def shortlist(board, reference, limit=4, *, quarter_turns=False):
-    ink, mask = foreground(board)
-    ref, ref_mask = foreground(reference)
-    ref = crop(ref, cv.boundingRect(ref_mask))
-    if not ref.size:
-        raise ValueError("Blank reference")
-    contours, _ = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
-    boxes = [b for b in map(cv.boundingRect, contours) if min(b[2:]) >= 3]
-    if not boxes:
-        return ink, ref, [], 0
-    patches = [crop(ink, b) for b in boxes]
-    scores = correlations(patches, ref, quarter_turns).max(axis=1)
-    best = np.argsort(-scores, kind="stable")[:limit]
-    return ink, ref, [(float(scores[i]), boxes[i]) for i in best], len(boxes)
-
-
-def tile(patch):
-    return cv.normalize(fit(patch, 280, 28), None, 255, 0, cv.NORM_INF)
+__all__ = [
+    "COMPRESS_MODES",
+    "SLOTS",
+    "ask",
+    "build_parser",
+    "correlations",
+    "crop",
+    "decide",
+    "find",
+    "fit",
+    "foreground",
+    "grid_of",
+    "hybrid",
+    "ink_layers",
+    "judge",
+    "main",
+    "make_tiles",
+    "patches_for",
+    "proposals",
+    "read_image",
+    "read_key",
+    "save_result",
+    "separated",
+    "shortlist",
+    "tile",
+    "validate_options",
+    "verify_split",
+    "windows",
+]
 
 
 def grid_of(tiles, order):
@@ -106,8 +78,10 @@ def ask(client, target, tiles, order):
         },
         "pick": {
             "type": "choice",
-            "instructions": "Which quadrant of `grid` contains the same symbol as `reference`? "
-            "Compare stroke layout and internal gaps. Ignore blur and brightness.",
+            "instructions": (
+                "Which quadrant of `grid` contains the same symbol as `reference`? "
+                "Compare stroke layout and internal gaps. Ignore blur and brightness."
+            ),
             "criteria": {s: s.replace("_", " ") + " quadrant" for s in SLOTS},
         },
         "present": {
@@ -132,17 +106,6 @@ def ask(client, target, tiles, order):
         "usage": data.get("usage"),
         "elapsed_ms": round((perf_counter() - start) * 1000),
     }
-
-
-def patches_for(layers, items):
-    return [
-        np.rot90(crop(layers[c.get("layer", 0)], c["box_xywh"]), -c.get("turns_ccw", 0))
-        for c in items
-    ]
-
-
-def make_tiles(layers, items):
-    return [tile(patch) for patch in patches_for(layers, items)]
 
 
 def verify_split(client, ref, tiles):
@@ -175,73 +138,6 @@ def decide(calls, count):
     return winner, tally, presence
 
 
-def proposals(board, ink, ref, candidates, limit, quarter_turns):
-    """Reserve space for both contours and spatially distinct window matches."""
-    items = []
-    if limit > 4:
-        dense = []
-        layers = [ink, *ink_layers(board)]
-        for channel, plane in enumerate(layers):
-            for k in range(4 if quarter_turns else 1):
-                for score, box in windows(plane, np.rot90(ref, k), limit=limit // 2):
-                    dense.append((score, box, k, channel))
-        for score, box, k, channel in sorted(dense, reverse=True):
-            if any(pyramid.iou(c["box_xywh"], box) > 0.5 for c in items):
-                continue
-            items.append(
-                {
-                    "correlation": score,
-                    "box_xywh": box,
-                    "source": "window",
-                    "turns_ccw": k,
-                    "layer": channel,
-                }
-            )
-            if len(items) >= limit // 2:
-                break
-    else:
-        layers = [ink]
-    if (
-        candidates
-        and items
-        and pyramid.iou(candidates[0][1], items[0]["box_xywh"]) > 0.5
-    ):
-        # A template window can shave off stroke ends. Keep the full outline
-        # when both retrieval methods independently chose the same region.
-        score, box = candidates[0]
-        items[0] = {
-            "source": "contour",
-            "correlation": score,
-            "box_xywh": box,
-            "also_top_contour": True,
-            "window_xywh": items[0]["box_xywh"],
-            "turns_ccw": items[0]["turns_ccw"],
-            "layer": 0,
-        }
-    turns = [0] * len(candidates)
-    if quarter_turns and candidates:
-        turns = (
-            correlations([crop(ink, b) for _, b in candidates], ref, True)
-            .argmax(axis=1)
-            .tolist()
-        )
-    for (score, box), k in zip(candidates, turns):
-        if len(items) >= limit:
-            break
-        if limit > 4 and any(pyramid.iou(c["box_xywh"], box) > 0.5 for c in items):
-            continue
-        items.append(
-            {
-                "correlation": score,
-                "box_xywh": box,
-                "source": "contour",
-                "turns_ccw": k,
-                "layer": 0,
-            }
-        )
-    return layers, items
-
-
 def separated(scores, index):
     """A threshold crossing alone is unstable when two candidates nearly tie."""
     second = max((p for i, p in enumerate(scores) if i != index), default=0)
@@ -258,24 +154,34 @@ def hybrid(
     adaptive=False,
     rank=False,
     where=None,
+    any_angle=False,
 ):
     start = perf_counter()
     if adaptive or rank:
         screen = ranking.POOL
     ink, ref, candidates, count = shortlist(
-        board, reference, limit=screen, quarter_turns=quarter_turns
+        board,
+        reference,
+        limit=screen,
+        quarter_turns=quarter_turns,
+        any_angle=any_angle,
+        return_angles=any_angle,
     )
     probe = []
-    probe_ms = 0
+    probe_ms = 0.0
     if adaptive and len(candidates) >= 2:
         # The descriptors have unit length. Squared distance is 2 * (1 - NCC).
         first, second = candidates[0][0], candidates[1][0]
         if 1 - first < 0.5 * (1 - second):
-            _, pair = proposals(board, ink, ref, candidates[:2], 2, quarter_turns)
+            _, pair = proposals(
+                board, ink, ref, candidates[:2], 2, quarter_turns, any_angle=any_angle
+            )
             then = perf_counter()
             scores = verify_split(client, ref, make_tiles([ink], pair))
             probe_ms = (perf_counter() - then) * 1000
-            probe = [dict(**c, score=p) for c, p in zip(pair, scores)]
+            probe = [
+                {**c, "score": p} for c, p in zip(pair, scores, strict=True)
+            ]
             if scores[0] >= 0.75 and scores[1] <= 0.25:
                 return {
                     "mode": "hybrid",
@@ -289,7 +195,9 @@ def hybrid(
                     "presence": scores[0],
                     "box_xywh": pair[0]["box_xywh"],
                 }
-    layers, items = proposals(board, ink, ref, candidates, screen, quarter_turns)
+    layers, items = proposals(
+        board, ink, ref, candidates, screen, quarter_turns, any_angle=any_angle
+    )
     result = {
         "mode": "hybrid" if client else "offline",
         "proposals": count,
@@ -329,7 +237,7 @@ def hybrid(
         ranked = sorted(range(len(items)), key=lambda i: -scores[i])
         top = scores[ranked[0]]
         result.update(
-            screen=[dict(**c, score=p) for c, p in zip(items, scores)],
+            screen=[{**c, "score": p} for c, p in zip(items, scores, strict=True)],
             waves=result["waves"] + 1,
             presence=top,
             status="uncertain",
@@ -387,7 +295,16 @@ def hybrid(
     return result
 
 
-def validate_options(mode, screen, quarter_turns, *, offline, where=None):
+def validate_options(
+    mode,
+    screen,
+    quarter_turns,
+    *,
+    offline,
+    where=None,
+    any_angle=False,
+    compress="none",
+):
     if screen is None:
         screen = ranking.POOL if mode == "rank" else 4
     if mode not in ("hybrid", "auto", "pure", "rank") or not 4 <= screen <= 16:
@@ -400,9 +317,11 @@ def validate_options(mode, screen, quarter_turns, *, offline, where=None):
         raise ValueError(
             "--where requires --mode rank and a location phrase of 1 to 256 characters"
         )
+    if compress not in COMPRESS_MODES:
+        raise ValueError(f"Choose compress from {COMPRESS_MODES}")
     if offline and (mode != "hybrid" or screen != 4):
         raise ValueError("Offline mode supports only the default local shortlist")
-    if mode == "pure" and (screen != 4 or quarter_turns):
+    if mode == "pure" and (screen != 4 or quarter_turns or any_angle):
         raise ValueError("Pure mode has no local screen or template rotation")
     return screen
 
@@ -414,38 +333,54 @@ def find(
     *,
     mode="hybrid",
     screen=None,
-    quarter_turns=False,
     where=None,
+    quarter_turns=False,
+    any_angle=False,
+    compress="none",
 ):
-    screen = validate_options(mode, screen, quarter_turns, offline=not key, where=where)
+    screen = validate_options(
+        mode,
+        screen,
+        quarter_turns,
+        offline=not key,
+        where=where,
+        any_angle=any_angle,
+        compress=compress,
+    )
     start = perf_counter()
-    client = Jev(key) if key else None
-    if mode == "pure":
-        result = pyramid.search(client, board, reference)
-    else:
-        result = hybrid(
-            board,
-            reference,
-            client,
-            screen,
-            quarter_turns,
-            adaptive=mode == "auto" and screen == 4,
-            rank=mode == "rank",
-            where=where,
-        )
-        if (
-            mode == "auto"
-            and not result["box_xywh"]
-            and result.get("decision") != "no_screen_support"
-        ):
-            first = result
+    client = Jev(key, compress=compress) if key else None
+    try:
+        if mode == "pure":
             result = pyramid.search(client, board, reference)
-            result["fallback_from"] = first
-            result["waves"] += first["waves"]
-    if client:
-        result.update(
-            model=MODEL, metrics=dict(**client.metrics(), waves=result.pop("waves"))
-        )
+        else:
+            result = hybrid(
+                board,
+                reference,
+                client,
+                screen,
+                quarter_turns,
+                adaptive=mode == "auto" and screen == 4,
+                rank=mode == "rank",
+                where=where,
+                any_angle=any_angle,
+            )
+            if (
+                mode == "auto"
+                and not result["box_xywh"]
+                and result.get("decision") != "no_screen_support"
+            ):
+                first = result
+                result = pyramid.search(client, board, reference)
+                result["fallback_from"] = first
+                result["waves"] += first["waves"]
+        if client:
+            result.update(
+                model=MODEL,
+                metrics=dict(**client.metrics(), waves=result.pop("waves")),
+            )
+    finally:
+        if client is not None:
+            client.close()
     result.update(
         requested_mode=mode,
         size_wh=list(board.shape[1::-1]),
@@ -468,6 +403,9 @@ def read_key(path):
 
 
 def save_result(out, board, result, *, html=None):
+    out = Path(out)
+    if out.exists() and not out.is_dir():
+        raise ValueError(f"Output path exists and is not a directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     report = out / "result.json"
     replay = out / "replay.html"
@@ -506,9 +444,7 @@ def save_result(out, board, result, *, html=None):
             raise OSError(f"Couldn't save {name}")
 
 
-def main():
-    # Tiny thumbnail filters cost more to schedule across a CPU pool than to run.
-    cv.setNumThreads(1)
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", type=Path)
     parser.add_argument("reference", type=Path)
@@ -534,6 +470,17 @@ def main():
         help="Allow 90, 180 and 270 degree rotations of the reference",
     )
     parser.add_argument(
+        "--any-angle",
+        action="store_true",
+        help="Allow arbitrary 0..360 degree rotations with canonical crop de-rotation",
+    )
+    parser.add_argument(
+        "--compress",
+        choices=COMPRESS_MODES,
+        default="none",
+        help="HTTP Content-Encoding for Jev requests (none, auto, zstd, gzip)",
+    )
+    parser.add_argument(
         "--offline", action="store_true", help="Return only the top local proposal"
     )
     parser.add_argument("--out", type=Path, default=Path("results"))
@@ -541,7 +488,14 @@ def main():
         "--replay", action="store_true", help="Also write a self-contained replay.html"
     )
     parser.add_argument("--key-file", type=Path, default=Path("typesafeAPI_key.txt"))
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv=None):
+    # Tiny thumbnail filters cost more to schedule across a CPU pool than to run.
+    cv.setNumThreads(1)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     try:
         validate_options(
             args.mode,
@@ -549,6 +503,8 @@ def main():
             args.quarter_turns,
             offline=args.offline,
             where=args.where,
+            any_angle=args.any_angle,
+            compress=args.compress,
         )
         key = None if args.offline else read_key(args.key_file)
         board = read_image(args.board)
@@ -557,9 +513,11 @@ def main():
             read_image(args.reference),
             key,
             quarter_turns=args.quarter_turns,
+            any_angle=args.any_angle,
             mode=args.mode,
             screen=args.screen,
             where=args.where,
+            compress=args.compress,
         )
         html = None
         if args.replay:

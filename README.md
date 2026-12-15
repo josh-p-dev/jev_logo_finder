@@ -27,6 +27,8 @@ On [blind Round 2](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issue
 
 With the same three-crop limit and stroke check, local ranking cleared **31/48**. Letting geometry choose from the entire pool cleared **48/48**. The [one miss](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html) explains the gap. The correct crop ranked fifth. These were fresh examples from two familiar synthetic families. [Compare all four methods](RESEARCH.md#blind-round-2) or [verify the scores offline](blind_exam/README.md#reproduce-round-2).
 
+These scores belong to [the frozen solver](https://github.com/josh-p-dev/jev_logo_finder/tree/blind-exam-v2-rc1). The current branch includes a newer image retrieval engine. Use the scoring kit to reproduce Round 2.
+
 ## Try the recorded search without a key
 
 Use Python 3.10 or later. From the project root, run

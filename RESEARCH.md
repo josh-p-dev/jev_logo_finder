@@ -23,6 +23,10 @@ A complete board requires both target locations at intersection over union ≥ 0
 
 **What did it cost?** The 144 requests used 487,440 input tokens, about $0.02047 at the [published price](https://docs.typesafe.ai/models). Median query times were 470 ms for Jev and 132 ms for wide. The two jobs overlapped on one machine. [Full results](https://github.com/josh-p-dev/jev_logo_finder/issues/20#issuecomment-7721375647) · [Recompute offline](blind_exam/README.md#reproduce-round-2)
 
+### After the freeze
+
+Integrating [the faster retrieval engine](https://github.com/josh-p-dev/jev_logo_finder/pull/23) left all 144 wide decisions unchanged in an offline check. The same candidate boxes appeared in the same order on 108 queries. Replaying the saved Jev scores on those 108 reproduced every stroke distance and decision. Of the other 36 queries, 23 reordered the same boxes and 13 changed the set. We skipped all 36. The published live result belongs to [e34a049](https://github.com/josh-p-dev/jev_logo_finder/tree/blind-exam-v2-rc1).
+
 ## Round 1 development replay
 
 On [Round 1](https://github.com/josh-p-dev/jev_logo_finder/issues/16#issuecomment-7720869924), the screen put the correct crop first on 89 of 96 present queries, counting stable order on ties. Only 31 survived the decision rules. We spent 372 grid calls on 93 queries. The new [rank route](docs/jev/rank.md) keeps the crop judgments and replaces those calls with a symmetric stroke check.

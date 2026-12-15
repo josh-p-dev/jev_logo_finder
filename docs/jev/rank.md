@@ -30,6 +30,8 @@ The first implementation repeated a position record in every question. It abstai
 
 ## Audit a fresh deal
 
+For **Round 2** use the [frozen kit](../../blind_exam/README.md#reproduce-round-2). Subsequent versions hash `fast_cv.py` as well. They can produce different candidate crops. Never reuse a live score for a different crop.
+
 The [protocol](https://github.com/josh-p-dev/jev_logo_finder/issues/20) freezes code before a separate evaluator draws new groups. The runner sees only content-addressed images and shuffled queries. It has no location prompt, answer key, group memberships or board-level quota. Use the same Python environment for both logs. Output paths must be new.
 
 ```sh

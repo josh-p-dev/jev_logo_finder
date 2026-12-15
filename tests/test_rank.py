@@ -6,6 +6,7 @@ from unittest.mock import patch
 import cv2 as cv
 import numpy as np
 
+import fast_cv
 import finder
 import ranking
 
@@ -117,6 +118,26 @@ class RankTests(unittest.TestCase):
         self.board[40:80, 120:160] = self.ref
         result = self.search([0.9, 0.9] + [0.1] * 10, where="right half")
         self.assertEqual(result["center_xy"], [140, 60])
+
+    def test_geometry_and_jev_receive_the_same_derotated_ink(self):
+        glyph = np.zeros((54, 36), dtype=np.uint8)
+        glyph[:, :8] = glyph[:8] = glyph[22:30, :26] = 255
+        rotated = fast_cv.rotate_tight(glyph, 35)
+        h, w = rotated.shape
+        item = {"box_xywh": (0, 0, w, h), "angle_deg": 35}
+        patch = finder.patches_for([rotated], [item])[0]
+        np.testing.assert_array_equal(
+            finder.make_tiles([rotated], [item])[0], finder.tile(patch)
+        )
+        target = ranking._shape(glyph, finder.fit)
+        self.assertLessEqual(
+            ranking._distance(target, ranking._shape(patch, finder.fit)),
+            ranking.MAX_DISTANCE,
+        )
+        self.assertGreater(
+            ranking._distance(target, ranking._shape(rotated, finder.fit)),
+            ranking.MAX_DISTANCE,
+        )
 
     def test_invalid_options_never_call_jev(self):
         for options in (

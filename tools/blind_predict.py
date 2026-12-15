@@ -20,6 +20,7 @@ import finder
 
 SOURCES = (
     "finder.py",
+    "fast_cv.py",
     "imaging.py",
     "jev.py",
     "pyramid.py",
