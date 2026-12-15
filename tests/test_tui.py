@@ -426,22 +426,33 @@ def test_drag_drop_quote_stripping_and_arbitrary_non_pink_live_runner(
     with Image.open(export_png) as rendered:
         assert rendered.size == (1280, 720)
 
-    # Reference-free --find mode (NO target logo image required!)
+    # Reference-free --find mode (matches exact feat/find-anything schema: checks + causal_drop!)
     def _fake_find_anything(board_cv, query, key):
         assert board_cv.shape[:2] == (400, 640)
         assert "striped shirt" in query
         assert key == "placeholder-test-value"
         return {
+            "mode": "find",
+            "requested_mode": "find",
+            "find_query": query,
             "status": "found",
             "decision": "causal_verified",
-            "find_query": query,
             "box_xywh": [420, 170, 48, 48],
             "presence": 0.91,
-            "proposals": 9,
+            "causal_drop": 0.85,
             "search_ms": 620.0,
             "model": "jev-1.14.0",
             "metrics": {"requests": 3, "input_tokens": 5100},
-            "candidates": [{"box_xywh": [420, 170, 48, 48], "correlation": 0.91}],
+            "checks": [
+                {
+                    "box_xywh": [400, 150, 88, 88],
+                    "estimate": [420, 170, 48, 48],
+                    "score": 0.91,
+                    "hidden": 0.06,
+                    "causal_drop": 0.85,
+                    "accepted": True,
+                }
+            ],
         }
 
     monkeypatch.setattr(finder, "find_anything", _fake_find_anything, raising=False)

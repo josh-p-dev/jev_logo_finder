@@ -467,6 +467,7 @@ def save_live_run_artifacts(
     board_pil: Image.Image,
     result: dict[str, Any],
     *,
+    logo_path: Path | None = None,
     out_dir: Path | None = None,
 ) -> Path:
     """Save marked.jpg, crop.png, result.json, and zero-key replay.html for a live run."""
@@ -492,9 +493,9 @@ def save_live_run_artifacts(
     # 3. crop.png (zoomed target crop when found, or top candidate crop when absent)
     crop_target = box
     if crop_target is None:
-        raw_cands = result.get("screen") or result.get("candidates") or []
-        if raw_cands and raw_cands[0].get("box_xywh"):
-            crop_target = raw_cands[0]["box_xywh"]
+        raw_cands = result.get("screen") or result.get("checks") or result.get("candidates") or []
+        if raw_cands:
+            crop_target = raw_cands[0].get("estimate") or raw_cands[0].get("box_xywh")
     if crop_target is not None and len(crop_target) == 4:
         cx, cy, cw, ch = _expand_context_box(tuple(int(v) for v in crop_target), board_pil.size)
         crop_img = board_pil.convert("RGB").crop((cx, cy, cx + cw, cy + ch))
@@ -502,14 +503,15 @@ def save_live_run_artifacts(
         crop_img = board_pil.convert("RGB")
     crop_img.save(out_dir / "crop.png", format="PNG")
 
-    # 4. Zero-key standalone replay.html (uses replay.py when available, clean HTML fallback otherwise)
+    # 4. Zero-key standalone replay.html (uses replay.render(board, ref, result) when available)
     html_path = out_dir / "replay.html"
     try:
         import imaging
         import replay
 
         board_cv = imaging.read_image(str(board_path))
-        html_text = replay.build(result, board_cv)
+        ref_cv = imaging.read_image(str(logo_path)) if logo_path is not None else None
+        html_text = replay.render(board_cv, ref_cv, result)
         html_path.write_text(html_text, encoding="utf-8")
     except Exception:
         status = str(result.get("status", "unknown"))
@@ -544,24 +546,41 @@ def payload_from_live_result(
     is_found = str(result.get("status")) == "found" and sel is not None
     bw, bh = board.size
 
-    raw_items = result.get("screen") or result.get("candidates") or []
+    raw_items = (
+        result.get("screen")
+        or result.get("checks")
+        or result.get("candidates")
+        or result.get("regions")
+        or []
+    )
     # Sort so selected target + highest context/visual scores appear first
     def _sort_key(item: dict[str, Any]) -> tuple[bool, float, float]:
-        box = item.get("box_xywh")
-        is_sel = bool(sel is not None and box is not None and list(box) == list(sel))
+        box = item.get("estimate") or item.get("proposal") or item.get("box_xywh")
+        is_sel = bool(
+            item.get("accepted")
+            or (sel is not None and box is not None and list(box) == list(sel))
+        )
         ctx = float(item.get("visual_context_score", item.get("score", 0.0)))
         vis = float(item.get("score", item.get("correlation", 0.0)))
         return (not is_sel, -ctx, -vis)
 
     cands: list[CandidateTelemetry] = []
     for idx, s in enumerate(sorted(raw_items, key=_sort_key)[:6]):
-        box = tuple(int(v) for v in s["box_xywh"])
-        is_sel = sel is not None and box == sel
+        raw_box = s.get("estimate") or s.get("proposal") or s.get("box_xywh")
+        if not raw_box or len(raw_box) != 4:
+            continue
+        box = tuple(int(v) for v in raw_box)
+        is_sel = bool(s.get("accepted") or (sel is not None and box == sel))
         ctx_raw = s.get("context_box_xywh")
         ctx_box = tuple(int(v) for v in ctx_raw) if ctx_raw else _expand_context_box(box, (bw, bh))
         vis = float(s.get("score", s.get("correlation", 0.0)))
         ctx = float(s["visual_context_score"]) if "visual_context_score" in s else vis
         dist = float(s.get("stroke_distance", 0.0))
+        extra_quad = (
+            f"hide {float(s['hidden']):.2f}"
+            if "hidden" in s
+            else ""
+        )
         cands.append(
             CandidateTelemetry(
                 label=f"CANDIDATE #{idx + 1:02d}",
@@ -571,16 +590,22 @@ def payload_from_live_result(
                 visual_score=vis,
                 context_score=ctx,
                 stroke_distance=dist,
+                quadrant=extra_quad,
                 selected=is_sel,
                 vetoed=not is_sel,
             )
         )
 
+    causal_drop = result.get("causal_drop")
+    extra_notes: list[str] = []
+    if causal_drop is not None:
+        extra_notes.append(f"CAUSAL DROP :: Δ -{float(causal_drop):.2f} (show vs hide)")
+
     return ScenePayload(
         scene_kind="rank_hit" if is_found else "absent_veto",
         title=f"LIVE BYO-KEY // {mode.upper()}",
         subtitle=f"Live jev-1.14.0 run · {reqs} req · {ms:.1f} ms",
-        where_prompt=where or "",
+        where_prompt=where or str(result.get("find_query") or ""),
         status=str(result.get("status", "uncertain")),
         decision=str(result.get("decision") or ("found" if is_found else "no_match")),
         exit_code=0 if is_found else 2,
@@ -597,6 +622,7 @@ def payload_from_live_result(
         threshold=float(result.get("eligible_threshold", 0.50)),
         model=str(result.get("model", "jev-1.14.0")),
         active_tab=6,
+        extra_notes=extra_notes,
     )
 
 
@@ -659,7 +685,13 @@ def run_live_search(
     display_prompt = find_query or where
     payload = payload_from_live_result(result, board_pil, where=display_prompt, mode=resolved_mode)
     if save_artifacts:
-        saved_dir = save_live_run_artifacts(board_path, board_pil, result, out_dir=out_dir)
+        saved_dir = save_live_run_artifacts(
+            board_path,
+            board_pil,
+            result,
+            logo_path=logo_path if not find_query else None,
+            out_dir=out_dir,
+        )
         payload.extra_notes = [f"SAVED :: {saved_dir}", *payload.extra_notes]
         payload.subtitle = f"{payload.subtitle} · saved {saved_dir.name}/"
     return payload, result
