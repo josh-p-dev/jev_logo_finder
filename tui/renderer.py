@@ -25,6 +25,8 @@ from typing import Literal
 import numpy as np
 from PIL import Image
 
+import jev_fast
+
 RendererKind = Literal["auto", "sixel", "kitty", "braille", "web", "console"]
 ResolvedRenderer = Literal["sixel", "kitty", "braille", "web", "console"]
 
@@ -322,6 +324,14 @@ def encode_sixel(
     """Encode an HD PIL image into a compact, vectorized RLE-compressed Sixel sequence."""
     n_colors = max(8, min(256, colors))
     rgb = _fit_target_size(image, max_width, max_height, align_h=6, fast=True)
+    if jev_fast.available():
+        rust_out = jev_fast.encode_sixel_rgb(
+            np.asarray(rgb, dtype=np.uint8),
+            colors=n_colors,
+            dither=dither,
+        )
+        if rust_out is not None:
+            return rust_out
     w, h = rgb.size
     pad_h = (6 - (h % 6)) % 6
     if pad_h:
@@ -560,14 +570,16 @@ class TerminalDisplay:
     @property
     def badge(self) -> str:
         if self.resolved == "kitty":
-            return "NATIVE HD · KITTY"
-        if self.resolved == "sixel":
-            return "NATIVE HD · SIXEL"
-        if self.resolved == "web":
-            return "HD CANVAS · BROWSER + CONSOLE"
-        if self.resolved == "console":
-            return "ANSI CONTROL CONSOLE"
-        return "SUBPIXEL · BRAILLE 2x4"
+            base = "NATIVE HD · KITTY"
+        elif self.resolved == "sixel":
+            base = "NATIVE HD · SIXEL"
+        elif self.resolved == "web":
+            base = "HD CANVAS · BROWSER + CONSOLE"
+        elif self.resolved == "console":
+            base = "ANSI CONTROL CONSOLE"
+        else:
+            base = "SUBPIXEL · BRAILLE 2x4"
+        return f"{base} · RUST" if jev_fast.available() else base
 
     def enter(self) -> None:
         if self._active:

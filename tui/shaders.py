@@ -21,6 +21,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
+import jev_fast
+
 # ---------------------------------------------------------------------------
 # Palette (Stark Obsidian, Pure White, Surgical Hot-Pink, Electric Cyan, Acid Lime)
 # ---------------------------------------------------------------------------
@@ -36,6 +38,20 @@ HOT_PINK_DEEP = (176, 14, 96)
 ELECTRIC_CYAN = (0, 240, 255)
 ACID_LIME = (204, 255, 0)
 VIOLET_GLITCH = (156, 77, 255)
+
+# 4x4 Bayer ordered dithering threshold matrix.
+_BAYER_4X4 = (
+    np.array(
+        [
+            [0, 8, 2, 10],
+            [12, 4, 14, 6],
+            [3, 11, 1, 9],
+            [15, 7, 13, 5],
+        ],
+        dtype=np.float32,
+    )
+    / 16.0
+)
 
 # 8x8 Bayer ordered dithering threshold matrix normalized to [0, 1).
 _BAYER_8X8 = (
@@ -264,6 +280,156 @@ def bayer_tile(height: int, width: int) -> np.ndarray:
     ry = (height + 7) // 8
     rx = (width + 7) // 8
     return np.tile(_BAYER_8X8, (ry, rx))[:height, :width]
+
+
+def bayer_dither_rgb(
+    rgb: np.ndarray,
+    *,
+    levels: int = 4,
+    strength: float = 1.0,
+) -> np.ndarray:
+    """Apply ordered 4x4 Bayer halftone quantization to an `(H, W, 3)` uint8 RGB array.
+
+    Uses the native Rust LUT kernel when `jev_fast` is available, with an exact
+    pure-NumPy fallback otherwise.
+    """
+    arr = np.ascontiguousarray(rgb, dtype=np.uint8)
+    if arr.ndim != 3 or arr.shape[2] != 3 or arr.shape[0] <= 0 or arr.shape[1] <= 0:
+        raise ValueError(f"Expected non-empty (H, W, 3) RGB uint8 array, got {arr.shape}")
+    if jev_fast.available():
+        rust_out = jev_fast.bayer_dither_rgb(arr, levels=levels, strength=strength)
+        if rust_out is not None:
+            return rust_out
+
+    h, w = arr.shape[:2]
+    lv = max(2, min(256, int(levels)))
+    max_idx = np.float32(lv - 1)
+    step = np.float32(255.0) / max_idx
+    inv_step = max_idx / np.float32(255.0)
+    str_c = np.float32(min(4.0, max(0.0, float(strength))) if math.isfinite(strength) else 1.0)
+    amp = step * str_c
+
+    b4 = ((_BAYER_4X4 * np.float32(16.0) + np.float32(0.5)) / np.float32(16.0) - np.float32(0.5)) * amp
+    tile = np.tile(b4, ((h + 3) // 4, (w + 3) // 4))[:h, :w, None]
+    shifted = np.clip(arr.astype(np.float32) + tile, np.float32(0.0), np.float32(255.0))
+    q = np.floor(shifted * inv_step + np.float32(0.5))
+    return np.clip(np.floor(q * step + np.float32(0.5)), np.float32(0.0), np.float32(255.0)).astype(np.uint8)
+
+
+def pixel_sort_glitch_rgb(
+    rgb: np.ndarray,
+    *,
+    phase: float = 0.0,
+    strength: float = 1.0,
+    seed: int = 2007,
+) -> np.ndarray:
+    """Apply vertical luminance column pixel-sort + 4x4 Bayer wave + RGB chromatic tears.
+
+    Uses the native Rust single-pass kernel when `jev_fast` is available, with an
+    exact pure-NumPy fallback otherwise.
+    """
+    arr = np.ascontiguousarray(rgb, dtype=np.uint8)
+    if arr.ndim != 3 or arr.shape[2] != 3 or arr.shape[0] <= 0 or arr.shape[1] <= 0:
+        raise ValueError(f"Expected non-empty (H, W, 3) RGB uint8 array, got {arr.shape}")
+    if jev_fast.available():
+        rust_out = jev_fast.pixel_sort_glitch_rgb(
+            arr,
+            phase=phase,
+            strength=strength,
+            seed=seed,
+        )
+        if rust_out is not None:
+            return rust_out
+
+    h, w = arr.shape[:2]
+    str_c = min(4.0, max(0.0, float(strength))) if math.isfinite(strength) else 1.0
+    phase_c = float(phase) if math.isfinite(phase) else 0.0
+
+    # 1. Integer BT.601 luminance 4-band vertical column stable sort.
+    luma8 = (
+        (
+            77 * arr[:, :, 0].astype(np.uint32)
+            + 150 * arr[:, :, 1].astype(np.uint32)
+            + 29 * arr[:, :, 2].astype(np.uint32)
+            + 128
+        )
+        >> 8
+    ).astype(np.uint8)
+    sorted_arr = arr.copy()
+    band_spans = (
+        (0, h // 2, False),
+        (h // 4, (h * 3) // 4, True),
+        (h // 2, h, False),
+        (h // 6, (h * 5) // 6, True),
+    )
+    all_cols = np.arange(w)
+    for idx_b, (y0, y1, reverse) in enumerate(band_spans):
+        if y1 - y0 < 4:
+            continue
+        sel_cols = all_cols[(all_cols & 3) == idx_b]
+        if sel_cols.size == 0:
+            continue
+        order = np.argsort(luma8[y0:y1, sel_cols], axis=0, kind="stable")
+        if reverse:
+            order = order[::-1]
+        sorted_arr[y0:y1, sel_cols] = arr[y0 + order, sel_cols[None, :]]
+
+    # 2. Separable 2D wave + 4x4 Bayer halftone blend with vertical y_roll.
+    xs = np.arange(w, dtype=np.uint32)
+    h_u = (xs * np.uint32(2_654_435_761) + np.uint32((int(seed) & 0xFFFFFFFF) * 2_246_822_519 & 0xFFFFFFFF))
+    h_u = h_u ^ (h_u >> np.uint32(16))
+    h_u = h_u * np.uint32(0x7FEB352D)
+    h_u = h_u ^ (h_u >> np.uint32(15))
+    col_phase = (h_u & np.uint32(0xFFFF)).astype(np.float32) * np.float32(2.0 * math.pi / 65_536.0)
+
+    nx_1d = np.arange(w, dtype=np.float32) / np.float32(max(1, w - 1)) if w > 1 else np.zeros(1, dtype=np.float32)
+    ny_1d = np.arange(h, dtype=np.float32) / np.float32(max(1, h - 1)) if h > 1 else np.zeros(1, dtype=np.float32)
+    row_w = (np.float32(0.5) + np.float32(0.28) * np.sin(ny_1d * np.float32(5.2) - np.float32(phase_c * 1.85)))[:, None]
+    col_w = (np.float32(0.22) * np.sin(nx_1d * np.float32(7.0) + np.float32(phase_c * 1.15) + col_phase))[None, :]
+    edge_1d = np.clip(
+        (
+            np.float32(0.85) * np.exp(-(((nx_1d - np.float32(0.07)) / np.float32(0.14)) ** 2))
+            + np.float32(0.88) * np.exp(-(((nx_1d - np.float32(0.93)) / np.float32(0.14)) ** 2))
+            + np.float32(0.34)
+        )
+        * np.float32(str_c),
+        np.float32(0.22),
+        np.float32(1.15),
+    )
+    bayer4_thr = np.tile(_BAYER_4X4 * np.float32(0.82), ((h + 3) // 4, (w + 3) // 4))[:h, :w]
+    use_sort = ((row_w + col_w) * edge_1d[None, :]) > bayer4_thr
+
+    y_roll = int(math.floor(phase_c * 24.0 + 0.5) if phase_c >= 0 else math.ceil(phase_c * 24.0 - 0.5)) % max(1, h)
+    if y_roll == 0:
+        out = np.where(use_sort[..., None], sorted_arr, arr)
+    else:
+        out = arr.copy()
+        m_top = use_sort[:y_roll]
+        out[:y_roll][m_top] = sorted_arr[h - y_roll :][m_top]
+        m_bot = use_sort[y_roll:]
+        out[y_roll:][m_bot] = sorted_arr[: h - y_roll][m_bot]
+
+    # 3. Rolling horizontal RGB chromatic tear pulses.
+    if w >= 2 and h >= 4:
+        cyan_half = np.array([ELECTRIC_CYAN[0] // 2, ELECTRIC_CYAN[1] // 2, ELECTRIC_CYAN[2] // 2], dtype=np.uint8)
+        pink_half = np.array([HOT_PINK[0] // 2, HOT_PINK[1] // 2, HOT_PINK[2] // 2], dtype=np.uint8)
+        span_h = max(1, h - 8)
+        for idx in range(6):
+            burst = abs(math.sin(phase_c * (2.6 + idx * 0.57) + idx * 1.9))
+            if burst < 0.35:
+                continue
+            ty = min(h - 1, int((idx * 53.0 + phase_c * (24.0 + idx * 7.0)) % span_h) + 2)
+            th = min(1 + (idx % 3), h - ty)
+            shift_f = (burst - 0.35) * 16.0 * (1.0 if idx % 2 == 0 else -1.0) * str_c
+            shift = int(math.floor(shift_f + 0.5) if shift_f >= 0 else math.ceil(shift_f - 0.5))
+            if shift != 0:
+                band = out[ty : ty + th].copy()
+                out[ty : ty + th, :, 0] = np.roll(band[:, :, 0], -shift, axis=1)
+                out[ty : ty + th, :, 2] = np.roll(band[:, :, 2], shift, axis=1)
+            if burst > 0.78:
+                half_col = cyan_half if (idx % 2 == 0) else pink_half
+                out[ty, :, :] = np.minimum(255, (out[ty, :, :] >> 1).astype(np.uint16) + half_col).astype(np.uint8)
+    return out
 
 
 def apply_bayer_dissolve(
@@ -495,10 +661,32 @@ class LiveGlitchBackdrop:
         self.bayer_thr = (bayer_tile(sh, sw) * 0.82).astype(np.float32)
         self._cyan_half = np.array([ELECTRIC_CYAN[0] // 2, ELECTRIC_CYAN[1] // 2, ELECTRIC_CYAN[2] // 2], dtype=np.uint8)
         self._pink_half = np.array([HOT_PINK[0] // 2, HOT_PINK[1] // 2, HOT_PINK[2] // 2], dtype=np.uint8)
+        self._rgba_buf: np.ndarray | None = None
 
     def render(self, phase: float) -> Image.Image:
         """Render one living procedural glitch frame at continuous time `phase` (seconds)."""
         sw, sh = self._sw, self._sh
+        if jev_fast.available():
+            if self._rgba_buf is None:
+                self._rgba_buf = np.empty((self.height, self.width, 4), dtype=np.uint8)
+            rgba = jev_fast.live_glitch_frame_rgba(
+                self.base_rgb,
+                self.sorted_rgb,
+                self.edge_1d,
+                self.col_phase_1d,
+                out_width=self.width,
+                out_height=self.height,
+                phase=phase,
+                glitch_strength=self.glitch_strength,
+                out_buf=self._rgba_buf,
+            )
+            if rgba is not None:
+                img = Image.fromarray(rgba, mode="RGBA")
+                draw_checkerboard_strip(img, (0, 0, 8, self.height), cell=4, alpha=165)
+                draw_checkerboard_strip(img, (self.width - 8, 0, self.width, self.height), cell=4, alpha=165)
+                draw_iridescent_glitch_edge_bars(img, margin=12, top=14, bottom=self.height - 14, seed=self.seed + int(phase * 6.0))
+                return img
+
         # 1. Continuous separable 2D pixel-sort melt wave + ordered 8x8 Bayer halftone mask
         row_w = (0.5 + 0.28 * np.sin(self.ny_1d * 5.2 - phase * 1.85))[:, None]
         col_w = (0.22 * np.sin(self.nx_1d * 7.0 + phase * 1.15 + self.col_phase_1d))[None, :]

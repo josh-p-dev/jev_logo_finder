@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
+import jev_fast
 from tui.shaders import (
     ACID_LIME,
     ELECTRIC_CYAN,
@@ -467,7 +468,10 @@ class HDCompositor:
         d.line((24, 41, self.width - 25, 41), fill=(255, 30, 138, 125), width=1)
         draw_tracked_text(d, (36, 21), "TYPESAFE // JEV-1.14.0", load_font("mono_bold", 11), fill=(*PURE_WHITE, 245), tracking=1.0)
         draw_tracked_text(d, (230, 21), "SYSTEM ONE VISUAL GROUNDING", load_font("mono", 11), fill=(*ELECTRIC_CYAN, 230), tracking=0.7)
-        rt = f"{payload.renderer_badge}  ·  ZERO-KEY + BYO-KEY LIVE"
+        badge = payload.renderer_badge
+        if jev_fast.available() and "RUST" not in badge:
+            badge = f"{badge} · RUST"
+        rt = f"{badge}  ·  ZERO-KEY + BYO-KEY LIVE"
         rw, _ = measure_tracked_text(rt, load_font("mono", 11), tracking=0.5)
         draw_tracked_text(d, (self.width - rw - 36, 21), rt, load_font("mono", 11), fill=(*SILVER_ICE, 220), tracking=0.5)
 

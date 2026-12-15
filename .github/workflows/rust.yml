@@ -1,0 +1,58 @@
+name: Rust native accelerator
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-accel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-accel:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+      - name: Rust format check
+        run: cargo fmt --manifest-path rust/jev_fast/Cargo.toml --check
+      - name: Rust clippy (-D warnings)
+        run: cargo clippy --manifest-path rust/jev_fast/Cargo.toml --all-targets -- -D warnings
+      - name: Rust unit tests
+        run: cargo test --manifest-path rust/jev_fast/Cargo.toml
+      - name: Rust release build (cdylib)
+        run: cargo build --manifest-path rust/jev_fast/Cargo.toml --release
+      - name: Install Python runtime dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify Rust FFI parity tests (Rust active)
+        env:
+          JEV_REQUIRE_RUST: "1"
+        run: python -m unittest discover -s tests -p "test_rust_accel.py" -v
+      - name: Run full unittest suite (Rust active)
+        env:
+          JEV_REQUIRE_RUST: "1"
+        run: python -m unittest discover -s tests -v
+      - name: Run full unittest suite (Python fallback forced)
+        env:
+          JEV_DISABLE_RUST: "1"
+        run: python -m unittest discover -s tests -v
+      - name: Quick head-to-head Rust vs Python benchmark
+        run: python tools/bench_rust.py --quick

@@ -5,3 +5,5 @@ blind_exam/*.txt text eol=lf
 blind_exam/*.sha256 text eol=lf
 blind_exam/*.md text eol=lf
 blind_exam/*.toml text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
