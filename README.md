@@ -15,13 +15,11 @@ Find a tiny `21 × 30 px` logo in a crowded `1,671 × 941 px` board — with zer
 **[Watch the Film](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Round 1 Blind Exam Viewer (32/48 offline)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
-  <a href="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
-    <img src="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg" alt="Watch the 60 fps Director's Cut — beat-synced interactive film with 5 recorded evidence pauses" width="460">
-  </a>
+  <img src="assets/readme/live-demo.gif" alt="4-step animated hunt on the 1671x941 puzzle: local scan (1,486 to 12), 1 shared-state Jev call, 77% vs 6% target lock, and 11% decoy veto" width="680">
 </p>
 
 <p align="center">
-  <em>Click the poster to open the interactive film (pause on all 5 recorded receipts or scrub at 0.5× speed — bright flashes &amp; fast cuts).</em>
+  <em>Real 4-step animated run recorded from our live receipts: fast local shortlist → 1 shared-state Jev call → 77% vs 6% target lock → 11% clean NO MATCH veto.</em>
 </p>
 
 <p align="center"><img src="assets/readme/divider-rail.svg" alt="" width="100%"></p>
