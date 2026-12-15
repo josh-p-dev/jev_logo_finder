@@ -6,7 +6,7 @@
 
 - **Base URL:** `https://api.typesafe.ai`
 - **Auth header:** `Authorization: Bearer <TYPESAFE_API_KEY>` (strip leading/trailing whitespace & UTF-8 BOM from key files).
-- **`GET /v1/models`** → Returns `{"models": [{"name", "description", "release_date"}]}` (lists aliases; versioned IDs like `jev-1.14.0` are always accepted in `model`).
+- **`GET /v1/models`** returns a `models` array. Each entry has a `name`, `description`, and `release_date`.
 - **`POST /v1/systemone`** → Evaluates one `state` against a map of named `questions` in parallel.
 
 ## Required & Optional Headers

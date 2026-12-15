@@ -15,7 +15,14 @@ def check():
     count = 0
     for name, kinds in [
         ("api-reference.md", ["SystemOneRequest", "SystemOneResponse"]),
-        ("primitives-and-confidence.md", ["Question", "Answer"] * 4),
+        (
+            "primitives-and-confidence.md",
+            [
+                primitive + kind
+                for primitive in ("Noul", "Choice", "Score", "Box")
+                for kind in ("Question", "Answer")
+            ],
+        ),
     ]:
         page = (DOCS / name).read_text(encoding="utf-8")
         examples = re.findall(r"```json\s+(.*?)\s*```", page, re.DOTALL)
