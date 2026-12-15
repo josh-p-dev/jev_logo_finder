@@ -1,14 +1,17 @@
-"""Flagship hypervisual native-HD terminal launcher for jev_logo_finder.
+"""Flagship hypervisual native-HD launcher for jev_logo_finder.
 
 Features:
-  - Native true-pixel terminal graphics (Kitty Graphics Protocol + Windows Terminal Sixel)
-    plus ultra-fine 2x4 Braille fallback and optional frameless browser canvas (--web).
+  - Native true-pixel terminal graphics (Kitty Graphics Protocol + confirmed Sixel)
+    with automatic 60 fps HD Browser Canvas + crisp Real-Text ANSI Control Console
+    on standard Windows Terminal / PowerShell / macOS Terminal (never Braille mush!).
   - Real-time living procedural animation: vectorized pixel-sort melt waves, rolling RGB
-    glitch tears, cubic-bezier [0.16, 1, 0.3, 1] camera choreography, Bayer crop dissolves.
-  - 3-tier non-blocking autoplay audio (--audio / .local/ cache -> yt-dlp -> pure-NumPy synth)
-    with instant [M] mute toggle (zero audio tracked in git).
-  - Dual-mode engine: zero-key instant replay of all real verified receipts (`auto`, `rank`,
-    `absent`, `pure`, `exam`) + universal BYO-Key live search on any logo + scene + `--where`.
+    glitch tears, cubic-bezier [0.16, 1, 0.3, 1] camera choreography, 4-step plain-English
+    narrative captions, and Bayer crop dissolves.
+  - Real `RiveR - Solo` audio (local `.local/audio/river_solo.wav` / YouTube IFrame Embed /
+    background `yt-dlp`, clean silence when unavailable — zero chiptune, zero audio in git).
+  - Dual-mode engine: zero-key replay of all verified receipts (`auto`, `rank`, `absent`,
+    `pure`, `exam`) + universal drop-in live search on any scene + any logo + `--where`
+    or reference-free `--find`.
 """
 
 from __future__ import annotations
@@ -61,9 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--renderer",
-        choices=("auto", "sixel", "kitty", "braille", "web"),
+        choices=("auto", "sixel", "kitty", "braille", "web", "console"),
         default="auto",
-        help="Terminal graphics backend (default: auto-detect Kitty/Sixel/Braille).",
+        help="Display backend (default: auto -> Kitty/Sixel or HD Browser Canvas + Real-Text Console).",
     )
     parser.add_argument("--fps", type=float, default=24.0, help="Target frame rate (default: 24).")
     parser.add_argument("--mute", "--no-audio", dest="mute", action="store_true", help="Start with audio muted ([M] toggles live).")

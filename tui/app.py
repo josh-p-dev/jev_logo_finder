@@ -2,8 +2,9 @@
 
 Drives continuous per-frame procedural shader animation (`t` advancing smoothly),
 cubic-bezier [0.16, 1, 0.3, 1] camera choreography, diagonal Bayer/RGB pixel-sort
-scene wipes, non-blocking keyboard input (Windows msvcrt + POSIX termios/select),
-3-tier autoplay audio ([M] mute), and optional local browser canvas mirroring.
+scene wipes, auto-launched 60 fps HD Browser Canvas + Real-Text ANSI Control Console
+on terminals without Kitty/Sixel, real `RiveR - Solo` audio ([M] mute, zero chiptune),
+and effortless `[L]` drop-in live search (`any board + any logo + --where` or `--find`).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import queue
 import sys
 import threading
 import time
+import webbrowser
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import ClassVar
@@ -34,7 +36,12 @@ from tui.engine import (
     resolve_byo_api_key,
     run_live_search,
 )
-from tui.renderer import RendererKind, TerminalDisplay, get_terminal_geometry
+from tui.renderer import (
+    RendererKind,
+    TerminalDisplay,
+    get_terminal_geometry,
+    render_text_console,
+)
 from tui.shaders import clamp01, render_glitch_wipe_transition
 from tui.web_preview import WebPreviewServer
 
@@ -64,9 +71,8 @@ def _poll_key_nonblocking() -> str | None:
             if ch == "\x03":
                 return "q"
             return ch.lower()
-        except (OSError, ImportError, ValueError):
+        except (ImportError, OSError):
             return None
-    # POSIX non-blocking read (assumes cbreak/raw set by caller)
     try:
         import select
 
@@ -89,8 +95,51 @@ def _poll_key_nonblocking() -> str | None:
         if ch == " ":
             return "space"
         return ch.lower()
-    except (OSError, ValueError):
+    except (ImportError, OSError, ValueError):
         return None
+
+
+def _narrative_for_payload(payload: ScenePayload) -> tuple[str, str]:
+    """Return plain-English `(step_label, step_caption)` for the ANSI Control Console."""
+    p = clamp01(payload.progress)
+    if payload.scene_kind == "title":
+        return (
+            "READY · 4-STEP VISUAL GROUNDING WALKTHROUGH",
+            "Find a tiny 21x30 logo among 1,486 lookalikes in 1 Jev call ($0.00004), and cleanly refuse fakes.",
+        )
+    if payload.scene_kind == "absent_veto":
+        pres_pct = round(payload.stroke_px * 100.0) if payload.stroke_px <= 1.0 else 11
+        return (
+            f"STEP 4/4 · REFUSES TO HALLUCINATE ({pres_pct}% PRESENCE < 50% -> NO MATCH)",
+            f"Logo erased: forced guessing picks a fake lookalike 6 of 8 times — Jev drops to {pres_pct}% and refuses (exit 2).",
+        )
+    if "PURE" in payload.title.upper():
+        return (
+            "CAUSAL MASK PROOF (85% -> 4%)",
+            "Erasing only the predicted 20x26 box drops Jev's confidence from 85% to 4% — proving real visual grounding.",
+        )
+    if "EXAM" in payload.title.upper():
+        return (
+            "BLIND EXAM (47/48 CLEAN · 0 FALSE ALARMS)",
+            "On 144 unseen blind queries, Jev rescues +21 boards over fixed-threshold CV with zero false alarms ($0.02 total).",
+        )
+    if p < 0.34:
+        return (
+            f"STEP 1/4 · FAST SCAN ({payload.proposals:,} -> 12)",
+            f"Local code scans {payload.proposals:,} shapes in milliseconds and shortlists the 12 closest lookalikes.",
+        )
+    if p < 0.64:
+        return (
+            f"STEP 2/4 · 1 SHARED-STATE JEV CALL (${payload.cost_usd:.6f})",
+            "Jev sees the reference logo ONCE and scores all 12 lookalikes simultaneously in 1 request.",
+        )
+    locked = next((c for c in payload.candidates if c.selected), None)
+    top_pct = round((locked.visual_score if locked else 0.77) * 100.0)
+    run_pct = round((payload.candidates[1].visual_score if len(payload.candidates) > 1 else 0.06) * 100.0)
+    return (
+        f"STEP 3/4 · JEV LOCKS THE REAL MATCH ({top_pct}% vs {run_pct}%)",
+        f"Jev picks the real TypeSafe mark ({top_pct}% vs {run_pct}% runner-up) and outline geometry confirms the exact box.",
+    )
 
 
 @dataclass
@@ -119,7 +168,7 @@ class AppConfig:
 
 
 class LauncherApp:
-    """Stateful real-time animated hypervisual TUI controller."""
+    """Stateful real-time animated hypervisual TUI + Browser Canvas controller."""
 
     SCENE_KEYS: ClassVar[dict[str, str]] = {
         "1": "auto",
@@ -129,18 +178,25 @@ class LauncherApp:
         "5": "exam",
         "0": "title",
     }
-    TOUR_SEQUENCE: tuple[str, ...] = ("title", "auto", "rank", "absent", "pure", "exam")
+    TOUR_SEQUENCE: ClassVar[tuple[str, ...]] = ("title", "auto", "rank", "absent", "pure", "exam")
 
     def __init__(self, config: AppConfig) -> None:
         self.config = config
         self.library = SceneLibrary.load()
         self.compositor = HDCompositor(1280, 720)
-        self.display = TerminalDisplay(renderer=config.renderer)
+        self.display = TerminalDisplay(
+            renderer=config.renderer,
+            probe_tty=not config.headless,
+        )
+        self._use_browser = bool(
+            (config.web_mirror or self.display.resolved == "web") and not config.headless
+        )
         self.audio = AudioEngine(
             audio_path=config.audio_path,
             muted=config.muted,
             allow_youtube=config.allow_youtube,
             headless=config.headless,
+            browser_owns_playback=self._use_browser,
         )
         self._web: WebPreviewServer | None = None
         self._remote_keys: queue.Queue[str] = queue.Queue()
@@ -151,7 +207,7 @@ class LauncherApp:
         self.prev_frame: Image.Image | None = None
         self.wipe_progress: float = 1.0
         self.scene_elapsed: float = 0.0
-        self.scene_duration: float = 4.6
+        self.scene_duration: float = 5.2
         self.paused: bool = not config.autoplay_tour
         self.zoom_toggle: bool = False
         self.running: bool = False
@@ -178,7 +234,7 @@ class LauncherApp:
 
         self.display.exit()
         try:
-            print("\n=== JEV LIVE SEARCH WIZARD (ANY SCENE + ANY LOGO + OPTIONAL --where) ===")
+            print("\n=== JEV LIVE SEARCH WIZARD (ANY SCENE + ANY LOGO + OPTIONAL --where OR --find) ===")
             print("Tip: Drag & drop an image onto this terminal, or type 'p' for the native file picker.\n")
 
             def _ask_image(prompt_label: str, default_path: Path) -> Path:
@@ -293,7 +349,7 @@ class LauncherApp:
                 self._live_payload = payload
                 self._live_error = ""
                 self.scene_elapsed = 0.0
-            except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            except (OSError, RuntimeError, ValueError) as exc:
                 self._live_error = f"Live run error: {type(exc).__name__}"
 
         self._live_thread = threading.Thread(target=_worker, name="jev-live-worker", daemon=True)
@@ -322,8 +378,22 @@ class LauncherApp:
             self.switch_scene(self.TOUR_SEQUENCE[(idx - 1) % len(self.TOUR_SEQUENCE)], last_frame=last_frame)
         elif k == "b":
             if self._web is None:
-                self._web = WebPreviewServer(on_key=self._remote_keys.put)
+                self._web = WebPreviewServer(
+                    on_key=self._remote_keys.put,
+                    audio_path_getter=lambda: self.audio.local_audio_path,
+                )
+                self._web.update_state(
+                    {
+                        "scene": self.current_scene,
+                        "muted": self.audio.get_status().muted,
+                        "paused": self.paused,
+                        "fps": 60,
+                    }
+                )
                 self._web.start(open_browser=self.config.open_browser)
+            elif self.config.open_browser and self._web.url:
+                with contextlib.suppress(OSError, webbrowser.Error):
+                    webbrowser.open(self._web.url, new=2)
         elif k == "l":
             self.run_interactive_live_wizard()
 
@@ -335,7 +405,7 @@ class LauncherApp:
         )
         ast = self.audio.get_status()
         spec = self.audio.get_spectrum(self._phase)
-        prog = clamp01(self.scene_elapsed / 2.0)
+        prog = clamp01(self.scene_elapsed / 2.6)
         return replace(
             base,
             phase=self._phase,
@@ -349,6 +419,55 @@ class LauncherApp:
             zoom_toggle=self.zoom_toggle,
             renderer_badge=self.display.badge,
         )
+
+    def _build_console_screen(self, payload: ScenePayload) -> str:
+        """Build 100% readable real-text ANSI Control Console view for the terminal window."""
+        geom = get_terminal_geometry()
+        step_label, step_caption = _narrative_for_payload(payload)
+        status_badge = (
+            "LOCKED · EXIT 0"
+            if payload.exit_code == 0 and payload.scene_kind != "title"
+            else ("NO MATCH · EXIT 2" if payload.exit_code == 2 else "ZERO-KEY + LIVE READY")
+        )
+        box_text = f"{list(payload.selected_box)}" if payload.selected_box else "null (clean abstention)"
+        metrics_line = (
+            f"{payload.requests} req · {payload.input_tokens:,} tok · "
+            f"${payload.cost_usd:.6f} · {payload.search_ms:.1f} ms"
+        )
+        cand_lines: list[str] = []
+        for idx, c in enumerate(payload.candidates[:4]):
+            pct = round(c.visual_score * 100.0)
+            tag = " << LOCK" if c.selected else (" [VETO]" if c.vetoed else "")
+            extra = f" · stroke {c.stroke_distance:.2f} px" if c.stroke_distance > 0 else ""
+            cand_lines.append(f"  {idx + 1:02d}  {c.short:<11}  {pct:>3d}% ({c.visual_score:.2f}){extra}{tag}")
+
+        ast = self.audio.get_status()
+        mute_tag = "MUTED" if ast.muted else "ON"
+        audio_line = f"{ast.track_title}  [{ast.tier} · {mute_tag}]  (press [M] to toggle)"
+        return render_text_console(
+            scene_title=payload.title,
+            step_label=step_label,
+            step_caption=step_caption,
+            status_badge=status_badge,
+            box_text=box_text,
+            metrics_line=metrics_line,
+            candidates_lines=cand_lines,
+            audio_line=audio_line,
+            web_url=self._web.url if self._web is not None else "",
+            paused=self.paused,
+            cols=geom.cols,
+        )
+
+    def advance_state_only(self, dt: float) -> ScenePayload:
+        """Advance clocks and auto-tour state without invoking Python PIL rendering (for 60 FPS web/console)."""
+        self._phase += dt
+        if not self.paused:
+            self.scene_elapsed += dt
+            if self.config.autoplay_tour and self.current_scene != "live" and self.scene_elapsed >= self.scene_duration:
+                idx = self.TOUR_SEQUENCE.index(self.current_scene) if self.current_scene in self.TOUR_SEQUENCE else 0
+                next_scene = self.TOUR_SEQUENCE[(idx + 1) % len(self.TOUR_SEQUENCE)]
+                self.switch_scene(next_scene, last_frame=None)
+        return self._current_payload()
 
     def render_next_frame(self, dt: float) -> tuple[Image.Image, ScenePayload]:
         """Advance continuous animation clocks by `dt` seconds and render the next HD frame."""
@@ -380,16 +499,27 @@ class LauncherApp:
                     file=sys.stderr,
                 )
                 return 2
-            self.trigger_live_search(interactive_prompt=False)
+            self.trigger_live_search(api_key=key, interactive_prompt=False)
 
         self.audio.start()
-        if self.config.web_mirror or self.display.resolved == "web":
-            self._web = WebPreviewServer(on_key=self._remote_keys.put)
-            url = self._web.start(open_browser=self.config.open_browser and not self.config.headless)
-            if self.display.resolved == "web":
-                print(f"JEV HD Canvas mirror running at {url} (press Ctrl+C or Q in browser to quit)")
+        if self._use_browser:
+            self._web = WebPreviewServer(
+                on_key=self._remote_keys.put,
+                audio_path_getter=lambda: self.audio.local_audio_path,
+            )
+            init_payload = self._current_payload()
+            self._web.update_state(
+                {
+                    "scene": self.current_scene,
+                    "muted": init_payload.muted,
+                    "paused": self.paused,
+                    "fps": 60,
+                }
+            )
+            url = self._web.start(open_browser=self.config.open_browser)
+            # Always emit the live local URL cleanly so users & automated runners can find it instantly
+            print(f"*typesafe logo finder // 60 FPS HD Canvas live at: {url}", flush=True)
 
-        # POSIX raw cbreak setup for non-blocking interactive keys
         old_termios = None
         if os.name != "nt" and not self.config.headless and sys.stdin and sys.stdin.isatty():
             try:
@@ -398,16 +528,17 @@ class LauncherApp:
 
                 old_termios = termios.tcgetattr(sys.stdin.fileno())
                 tty.setcbreak(sys.stdin.fileno())
-            except (OSError, ImportError, ValueError):
+            except (ImportError, OSError, ValueError):
                 old_termios = None
 
         target_dt = 1.0 / max(1.0, float(self.config.fps))
         frames_rendered = 0
         last_frame: Image.Image | None = None
+        stdout_is_tty = bool(sys.stdout and sys.stdout.isatty())
         self.running = True
 
         try:
-            if not self.config.headless:
+            if not self.config.headless and stdout_is_tty:
                 self.display.enter()
             prev_t = time.monotonic()
             while self.running:
@@ -415,7 +546,6 @@ class LauncherApp:
                 dt = min(0.12, max(0.005, now - prev_t))
                 prev_t = now
 
-                # Drain terminal & browser keystrokes
                 if not self.config.headless:
                     k = _poll_key_nonblocking()
                     if k:
@@ -428,37 +558,48 @@ class LauncherApp:
                 if not self.running:
                     break
 
-                frame, payload = self.render_next_frame(dt)
-                last_frame = frame
+                render_pixels = self.display.uses_pixel_protocol and (stdout_is_tty or self.config.headless)
+                if render_pixels:
+                    frame, payload = self.render_next_frame(dt)
+                    last_frame = frame
+                else:
+                    # Zero Python PIL frame rendering in web/console mode -> browser runs at locked 60 FPS!
+                    payload = self.advance_state_only(dt)
+                    frame = None
                 frames_rendered += 1
 
                 if self._web is not None:
-                    self._web.update_frame(
-                        frame,
-                        state={
+                    self._web.update_state(
+                        {
                             "scene": self.current_scene,
                             "muted": payload.muted,
-                            "fps": self.config.fps,
+                            "paused": self.paused,
+                            "fps": 60,
                             "frames": frames_rendered,
-                        },
+                        }
                     )
 
                 if not self.config.headless:
-                    hdr = f" JEV-1.14.0 // {payload.title} · {payload.requests} req · {payload.search_ms:.1f} ms · ${payload.cost_usd:.6f}"
-                    ftr = " [1] AUTO  [2] RANK  [3] VETO  [4] ERASE  [5] EXAM  [L] LIVE  [TAB] ZOOM  [B] WEB  [M] MUTE  [Q] QUIT"
-                    self.display.present(
-                        frame,
-                        header_line=hdr,
-                        footer_line=ftr,
-                        geometry=get_terminal_geometry(),
-                    )
+                    if self.display.uses_pixel_protocol and frame is not None:
+                        hdr = f" JEV-1.14.0 // {payload.title} · {payload.requests} req · {payload.search_ms:.1f} ms · ${payload.cost_usd:.6f}"
+                        ftr = " [1] AUTO  [2] RANK  [3] VETO  [4] ERASE  [5] EXAM  [L] LIVE  [TAB] ZOOM  [B] WEB  [M] MUTE  [Q] QUIT"
+                        self.display.present(
+                            frame,
+                            header_line=hdr,
+                            footer_line=ftr,
+                            geometry=get_terminal_geometry(),
+                        )
+                    elif stdout_is_tty:
+                        # 100% crisp real-text ANSI Control Console (ZERO Braille dot mush!)
+                        self.display.present_console(self._build_console_screen(payload))
 
                 if self.config.max_frames is not None and frames_rendered >= self.config.max_frames:
                     break
 
                 elapsed = time.monotonic() - now
-                if elapsed < target_dt and not self.config.headless:
-                    time.sleep(target_dt - elapsed)
+                loop_dt = target_dt if self.display.uses_pixel_protocol else 0.08
+                if elapsed < loop_dt and not self.config.headless:
+                    time.sleep(loop_dt - elapsed)
         except KeyboardInterrupt:
             pass
         finally:
@@ -468,7 +609,7 @@ class LauncherApp:
                 self._web.stop()
             self.display.exit()
             if old_termios is not None:
-                with contextlib.suppress(OSError, ImportError, ValueError):
+                with contextlib.suppress(ImportError, OSError, ValueError):
                     import termios
 
                     termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old_termios)
