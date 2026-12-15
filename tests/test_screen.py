@@ -56,11 +56,57 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(hit["decision"], "two_retrievers_and_jev")
         self.assertEqual(hit["box_xywh"], self.target)
 
+    def test_frame_does_not_set_the_minimum_glyph_size(self):
+        ref = np.zeros((11, 7), np.uint8)
+        ref[:, :2] = ref[:2, :] = ref[5:7, :] = ref[9:, :] = 255
+        board = np.zeros((103, 103), np.uint8)
+        board[50:61, 11:18] = ref
+        cv.rectangle(board, (0, 0), (102, 102), 255, 2)
+        score, box = finder.windows(board, ref)[0]
+        self.assertEqual(box, (11, 50, 7, 11))
+        self.assertGreater(score, 0.99)
+
+    def test_conflicting_positive_goes_to_grid_and_negative_vetoes(self):
+        cv.line(self.ref, (10, 18), (28, 18), (255, 255, 255), 2)
+        self.board[44:84, 84:124] = self.ref
+        cv.rectangle(self.board, (111, 69), (112, 70), (0, 0, 0), -1)
+        self.board[4:44, 4:44] = cv.GaussianBlur(self.ref, (3, 3), 0)
+        for scores, vote in [([0.65, 0.88], 0), ([0.44, 0.19], 1)]:
+            replies = [
+                {
+                    "box_vote": vote,
+                    "choice_vote": vote,
+                    "answers": {"present": {"noul": 0.9}},
+                }
+            ] * 4
+            self.ask.reset_mock()
+            with patch.object(finder, "judge", return_value=replies) as judge:
+                result = self.screen(scores + [0.1] * 10)
+                judge.assert_called_once()
+            if vote == 0:
+                self.assertLess(result["box_xywh"][0], 44)
+            else:
+                self.assertIsNone(result["box_xywh"])
+                self.assertEqual(result["decision"], "conflicting_crop")
+
+    def test_position_bias_cannot_rescue_padding(self):
+        board = np.zeros_like(self.board)
+        cv.circle(board, (32, 32), 10, (255, 255, 255), 2)
+        replies = [
+            {"box_vote": v, "choice_vote": v, "answers": {"present": {"noul": 0.9}}}
+            for v in range(4)
+        ]
+        with patch.object(finder, "judge", return_value=replies):
+            result = finder.find(board, self.ref, "test")
+        self.assertEqual(result["votes"], [2])
+        self.assertIsNone(result["box_xywh"])
+        self.ask.assert_not_called()
+
     def test_ambiguous_screen_reorders_and_reuses_scores_on_split(self):
         scores = [0.1] * 12
         scores[10], scores[7] = 0.7, 0.4
         replies = [
-            dict(box_vote=v, choice_vote=v, answers=dict(present=dict(noul=0.9)))
+            {"box_vote": v, "choice_vote": v, "answers": {"present": {"noul": 0.9}}}
             for v in (1, 1, 1, 0)
         ]
         with patch.object(finder, "judge", return_value=replies):
@@ -75,7 +121,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(result["decision"], "no_screen_support")
 
     def test_auto_uses_pure_if_local_retrieval_is_empty(self):
-        pure = dict(status="found", mode="pure", box_xywh=self.target, waves=2)
+        pure = {"status": "found", "mode": "pure", "box_xywh": self.target, "waves": 2}
         with patch.object(finder.pyramid, "search", return_value=pure) as fallback:
             hit = finder.find(np.zeros_like(self.board), self.ref, "mock", mode="auto")
             fallback.assert_called_once()
@@ -94,7 +140,7 @@ class ScreenTests(unittest.TestCase):
         self.ask.assert_called_once()
 
     def test_offline_rejects_network_modes(self):
-        for options in (dict(screen=12), dict(mode="pure"), dict(mode="auto")):
+        for options in ({"screen": 12}, {"mode": "pure"}, {"mode": "auto"}):
             with self.assertRaises(ValueError):
                 finder.find(self.board, self.ref, **options)
         self.ask.assert_not_called()

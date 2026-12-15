@@ -18,7 +18,7 @@ class JevTests(unittest.TestCase):
         ref = board[:, :64]
         votes = [(0, 0), (1, 1), (1, 0), (1, 1)]
         replies = [
-            dict(box_vote=a, choice_vote=b, answers=dict(present=dict(noul=0.9)))
+            {"box_vote": a, "choice_vote": b, "answers": {"present": {"noul": 0.9}}}
             for a, b in votes
         ]
         with (
@@ -49,16 +49,16 @@ class JevTests(unittest.TestCase):
             i = int(centers.argmax())
             seen.append(i)
             x, y = (i % 2) / 2, (i // 2) / 2
-            box = dict(left=x, top=y, right=x + 0.5, bottom=y + 0.5)
-            answers = dict(
-                locate=dict(box=box),
-                pick=dict(choice=finder.SLOTS[i]),
-                present=dict(noul=0.9),
-            )
+            box = {"left": x, "top": y, "right": x + 0.5, "bottom": y + 0.5}
+            answers = {
+                "locate": {"box": box},
+                "pick": {"choice": finder.SLOTS[i]},
+                "present": {"noul": 0.9},
+            }
             return {"answers": answers}
 
         with patch.object(finder.Jev, "ask", side_effect=answer):
-            tiles = finder.make_tiles([ink], [dict(box_xywh=b) for _, b in candidates])
+            tiles = finder.make_tiles([ink], [{"box_xywh": b} for _, b in candidates])
             calls = finder.judge(finder.Jev("test"), ink[:, 64:96], tiles)
         self.assertEqual(sorted(seen), list(range(4)))
         self.assertEqual(finder.decide(calls, 4), (2, [0, 0, 8, 0], 0.9))
@@ -66,7 +66,7 @@ class JevTests(unittest.TestCase):
     def test_abstain_if_missing_split_or_padding_wins(self):
         for a, b, p in [(0, 0, 0.1), (0, 1, 0.9), (3, 3, 0.9)]:
             calls = [
-                dict(box_vote=a, choice_vote=b, answers=dict(present=dict(noul=p)))
+                {"box_vote": a, "choice_vote": b, "answers": {"present": {"noul": p}}}
             ] * 4
             self.assertIsNone(finder.decide(calls, 3)[0])
 

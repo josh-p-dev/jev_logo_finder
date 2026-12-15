@@ -46,8 +46,17 @@ def windows(ink, ref, sizes=None, limit=4, workers=4):
         return []
     if sizes is None:
         _, mask = cv.threshold(ink, 0, 255, cv.THRESH_OTSU)
-        contours = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)[0]
-        sizes = [max(cv.boundingRect(c)[2:]) for c in contours if cv.contourArea(c) > 4]
+        # A frame hides every interior glyph from RETR_EXTERNAL. Only descend
+        # into nested contours in that case, so ordinary holes do not skew scale.
+        for mode in (cv.RETR_EXTERNAL, cv.RETR_LIST):
+            contours = cv.findContours(mask, mode, cv.CHAIN_APPROX_SIMPLE)[0]
+            sizes = [
+                max(w, h)
+                for _, _, w, h in map(cv.boundingRect, contours)
+                if min(w, h) >= 3 and (w < 0.9 * W or h < 0.9 * H)
+            ]
+            if sizes:
+                break
     typical = np.median(sizes) if len(sizes) else min(H, W) ** 0.5
     step = max(1, min(int(np.ceil(typical / 10)), min(H, W) // 4))
     shape = np.array(ref.shape[::-1]) / max(ref.shape)

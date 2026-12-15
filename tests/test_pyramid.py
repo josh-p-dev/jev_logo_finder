@@ -1,7 +1,7 @@
 """Offline geometric and decision checks for the Jev-only search."""
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2 as cv
 import numpy as np
@@ -10,10 +10,33 @@ import pyramid as p
 
 
 def box(left, top, right, bottom):
-    return dict(left=left, top=top, right=right, bottom=bottom)
+    return {"left": left, "top": top, "right": right, "bottom": bottom}
 
 
 class PyramidTests(unittest.TestCase):
+    def test_rounded_fusion_stays_on_right_edge(self):
+        merged = p.fuse([(89, 1, 14, 20), (90, 1, 13, 20)])
+        self.assertEqual(merged[0] + merged[2], 103)
+
+    def test_rejected_peak_is_not_winner_presence(self):
+        board = np.zeros((100, 100), np.uint8)
+        winner = (30, 30, 10, 10)
+        checks = [
+            {"score": 0.99, "hidden": 0.99, "accepted": False},
+            {"score": 0.64, "hidden": 0.01, "accepted": True, "estimate": winner},
+        ]
+        with (
+            patch.object(
+                p,
+                "locate",
+                return_value={"proposal": winner, "confidence": None, "score": 0.8},
+            ),
+            patch.object(p, "verify", return_value=checks),
+        ):
+            result = p.search(Mock(), board, board)
+        self.assertEqual(result["presence"], 0.64)
+        self.assertEqual(result["peak_visible"], 0.99)
+
     def test_partial_crop_cannot_pull_estimate_out_of_bounds(self):
         result = p.midpoint((80, 80, 20, 20), (91, 80, 9, 20), (100, 100))
         x, y, w, h = result
@@ -57,7 +80,7 @@ class PyramidTests(unittest.TestCase):
 
     def test_agreeing_views_fuse_without_absorbing_another_target(self):
         regions = [
-            dict(proposal=b, confidence=None, score=0.8)
+            {"proposal": b, "confidence": None, "score": 0.8}
             for b in [None, (90, 8, 20, 20), (8, 8, 20, 20), (12, 8, 20, 20)]
         ]
         self.assertEqual(

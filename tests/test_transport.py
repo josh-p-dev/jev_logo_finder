@@ -52,7 +52,12 @@ class TransportTests(unittest.TestCase):
         for attempt in self.send.call_args_list:
             self.assertEqual(attempt.args[0].body, request.body)
         size = 3 * len(request.body)
-        expected = dict(requests=3, retries=2, upload_bytes=size, input_tokens=37)
+        expected = {
+            "requests": 3,
+            "retries": 2,
+            "upload_bytes": size,
+            "input_tokens": 37,
+        }
         self.assertEqual(self.client.metrics(), expected)
 
     def test_redirect_rejected_without_reflecting_response_body(self):
@@ -71,25 +76,32 @@ class TransportTests(unittest.TestCase):
                 jev.encode(np.zeros(size, np.uint8))
         jpeg = jev.encode(np.zeros((1568, 280), np.uint8), jpeg=True)
         self.assertEqual(jpeg.mime, "image/jpeg")
-        with patch.object(jev, "MAX_BODY", 2 * len(self.image.data) - 1):
-            with self.assertRaises(ValueError):
-                jev.encode(np.zeros((280, 280), np.uint8))
-        with patch.object(jev, "MAX_BODY", 2 * len(self.image.data)):
-            with self.assertRaises(ValueError):
-                self.client.ask({"copies": ["img-ref"] * 3}, *self.args[1:])
+        with (
+            patch.object(jev, "MAX_BODY", 2 * len(self.image.data) - 1),
+            self.assertRaises(ValueError),
+        ):
+            jev.encode(np.zeros((280, 280), np.uint8))
+        with (
+            patch.object(jev, "MAX_BODY", 2 * len(self.image.data)),
+            self.assertRaises(ValueError),
+        ):
+            self.client.ask({"copies": ["img-ref"] * 3}, *self.args[1:])
         with self.assertRaises(ValueError):
             images = {"img-1": self.image, "img-10": self.image}
             self.client.ask({"ref": "img-10"}, self.args[1], images)
         self.send.assert_not_called()
 
     def test_malformed_response_is_rejected(self):
-        box = dict(left=0.9, top=0.3, right=0.1, bottom=0.7)
+        box = {"left": 0.9, "top": 0.3, "right": 0.1, "bottom": 0.7}
         for payload in [reply(answers={}), reply(answers={"match": {"box": box}})]:
             self.send.return_value = payload
             with self.assertRaises(ValueError):
                 self.client.ask(self.args[0], {"match": {"type": "box"}}, self.args[2])
 
     def test_invalid_answers_and_missing_usage(self):
+        self.send.return_value = reply(answers={"match": {"type": "box", "noul": 0.8}})
+        with self.assertRaisesRegex(ValueError, "answer type"):
+            self.client.ask(*self.args)
         for value in [-0.1, 1.1, True, float("nan"), "0.7"]:
             self.send.return_value = reply(answers={"match": {"noul": value}})
             with self.assertRaises(ValueError):

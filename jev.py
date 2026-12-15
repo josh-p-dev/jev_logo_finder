@@ -36,7 +36,7 @@ def encode(pixels, *, jpeg=False):
 def multipart(state, questions, images):
     # References occur only in string values. Use distinct delimited tags.
     assets = {name: {"type": "image", "part": name} for name in images}
-    body = dict(model=MODEL, state=state, questions=questions, assets=assets)
+    body = {"model": MODEL, "state": state, "questions": questions, "assets": assets}
     payload = json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
     parts = [("request", (None, payload, "application/json"))]
     expanded = len(payload)
@@ -77,12 +77,12 @@ class Jev:
         self._missing_usage = False
 
     def metrics(self):
-        return dict(
-            requests=self.requests,
-            retries=self.retries,
-            upload_bytes=self.upload_bytes,
-            input_tokens=None if self._missing_usage else self.input_tokens,
-        )
+        return {
+            "requests": self.requests,
+            "retries": self.retries,
+            "upload_bytes": self.upload_bytes,
+            "input_tokens": None if self._missing_usage else self.input_tokens,
+        }
 
     def ask(self, state, questions, images):
         headers = {
@@ -132,6 +132,8 @@ def validate_answers(answers, questions):
     for name, question in questions.items():
         answer = answers[name]
         kind = question["type"]
+        if answer.get("type", kind) != kind:
+            raise ValueError("Unexpected Jev answer type")
         if kind == "noul":
             probability(answer["noul"])
         elif kind == "choice" and answer["choice"] not in question["criteria"]:
@@ -142,6 +144,6 @@ def validate_answers(answers, questions):
                 for edge in ("left", "top", "right", "bottom")
             ]
             if r < x or b < y:
-                raise ValueError("Inverted or empty Jev box")
+                raise ValueError("Inverted Jev box")
             if answer.get("confidence") is not None:
                 probability(answer["confidence"])

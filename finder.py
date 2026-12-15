@@ -121,14 +121,14 @@ def ask(client, target, tiles, order):
     b = answers["locate"]["box"]
     slot = int(b["left"] + b["right"] >= 1) + 2 * int(b["top"] + b["bottom"] >= 1)
     valid = b["right"] > b["left"] and b["bottom"] > b["top"]
-    return dict(
-        order=order,
-        box_vote=order[slot] if valid else None,
-        choice_vote=order[SLOTS.index(answers["pick"]["choice"])],
-        answers=answers,
-        usage=data.get("usage"),
-        elapsed_ms=round((perf_counter() - start) * 1000),
-    )
+    return {
+        "order": order,
+        "box_vote": order[slot] if valid else None,
+        "choice_vote": order[SLOTS.index(answers["pick"]["choice"])],
+        "answers": answers,
+        "usage": data.get("usage"),
+        "elapsed_ms": round((perf_counter() - start) * 1000),
+    }
 
 
 def make_tiles(layers, items):
@@ -149,13 +149,13 @@ def verify_split(client, ref, tiles):
     for i, image in enumerate(tiles):
         name = f"img-option-{i:02d}"
         assets[name] = encode(image)
-        questions[str(i)] = dict(
-            type="noul",
-            instructions=(
+        questions[str(i)] = {
+            "type": "noul",
+            "instructions": (
                 f"Does this candidate {name} have the same strokes in the same positions as `reference`? "
                 "Ignore blur, but reject mirrored, rotated, or relocated details."
             ),
-        )
+        }
     data = client.ask({"reference": "img-target"}, questions, assets)
     return [data["answers"][str(i)]["noul"] for i in range(len(tiles))]
 
@@ -198,13 +198,13 @@ def proposals(board, ink, ref, candidates, limit, quarter_turns):
             if any(pyramid.iou(c["box_xywh"], box) > 0.5 for c in items):
                 continue
             items.append(
-                dict(
-                    correlation=score,
-                    box_xywh=box,
-                    source="window",
-                    turns_ccw=k,
-                    layer=channel,
-                )
+                {
+                    "correlation": score,
+                    "box_xywh": box,
+                    "source": "window",
+                    "turns_ccw": k,
+                    "layer": channel,
+                }
             )
             if len(items) >= limit // 2:
                 break
@@ -218,15 +218,15 @@ def proposals(board, ink, ref, candidates, limit, quarter_turns):
         # A template window can shave off stroke ends. Keep the full outline
         # when both retrieval methods independently chose the same region.
         score, box = candidates[0]
-        items[0] = dict(
-            source="contour",
-            correlation=score,
-            box_xywh=box,
-            also_top_contour=True,
-            window_xywh=items[0]["box_xywh"],
-            turns_ccw=items[0]["turns_ccw"],
-            layer=0,
-        )
+        items[0] = {
+            "source": "contour",
+            "correlation": score,
+            "box_xywh": box,
+            "also_top_contour": True,
+            "window_xywh": items[0]["box_xywh"],
+            "turns_ccw": items[0]["turns_ccw"],
+            "layer": 0,
+        }
     turns = [0] * len(candidates)
     if quarter_turns and candidates:
         turns = (
@@ -240,9 +240,13 @@ def proposals(board, ink, ref, candidates, limit, quarter_turns):
         if limit > 4 and any(pyramid.iou(c["box_xywh"], box) > 0.5 for c in items):
             continue
         items.append(
-            dict(
-                correlation=score, box_xywh=box, source="contour", turns_ccw=k, layer=0
-            )
+            {
+                "correlation": score,
+                "box_xywh": box,
+                "source": "contour",
+                "turns_ccw": k,
+                "layer": 0,
+            }
         )
     return layers, items
 
@@ -266,28 +270,28 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
             probe_ms = (perf_counter() - then) * 1000
             probe = [dict(**c, score=p) for c, p in zip(pair, scores)]
             if scores[0] >= 0.75 and scores[1] <= 0.25:
-                return dict(
-                    mode="hybrid",
-                    decision="clear_pair",
-                    proposals=count,
-                    candidates=pair,
-                    screen=probe,
-                    local_ms=round((then - start) * 1000, 1),
-                    waves=1,
-                    status="found",
-                    presence=scores[0],
-                    box_xywh=pair[0]["box_xywh"],
-                )
+                return {
+                    "mode": "hybrid",
+                    "decision": "clear_pair",
+                    "proposals": count,
+                    "candidates": pair,
+                    "screen": probe,
+                    "local_ms": round((then - start) * 1000, 1),
+                    "waves": 1,
+                    "status": "found",
+                    "presence": scores[0],
+                    "box_xywh": pair[0]["box_xywh"],
+                }
     layers, items = proposals(board, ink, ref, candidates, screen, quarter_turns)
-    result = dict(
-        mode="hybrid" if client else "offline",
-        proposals=count,
-        candidates=items,
-        local_ms=round((perf_counter() - start) * 1000 - probe_ms, 1),
-        waves=int(bool(probe)),
-        status="no_candidates",
-        box_xywh=None,
-    )
+    result = {
+        "mode": "hybrid" if client else "offline",
+        "proposals": count,
+        "candidates": items,
+        "local_ms": round((perf_counter() - start) * 1000 - probe_ms, 1),
+        "waves": int(bool(probe)),
+        "status": "no_candidates",
+        "box_xywh": None,
+    }
     if probe:
         result["initial_pair"] = probe
     if not items:
@@ -315,7 +319,7 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
         if (
             items[0].get("also_top_contour")
             and scores[0] > 0.5
-            and top - scores[0] < 0.25
+            and all(p <= 0.5 for p in scores[1:])
         ):
             result.update(
                 status="found",
@@ -338,12 +342,18 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
     calls = judge(client, ref, tiles)
     result["waves"] += 1
     winner, tally, presence = decide(calls, len(tiles))
-    if presence > 0.5 and max(tally) < 2 * len(calls):
+    if sum(tally) <= len(calls):
+        # Most votes landed on padding or empty boxes.
+        winner = None
+    elif presence > 0.5 and max(tally) < 2 * len(calls):
         checks = prior if prior is not None else verify_split(client, ref, tiles)
         result["waves"] += int(prior is None)
         result["individual_presence"] = checks
         confirmed = [i for i, p in enumerate(checks) if p > 0.5 and tally[i]]
         winner = confirmed[0] if len(confirmed) == 1 else None
+    elif winner is not None and prior is not None and prior[winner] <= 0.25:
+        result["decision"] = "conflicting_crop"
+        winner = None
     result.update(
         calls=calls,
         votes=tally,
@@ -419,7 +429,7 @@ def save_result(out, board, result):
     report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     if not result["box_xywh"]:
         return
-    x, y, w, h = result["box_xywh"]
+    w, h = result["box_xywh"][2:]
     cx, cy = result["center_xy"]
     marked = board.copy()
     radius = int(np.hypot(w, h) * 0.7)

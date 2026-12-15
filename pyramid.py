@@ -93,30 +93,37 @@ def locate(client, board, reference, region):
         cut(board, region), min(1568, max(560, round(1.5 * max(region[2:])))), jpeg=True
     )
     questions = {
-        "locate": dict(
-            type="box",
-            instructions="Bound the exact symbol in `tile` matching `reference`. Ignore blur and background clutter.",
-        ),
-        "present": dict(
-            type="noul",
-            instructions="Does `tile` contain the exact symbol shown in `reference`?",
-            criteria={
+        "locate": {
+            "type": "box",
+            "instructions": "Bound the exact symbol in `tile` matching `reference`. Ignore blur and background clutter.",
+        },
+        "present": {
+            "type": "noul",
+            "instructions": "Does `tile` contain the exact symbol shown in `reference`?",
+            "criteria": {
                 "true": "The exact symbol from `reference` is present inside `tile`.",
                 "false": "Only other symbols, decoys, or background clutter appear in `tile`.",
             },
-        ),
+        },
     }
     ans = client.ask(
         {"reference": REF, "tile": "img-tile"},
         questions,
         {REF: reference, "img-tile": image},
     )["answers"]
-    return dict(
-        box_xywh=region,
-        score=ans["present"]["noul"],
-        confidence=ans["locate"].get("confidence"),
-        proposal=unmap(ans["locate"]["box"], trans, region),
-    )
+    return {
+        "box_xywh": region,
+        "score": ans["present"]["noul"],
+        "confidence": ans["locate"].get("confidence"),
+        "proposal": unmap(ans["locate"]["box"], trans, region),
+    }
+
+
+def fuse(boxes, weights=None):
+    """Average edges together so rounding cannot push a box off the board."""
+    edges = [(x, y, x + w, y + h) for x, y, w, h in boxes]
+    x, y, r, b = map(round, np.average(edges, axis=0, weights=weights).tolist())
+    return x, y, max(1, r - x), max(1, b - y)
 
 
 def cluster(regions):
@@ -137,12 +144,11 @@ def cluster(regions):
         else:
             groups.append([r])
     for g in sorted(groups, key=lambda g: sum(map(strength, g)), reverse=True):
-        edges = np.average(
+        merged = fuse(
             [r["proposal"] for r in g],
-            axis=0,
             weights=[max(0.001, strength(r)) for r in g],
         )
-        yield tuple(map(round, edges.tolist())), len(g)
+        yield merged, len(g)
 
 
 def verify(client, board, reference, candidates):
@@ -159,24 +165,24 @@ def verify(client, board, reference, candidates):
         masked[top : top + h, left : left + w] = 0
         images[control], _ = frame(masked, 448, jpeg=True)
         for kind, tag in (("show", name), ("hide", control)):
-            questions[f"{kind}{i}"] = dict(
-                type="noul",
-                instructions={
+            questions[f"{kind}{i}"] = {
+                "type": "noul",
+                "instructions": {
                     "question": "Does the center of `closeup` contain the same complete symbol as `reference`?",
                     "closeup": tag,
                     "ignore": "blur, color, and inverted contrast",
                     "reject": "fragments, altered strokes or different junctions",
                 },
-            )
-        questions[f"box{i}"] = dict(
-            type="box",
-            instructions={
+            }
+        questions[f"box{i}"] = {
+            "type": "box",
+            "instructions": {
                 "task": "Tightly bound the central symbol in `closeup` matching `reference`.",
                 "closeup": name,
             },
-        )
+        }
         checks.append(
-            dict(box_xywh=region, coarse=box, support=support, transform=trans)
+            {"box_xywh": region, "coarse": box, "support": support, "transform": trans}
         )
     answers = client.ask({"reference": REF}, questions, images)["answers"]
     for i, c in enumerate(checks):
@@ -228,10 +234,10 @@ def frontier(client, board, reference):
         for i, (region, _) in enumerate(nodes):
             tag = f"img-region-{i}"
             images[tag], _ = frame(cut(board, region), 672, jpeg=True)
-            questions[str(i)] = dict(
-                type="noul",
-                instructions=f"Could a small copy of `reference` appear anywhere in {tag}? Allow blur and color reversal.",
-            )
+            questions[str(i)] = {
+                "type": "noul",
+                "instructions": f"Could a small copy of `reference` appear anywhere in {tag}? Allow blur and color reversal.",
+            }
         ans = client.ask({"reference": REF}, questions, images)["answers"]
         beam = [
             (b, prior * max(0.001, ans[str(i)]["noul"]))
@@ -239,7 +245,7 @@ def frontier(client, board, reference):
         ]
         levels.append(
             [
-                dict(box_xywh=b, score=ans[str(i)]["noul"])
+                {"box_xywh": b, "score": ans[str(i)]["noul"]}
                 for i, (b, _) in enumerate(nodes)
             ]
         )
@@ -261,9 +267,11 @@ def search(client, board, reference):
     # both the deletion control and agreement with the new close-up.
     if not hits:
         retry = [
-            (tuple(round((a+b)/2) for a,b in zip(c["coarse"], c["proposal"])), c["support"])
+            (fuse([c["coarse"], c["proposal"]]), c["support"])
             for c in checks
-            if (c["score"] > 0.5 or c["support"] >= 2) and c["hidden"] <= .5 and c["overlap"] > 0
+            if (c["score"] > 0.5 or c["support"] >= 2)
+            and c["hidden"] <= 0.5
+            and c["overlap"] > 0
         ]
         if retry:
             again = verify(client, board, ref, retry)
@@ -277,13 +285,14 @@ def search(client, board, reference):
         iou(c["proposal"], hits[0]["proposal"]) > 0.3 for c in hits[1:]
     )
     box = hits[0]["estimate"] if unique else None
-    return dict(
-        mode="pure",
-        status="found" if box else "uncertain",
-        box_xywh=box,
-        presence=max((c["score"] for c in checks), default=0),
-        waves=waves,
-        levels=levels,
-        regions=regions,
-        checks=checks,
-    )
+    return {
+        "mode": "pure",
+        "status": "found" if box else "uncertain",
+        "box_xywh": box,
+        "presence": hits[0]["score"] if unique else None,
+        "peak_visible": max((c["score"] for c in checks), default=0),
+        "waves": waves,
+        "levels": levels,
+        "regions": regions,
+        "checks": checks,
+    }

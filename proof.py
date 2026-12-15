@@ -7,7 +7,7 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from finder import foreground, grid_of, read_image, make_tiles
+from finder import foreground, grid_of, make_tiles, read_image
 from windows import ink_layers
 
 WHITE, MINT, MUTED = (248, 248, 248), (184, 255, 105), (186, 171, 166)
