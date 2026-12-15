@@ -25,8 +25,19 @@ SKIP_ROUND1_MSG = (
     "round1/ inputs not present; download Jev-Blind-Test.zip from release blind-exam-v1"
 )
 SKIP_LOGS_MSG = (
-    "round1/ and local.jsonl/wide.jsonl not present; "
-    + "download Jev-Blind-Test.zip from release blind-exam-v1"
+    "round1/ and local.jsonl/wide.jsonl missing; get Jev-Blind-Test.zip from blind-exam-v1"
+)
+EXPECTED_PROTOCOL_FILES = frozenset(
+    {
+        "control.py",
+        "deal.py",
+        "frozen.json",
+        "orchard.py",
+        "predict.py",
+        "radial.py",
+        "score.py",
+        "viewer.py",
+    }
 )
 
 
@@ -46,12 +57,20 @@ class ProtocolTests(unittest.TestCase):
             expected, name = parts
             self.assertEqual(len(expected), 64)
             self.assertTrue(all(c in "0123456789abcdef" for c in expected))
+            self.assertEqual(
+                Path(name).name, name, f"Non-local path in protocol.sha256: {name!r}"
+            )
             self.assertNotIn(name, seen, f"Duplicate entry in protocol.sha256: {name}")
             seen.add(name)
-            target = HERE / name
+            target = (HERE / name).resolve()
+            self.assertTrue(
+                target.is_relative_to(HERE),
+                f"Path escapes blind_exam/: {name!r}",
+            )
             self.assertTrue(target.is_file(), f"Missing committed file: {name}")
             actual = sha256(target.read_bytes()).hexdigest()
             self.assertEqual(actual, expected, f"SHA-256 mismatch for {name}")
+        self.assertEqual(seen, EXPECTED_PROTOCOL_FILES)
 
     @unittest.skipUnless(HAS_ROUND1, SKIP_ROUND1_MSG)
     def test_each_reference_changes_status_each_board_changes_target(self):

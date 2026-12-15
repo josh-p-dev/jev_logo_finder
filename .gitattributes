@@ -1,2 +1,7 @@
 benchmarks/*.json text eol=lf
-blind_exam/* text eol=lf
+blind_exam/*.py text eol=lf
+blind_exam/*.json text eol=lf
+blind_exam/*.txt text eol=lf
+blind_exam/*.sha256 text eol=lf
+blind_exam/*.md text eol=lf
+blind_exam/*.toml text eol=lf

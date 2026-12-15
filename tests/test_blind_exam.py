@@ -208,13 +208,32 @@ class BlindExamArtifactsTests(unittest.TestCase):
     def test_readme_relative_links_resolve(self) -> None:
         readme = BLIND_EXAM_DIR / "README.md"
         text = readme.read_text(encoding="utf-8")
+        checked = 0
         for link in re.findall(r"\]\(([^)]+)\)", text):
             if link.startswith(("https://", "http://", "#")):
                 continue
             target = (readme.parent / link.split("#", 1)[0]).resolve()
             self.assertTrue(
+                target.is_relative_to(REPO_ROOT),
+                f"blind_exam/README.md link escapes repo root: {link!r}",
+            )
+            self.assertTrue(
                 target.exists(), f"blind_exam/README.md has a broken link to {link!r}"
             )
+            checked += 1
+        self.assertGreater(checked, 0)
+
+        commitment_lines = [
+            line.strip()
+            for line in (BLIND_EXAM_DIR / "commitment.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+        ]
+        manifest_sha = commitment_lines[1].removeprefix("Manifest SHA256 ")
+        key_sha = commitment_lines[2].removeprefix("Key SHA256 ")
+        self.assertIn(manifest_sha, text)
+        self.assertIn(key_sha, text)
 
 
 class BlindExamProtocolBehaviorTests(unittest.TestCase):
@@ -425,7 +444,7 @@ class BlindExamProtocolBehaviorTests(unittest.TestCase):
                         row = {
                             "id": q["id"],
                             "top": truth,
-                            "pool": [truth],
+                            "pool": [truth, [0, 0, 12, 12]],
                             "score": 0.99,
                             "prediction": truth,
                             "status": "found",
@@ -477,7 +496,9 @@ class BlindExamProtocolBehaviorTests(unittest.TestCase):
                 if key_data["answers"][q["id"]]["truth"] is None
             )
             wide_path = tmp_path / "mini-wide.jsonl"
-            write_predictions(wide_path, "wide", flaw_absent_id=first_absent_id)
+            wide_lines = write_predictions(
+                wide_path, "wide", flaw_absent_id=first_absent_id
+            )
             _, _, wide_totals = score_mod.score(round_dir, wide_path)
             self.assertEqual(wide_totals["all"]["clean_boards"], 5)
             self.assertEqual(wide_totals["all"]["false_alarm"], 1)
@@ -485,11 +506,97 @@ class BlindExamProtocolBehaviorTests(unittest.TestCase):
             diff = compare_mod.compare(round_dir, local_path, wide_path)
             self.assertEqual(diff["first"], "local")
             self.assertEqual(diff["second"], "wide")
+            self.assertIsNone(diff["same_pool_verified_queries"])
             self.assertEqual(diff["boards"]["both passed"], 5)
             self.assertEqual(diff["boards"]["second regressed"], 1)
             self.assertEqual(
                 diff["questions"]["correct_rejection -> false_alarm"], 1
             )
+
+            wide_pools = {
+                row["id"]: row["pool"]
+                for row in (json.loads(line) for line in wide_lines[1:])
+            }
+
+            def write_jev_screen(
+                out_path: Path,
+                *,
+                drop_tokens_on: str | None = None,
+                corrupt_pool_on: str | None = None,
+                empty_pool_on: str | None = None,
+            ) -> None:
+                jev_meta = {
+                    "method": "jev-screen",
+                    "threshold": None,
+                    "manifest": key_data["manifest"],
+                    "solver": frozen["sources"],
+                    "control": frozen_digest,
+                }
+                jev_lines = [json.dumps(jev_meta)]
+                for q in questions:
+                    qid = q["id"]
+                    truth = key_data["answers"][qid]["truth"]
+                    pool_boxes = list(reversed(wide_pools[qid]))
+                    if qid == corrupt_pool_on:
+                        pool_boxes = [[1, 1, 9, 9]]
+                    elif qid == empty_pool_on:
+                        pool_boxes = []
+                    metrics: dict[str, int | None] = {"requests": 1}
+                    if qid != drop_tokens_on:
+                        metrics["input_tokens"] = 500
+                    row = {
+                        "id": qid,
+                        "prediction": truth,
+                        "status": "found" if truth is not None else "uncertain",
+                        "trace": {
+                            "screen": [{"box_xywh": box} for box in pool_boxes],
+                            "metrics": metrics,
+                        },
+                        "ms": 10.0,
+                    }
+                    jev_lines.append(json.dumps(row))
+                out_path.write_text("\n".join(jev_lines) + "\n", encoding="utf-8")
+
+            jev_path = tmp_path / "mini-jev.jsonl"
+            write_jev_screen(jev_path)
+            _, _, jev_totals = score_mod.score(round_dir, jev_path)
+            self.assertEqual(jev_totals["all"]["clean_boards"], 6)
+            self.assertEqual(jev_totals["all"]["requests"], 18)
+            self.assertEqual(jev_totals["all"]["input_tokens"], 9000)
+            self.assertEqual(jev_totals["Orchard"]["requests"], 9)
+            self.assertEqual(jev_totals["Radial"]["requests"], 9)
+
+            same_pool_diff = compare_mod.compare(round_dir, wide_path, jev_path)
+            self.assertEqual(same_pool_diff["same_pool_verified_queries"], 18)
+            self.assertEqual(same_pool_diff["boards"]["both passed"], 5)
+            self.assertEqual(same_pool_diff["boards"]["second fixed"], 1)
+            self.assertEqual(
+                same_pool_diff["questions"]["false_alarm -> correct_rejection"], 1
+            )
+
+            reverse_diff = compare_mod.compare(round_dir, jev_path, wide_path)
+            self.assertEqual(reverse_diff["same_pool_verified_queries"], 18)
+            self.assertEqual(reverse_diff["boards"]["second regressed"], 1)
+
+            jev_missing_tokens = tmp_path / "mini-jev-missing-tokens.jsonl"
+            write_jev_screen(jev_missing_tokens, drop_tokens_on=questions[0]["id"])
+            _, _, missing_totals = score_mod.score(round_dir, jev_missing_tokens)
+            self.assertEqual(missing_totals["all"]["requests"], 18)
+            self.assertIsNone(missing_totals["all"]["input_tokens"])
+
+            for label, kwargs in (
+                ("corrupt", {"corrupt_pool_on": questions[0]["id"]}),
+                ("empty", {"empty_pool_on": questions[0]["id"]}),
+            ):
+                bad_jev = tmp_path / f"mini-jev-{label}.jsonl"
+                write_jev_screen(bad_jev, **kwargs)
+                with (
+                    self.subTest(pool_case=label),
+                    self.assertRaisesRegex(
+                        ValueError, "Cannot establish matching proposals"
+                    ),
+                ):
+                    compare_mod.compare(round_dir, wide_path, bad_jev)
 
             html_path = tmp_path / "mini-viewer.html"
             score_mod.view(round_dir, html_path, meta, rows)
@@ -519,6 +626,7 @@ class BlindExamProtocolBehaviorTests(unittest.TestCase):
             cwd=str(BLIND_EXAM_DIR),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         self.assertEqual(
@@ -526,7 +634,16 @@ class BlindExamProtocolBehaviorTests(unittest.TestCase):
             0,
             msg=f"Standalone blind_exam/test_protocol.py failed:\n{proc.stdout}\n{proc.stderr}",
         )
-        self.assertIn("test_protocol_sha256_digests", proc.stderr)
+        for test_name in (
+            "test_protocol_sha256_digests",
+            "test_absent_is_not_an_exception",
+            "test_explicit_opt_in_and_routing",
+        ):
+            self.assertRegex(
+                proc.stderr,
+                rf"(?m)^{re.escape(test_name)} \([^)]+\) \.\.\. ok$",
+                f"Expected {test_name} to pass (not skip) in standalone run",
+            )
 
 
 if __name__ == "__main__":
