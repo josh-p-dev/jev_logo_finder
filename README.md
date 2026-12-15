@@ -25,28 +25,31 @@ Deterministic code owns segmentation, geometry, coordinate unmapping, search tre
 flowchart TD
     IN["Input: Board + Reference Image (imaging.py EXIF + alpha matte)"] --> MODE{"CLI Route (--mode)"}
 
-    MODE -->|"--mode hybrid (default)"| FG["fast_cv.foreground(): LUT contrast + local gradient fallback"]
+    MODE -->|"--mode hybrid (default)"| FG["fast_cv.foreground() + shortlist(): LUT contrast, gradient fallback, 2x integral + CCL + 24x24 NCC"]
     FG --> RET{"--screen K (4..16)"}
-    RET -->|"K = 4"| CONT["fast_cv.shortlist(): 2x integral + CCL + 24x24 NCC (--quarter-turns / --any-angle)"]
+    RET -->|"K = 4 (non-empty)"| GRID
+    RET -->|"K = 4 (empty)"| ABS
     RET -->|"K = 5..16"| DENSE["Contours + whitened ink_layers() + dense windows() Top-K"]
+
+    MODE -->|"--mode auto"| AUTOSHORT["fast_cv.foreground() + shortlist(limit=12) (--quarter-turns / --any-angle)"]
+    AUTOSHORT --> PROBE{"At least 2 candidates and 1 - ncc1 under 0.5 * (1 - ncc2)?"}
+    PROBE -->|"Yes: 1-req 2-crop Noul at least 0.75 vs at most 0.25"| OUT
+    PROBE -->|"No, empty, or uncertain -> widen to screen = 12"| DENSE
+
+    DENSE -->|"empty proposals"| AUTOCHK
     DENSE --> SCR["1-Request verify_split(): parallel Noul over shared reference state"]
     SCR -->|"clear hit (isolated_match / two_retrievers_and_jev)"| OUT["Verified box_xywh + center_xy + marked.jpg + crop.png (exit 0)"]
-    SCR -->|"top Noul below 0.25"| ABS["Clean Abstention (box_xywh: null, exit 2)"]
+    SCR -->|"top Noul below 0.25 (sets no_screen_support only when full)"| AUTOCHK
     SCR -->|"ambiguous Top-4"| GRID
 
-    CONT --> GRID["4 Concurrent Latin-Square 2x2 Grids: Box + Choice + Noul"]
-    GRID --> DEC{"Median Noul > 0.5 and Majority Votes?"}
-    DEC -->|"Unanimous"| OUT
+    GRID["4 Concurrent Latin-Square 2x2 Grids: Box + Choice + Noul"] --> DEC{"Median Noul > 0.5 and Majority Votes?"}
+    DEC -->|"Unanimous (and prior crop > 0.25 if screened)"| OUT
     DEC -->|"Split vote -> verify_split() separated() margin check"| SEP{"separated() passes?"}
     SEP -->|"Winner > 0.5, runner-up at most 0.5, margin at least 0.25"| OUT
     SEP -->|"No"| AUTOCHK{"--mode auto and not no_screen_support?"}
-    DEC -->|"No (e.g. absent 0.11 Noul veto)"| AUTOCHK
-    AUTOCHK -->|"No"| ABS
+    DEC -->|"No (absent 0.11 Noul or conflicting_crop veto)"| AUTOCHK
+    AUTOCHK -->|"No"| ABS["Clean Abstention (box_xywh: null, exit 2)"]
     AUTOCHK -->|"Yes: escalate"| PYR
-
-    MODE -->|"--mode auto"| PROBE{"Lowe ratio clear_pair? 1 - ncc1 under 0.5 * (1 - ncc2)"}
-    PROBE -->|"Yes: 1-req 2-crop Noul at least 0.75 vs at most 0.25"| OUT
-    PROBE -->|"No or uncertain -> widen to screen = 12"| DENSE
 
     MODE -->|"--mode pure (zero CV heuristics)"| PYR["pyramid.py: coarse Noul frontier() if over 12 tiles"]
     PYR --> LOC["Parallel locate(): 25%-overlap tiles with Box + companion Noul"]
@@ -152,14 +155,14 @@ python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --offline --
 | `--quarter-turns` | Off | Evaluates `0°`, `90°`, `180°`, and `270°` templates in one batched pass and aligns finalists upright before Jev adjudication. |
 | `--any-angle` | Off | Evaluates a 72-angle (`5°` step) subpixel-centered template bank with circular parabolic angle estimation, peak rescore, and canonical crop de-rotation before Jev adjudication. |
 | `--compress {none,auto,zstd,gzip}` | `none` | Optional HTTP `Content-Encoding` for Jev requests enforcing `zstd` `window_log <= 23` (`<= 8 MiB`) and `32 MiB` caps, with automatic `gzip` fallback when optional `zstandard` is not installed (`auto` skips incompressible payloads). |
-| `--offline` | Off | Returns only the top local proposal (`--mode hybrid --screen 4` only); cannot verify presence or abstain on absent targets. |
+| `--offline` | Off | Returns only the top local proposal (`--mode hybrid --screen 4`, compatible with `--quarter-turns` and `--any-angle`); cannot verify presence or abstain on absent targets. |
 | `--out OUT` | `results` | Output directory for `result.json`, optional `replay.html`, and (on a hit) `marked.jpg` and `crop.png`. |
 | `--replay` | Off | Also generates a self-contained offline `replay.html` in `--out`. |
 | `--key-file KEY_FILE` | `typesafeAPI_key.txt` | Path to single-line API key file when `TYPESAFE_API_KEY` is unset. |
 
-- **Option guards:** `--mode pure` disallows `--screen > 4`, `--quarter-turns`, and `--any-angle`; `--offline` supports only `--mode hybrid --screen 4`.
+- **Option guards:** `--mode pure` disallows `--screen > 4`, `--quarter-turns`, and `--any-angle`; `--offline` requires `--mode hybrid --screen 4` (while allowing `--quarter-turns` and `--any-angle`).
 - **Coordinates & transparent PNGs:** Boxes use zero-based `[x, y, width, height]` from the top-left of the original board. Transparent PNGs automatically select a contrasting black or white matte from visible pixels while applying EXIF orientation (`imaging.py`).
-- **Exit codes:** `0` for a localization hit (or `--offline` proposal), `2` for clean abstention / no candidates (`box_xywh: null`), and `1` for an input or API error (HTTP failures are never silently converted into `"absent"`).
+- **Exit codes:** `0` for a localization hit (or a non-empty `--offline` proposal), `2` for clean abstention / no candidates (`box_xywh: null`, including blank boards under `--offline`), and `1` for an input or API error (HTTP failures are never silently converted into `"absent"`).
 
 ---
 
@@ -245,8 +248,8 @@ Each exam deals **48 boards** across two constant-topology families — **24 Orc
 | **`fast_cv.shortlist()`** | **`4.27×` faster** on `1671 × 941` hero board (`96.03 ms → 22.48 ms` median; `14.65 ms` min) | Fused 1D LUT noise subtraction, `2×` integral-image coarse prescreening + `CV_16U` BBDT CCL, and `1 px` finalist contour snapping — exact Rank `#1` (`[1176, 599, 21, 30]`, `IoU 1.0`) and Top-4 box parity. |
 | **`fast_cv.foreground()` & `windows()`** | **`4.02×` faster** standalone `foreground()` (`18.13 ms → 4.51 ms`); **`1.88×–3.78×` faster** dense `windows()` | Smooth local background subtraction fallback for heavy multi-stop gradients; preserves `RETR_TREE` frame/hole scale estimation. |
 | **`--any-angle` (`fast_cv.match_any_angle`)** | **`192/192`** blind offline rotation trials Top-1; **`0.25°` median error**; `0.9472` upright NCC; `8.57 ms` | Strategy A-72: subpixel-centered 72-angle (`5°` step) tight-bbox template bank + circular parabolic angle interpolation + finalist peak rescore + canonical de-rotation before Jev adjudication. |
-| **Pooled `jev.Jev` HTTP transport** | **`50%` fewer burst TCP connections** on loopback `12 + 12` waves (`24 → 12`); **`0` urllib3 pool evictions** | Thread-local `requests.Session` mounting one shared `HTTPAdapter(pool_connections=16, pool_maxsize=16)` with `WeakSet` tracking and deterministic `close()` lifecycle in `finder.find()`. |
-| **Image wire encoding & guards** | Baseline JPEG Q90 (`IMWRITE_JPEG_PROGRESSIVE=0`) for 3-ch tiles: **`15.3×–17.2×` faster**, **`7.3×–7.5×` smaller** than PNG-1 | Binary still-PNG / baseline-JPEG validator rejecting APNG (`acTL`), progressive JPEG (`SOF2`), MIME mismatches, truncated streams, and out-of-bounds dimensions (`280–1568 px`, `78,400–2,458,624 px`). |
+| **Pooled `jev.Jev` HTTP transport** | **`50%` fewer burst TCP connections** on loopback `12 + 12` waves (`24 → 12`); **`0` urllib3 pool evictions** | Thread-local `requests.Session` mounting one shared `HTTPAdapter(pool_connections=16, pool_maxsize=16)` with `WeakSet` tracking, deterministic `resp.close()` on retry/error paths, and `client.close()` lifecycle in `finder.find()`. |
+| **Image wire encoding & guards** | Baseline JPEG Q90 (`jev.encode(..., jpeg=True)`, `IMWRITE_JPEG_PROGRESSIVE=0`) for 3-ch color tiles (`pyramid.py` `--mode pure`): **`15.3×–17.2×` faster**, **`7.3×–7.5×` smaller** than PNG-1 | Monochrome `finder.py` candidate grids stay lossless PNG-1; binary still-PNG / 8-bit baseline-JPEG validator rejects APNG (`acTL`), progressive/12-bit JPEG (`SOF2`, non-8-bit sample precision), MIME mismatches, truncated streams, and out-of-bounds dimensions (`280–1568 px`, `78,400–2,458,624 px`). |
 | **Contract & compression hardening** | Offline unit-verified (`tests/test_fast_cv_and_transport.py`) | AST JSON-value asset ref counting (ignoring object keys), per-field nesting depth `<= 64`, full `score` validation in `validate_answers()`, numeric + RFC 7231 HTTP-date `Retry-After` (`<= 10 s` cap), optional `--compress {none,auto,zstd,gzip}` enforcing `zstd` `window_log <= 23` (`<= 8 MiB`) and `32 MiB` caps, plus `detailed_metrics()` preserving the 4-key default `metrics()` contract. |
 
 ---
@@ -263,7 +266,7 @@ Each exam deals **48 boards** across two constant-topology families — **24 Orc
 *\*`PG(2,3)` separates distinct targets by `d_min = 6` and the absent codeword by `d_0 = 4`; symmetric 2-of-4 `noul` false negatives rely on companion `choice` log-Bayes-factor evidence on the surviving positive pools to break the absent tie.*
 
 - **Companion-gated decoding (`decode_ecoc()`):** Fuses Noisy-OR pool `noul` log-likelihood with an unbiased uniform-null `choice` log-Bayes-factor, strictly gated by `noul > presence_threshold` and `min_positive_pools >= 2` so forced `choice` on negative pools cannot manufacture false positives.
-- **4-level ordered `score` MAD gate (`build_score_question()`, `evaluate_score_gate()`):** Uses official Jev MAD confidence $\max(0, 1 - \sum_i p_i |i - m|)$ and match tail $p_2 + p_3$ at zero extra visual tokens over shared `state` — accepting crisp `(0.00, 0.02, 0.10, 0.88)` (`MAD=0.86`) and 15%-occluded `(0.02, 0.08, 0.72, 0.18)` (`MAD=0.70`), rejecting topological near-misses `(0.15, 0.75, 0.08, 0.02)` (`p2+p3=0.10`), and escalating bimodal impostors `(0.45, 0.05, 0.05, 0.45)` (`MAD=0.00`, bimodal veto).
+- **4-level ordered `score` MAD gate (`build_score_question()`, `evaluate_score_gate()`):** Uses official Jev MAD confidence $\max(0, 1 - \sum_i p_i |i - m|)$ ($\text{MAD}_{\text{unif}} = 1.0$ for 4 levels; see [`docs/jev/primitives-and-confidence.md`](docs/jev/primitives-and-confidence.md)) and match tail $p_2 + p_3$ at zero extra visual tokens over shared `state` — accepting crisp `(0.00, 0.02, 0.10, 0.88)` (`MAD=0.86`) and 15%-occluded `(0.02, 0.08, 0.72, 0.18)` (`MAD=0.70`), rejecting topological near-misses `(0.15, 0.75, 0.08, 0.02)` (`p2+p3=0.10`), and escalating bimodal impostors `(0.45, 0.05, 0.05, 0.45)` (`MAD=0.00`, bimodal veto).
 - **Dependence-safe e-value abstention:** Provides `conformal_e_value()`, `vovk_wang_average()` (valid under 100% vote correlation), and `TestSupermartingale` (reserving optional stopping strictly for conditionally calibrated waves; unconditional averages require a prespecified `fixed_horizon`; `rlcd_e_value()` is explicitly marked as an uncalibrated heuristic that never emits `reject_null=True`).
 
 ---
@@ -292,6 +295,8 @@ python -m unittest discover -s tests -v
 python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --offline --replay
 python benchmarks/loops.py
 python benchmarks/letters.py
+cmp benchmarks/letters.json results/letters/manifest.json
+cmp benchmarks/loops.json results/loops/manifest.json
 python benchmark.py results/letters/manifest.json
 ```
 
