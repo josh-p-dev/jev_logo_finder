@@ -1,0 +1,1196 @@
+"""Computed glitch art, '07 scene OS chrome, and modern CV HUD primitives (NumPy + Pillow).
+
+Cohesive aesthetic — "'07 scene × glitched × modern CV":
+  - Real NumPy luminance-threshold pixel-sorting + horizontal RGB channel-split tears
+  - Fine 1px ordered 8x8 Bayer halftone dither & subtle micro-dot grid
+  - Crisp 4px '07 scene checkerboard strips & diagonal /// stripe OS titlebars
+  - Soft feathered drop shadows under cascading '07 hot-pink/black/white OS windows
+  - Clean heavy grotesque display typography (Segoe UI Black / Arial Black) with
+    surgical 2px cyan/hot-pink RGB chromatic edge split + iridescent accent bar
+  - Minimalist modern Computer Vision tracking HUD (hairline boxes + dashed vector tethers)
+  - Sleek translucent audio micro-bar with crisp rainbow micro-EQ
+"""
+
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+# ---------------------------------------------------------------------------
+# Palette (Stark Obsidian, Pure White, Surgical Hot-Pink, Electric Cyan, Acid Lime)
+# ---------------------------------------------------------------------------
+OBSIDIAN = (6, 6, 10)
+OBSIDIAN_PANEL = (10, 11, 18)
+SLATE_DARK = (16, 18, 28)
+PURE_WHITE = (255, 255, 255)
+SILVER_ICE = (232, 238, 248)
+SILVER_MID = (166, 178, 198)
+SILVER_MUTED = (110, 122, 144)
+HOT_PINK = (255, 30, 138)
+HOT_PINK_DEEP = (176, 14, 96)
+ELECTRIC_CYAN = (0, 240, 255)
+ACID_LIME = (204, 255, 0)
+VIOLET_GLITCH = (156, 77, 255)
+
+# 8x8 Bayer ordered dithering threshold matrix normalized to [0, 1).
+_BAYER_8X8 = (
+    np.array(
+        [
+            [0, 32, 8, 40, 2, 34, 10, 42],
+            [48, 16, 56, 24, 50, 18, 58, 26],
+            [12, 44, 4, 36, 14, 46, 6, 38],
+            [60, 28, 52, 20, 62, 30, 54, 22],
+            [3, 35, 11, 43, 1, 33, 9, 41],
+            [51, 19, 59, 27, 49, 17, 57, 25],
+            [15, 47, 7, 39, 13, 45, 5, 37],
+            [63, 31, 55, 23, 61, 29, 53, 21],
+        ],
+        dtype=np.float32,
+    )
+    / 64.0
+)
+
+
+# ---------------------------------------------------------------------------
+# Easing & Spring Kinematics (Cubic-Bezier [0.16, 1, 0.3, 1] Expo-Out)
+# ---------------------------------------------------------------------------
+def clamp01(t: float) -> float:
+    return 0.0 if t <= 0.0 else (1.0 if t >= 1.0 else float(t))
+
+
+def cubic_bezier_y(t: float, x1: float = 0.16, y1: float = 1.0, x2: float = 0.3, y2: float = 1.0) -> float:
+    """Evaluate exact cubic-bezier(x1, y1, x2, y2) easing at normalized time t."""
+    t = clamp01(t)
+    if t in (0.0, 1.0):
+        return t
+    u = t
+    for _ in range(6):
+        inv = 1.0 - u
+        bx = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+        dbx = 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
+        if abs(dbx) < 1e-6:
+            break
+        u = clamp01(u - (bx - t) / dbx)
+    inv = 1.0 - u
+    return 3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
+
+
+def ease_expo_out(t: float) -> float:
+    """Signature expo-out curve [0.16, 1, 0.3, 1]."""
+    return cubic_bezier_y(t, 0.16, 1.0, 0.3, 1.0)
+
+
+def spring_step(
+    value: float,
+    velocity: float,
+    target: float,
+    dt: float,
+    *,
+    stiffness: float = 220.0,
+    damping: float = 28.0,
+) -> tuple[float, float]:
+    """Critically damped spring integrator for smooth interactive motion."""
+    accel = stiffness * (target - value) - damping * velocity
+    velocity = velocity + accel * dt
+    value = value + velocity * dt
+    return value, velocity
+
+
+# ---------------------------------------------------------------------------
+# Unified Cohesive Typography System (Heavy Grotesque + Clean Mono ONLY)
+# ---------------------------------------------------------------------------
+_FONT_CANDIDATES: dict[str, list[str]] = {
+    "grotesque_black": [
+        r"C:\Windows\Fonts\ariblk.ttf",
+        r"C:\Windows\Fonts\seguibl.ttf",
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ],
+    "grotesque_bold": [
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\bahnschrift.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ],
+    "grotesque_light": [
+        r"C:\Windows\Fonts\segoeuisl.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\bahnschrift.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ],
+    "mono": [
+        r"C:\Windows\Fonts\CascadiaMono.ttf",
+        r"C:\Windows\Fonts\consola.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    ],
+    "mono_bold": [
+        r"C:\Windows\Fonts\consolab.ttf",
+        r"C:\Windows\Fonts\CascadiaMono.ttf",
+        r"C:\Windows\Fonts\courbd.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+    ],
+}
+
+
+@lru_cache(maxsize=256)
+def load_font(role: str, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a crisp TrueType font by cohesive role with cross-platform fallback."""
+    candidates = _FONT_CANDIDATES.get(role, _FONT_CANDIDATES["grotesque_bold"])
+    for path in candidates:
+        if Path(path).exists():
+            try:
+                return ImageFont.truetype(path, size=max(6, size))
+            except OSError:
+                continue
+    return ImageFont.load_default()
+
+
+def draw_tracked_text(
+    draw: ImageDraw.ImageDraw,
+    xy: tuple[float, float],
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    fill: tuple[int, ...],
+    tracking: float = 0.0,
+) -> float:
+    """Render text with exact letter tracking; returns total drawn width."""
+    x, y = float(xy[0]), float(xy[1])
+    if abs(tracking) < 1e-3:
+        draw.text((x, y), text, font=font, fill=fill)
+        bbox = draw.textbbox((x, y), text, font=font)
+        return float(bbox[2] - bbox[0])
+    start_x = x
+    for idx, ch in enumerate(text):
+        draw.text((x, y), ch, font=font, fill=fill)
+        x += draw.textlength(ch, font=font) + (tracking if idx < len(text) - 1 else 0.0)
+    return x - start_x
+
+
+def measure_tracked_text(
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    tracking: float = 0.0,
+) -> tuple[float, float]:
+    """Measure tracked text bounding width and height."""
+    if not text:
+        return 0.0, 0.0
+    dummy = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    bbox = dummy.textbbox((0, 0), text, font=font)
+    h = float(bbox[3] - bbox[1])
+    if abs(tracking) < 1e-3:
+        return float(bbox[2] - bbox[0]), h
+    w = sum(dummy.textlength(ch, font=font) for ch in text) + tracking * max(0, len(text) - 1)
+    return float(w), h
+
+
+def draw_rgb_split_display(
+    canvas: Image.Image,
+    xy: tuple[float, float],
+    text: str,
+    *,
+    size: int = 64,
+    tracking: float = -1.6,
+    prefix: str = "",
+    prefix_color: tuple[int, int, int] = HOT_PINK,
+    shift_px: int = 2,
+) -> tuple[int, int, int, int]:
+    """Render razor-sharp heavy grotesque type with surgical 2px cyan/hot-pink RGB edge split.
+
+    Matches the exact iconic typography of hero-banner-dark.png (`*typesafe logo finder`).
+    Returns the rendered bounding box ``(x0, y0, x1, y1)``.
+    """
+    ss = 2
+    font = load_font("grotesque_black", size * ss)
+    full = prefix + text
+    pw, ph = measure_tracked_text(full, font, tracking=tracking * ss)
+    pad = 16 * ss
+    lw = max(16, math.ceil(pw) + pad * 2)
+    lh = max(16, math.ceil(ph * 1.45) + pad * 2)
+
+    layer = Image.new("RGBA", (lw, lh), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    sh = shift_px * ss
+
+    # 1. Left hot-pink chromatic split ghost
+    draw_tracked_text(draw, (pad - sh, pad + 1), full, font, fill=(*HOT_PINK, 210), tracking=tracking * ss)
+    # 2. Right electric-cyan chromatic split ghost
+    draw_tracked_text(draw, (pad + sh, pad - 1), full, font, fill=(*ELECTRIC_CYAN, 210), tracking=tracking * ss)
+    # 3. Crisp primary strokes on top (hot-pink '*' prefix + pure stark white main wordmark)
+    cx = float(pad)
+    if prefix:
+        w_pre = draw_tracked_text(draw, (cx, pad), prefix, font, fill=(*prefix_color, 255), tracking=tracking * ss)
+        cx += w_pre + tracking * ss
+    draw_tracked_text(draw, (cx, pad), text, font, fill=(*PURE_WHITE, 255), tracking=tracking * ss)
+
+    bbox = layer.getbbox()
+    if bbox is None:
+        return (int(xy[0]), int(xy[1]), int(xy[0]), int(xy[1]))
+    cropped = layer.crop(bbox)
+    down = cropped.resize((max(1, cropped.width // ss), max(1, cropped.height // ss)), Image.Resampling.LANCZOS)
+    dx, dy = round(xy[0]), round(xy[1])
+    canvas.alpha_composite(down, (dx, dy))
+    return (dx, dy, dx + down.width, dy + down.height)
+
+
+# ---------------------------------------------------------------------------
+# Real Computed Glitch Art (Luminance Pixel-Sorting + RGB Tears + 1px Bayer Halftone)
+# ---------------------------------------------------------------------------
+def bayer_tile(height: int, width: int) -> np.ndarray:
+    """Tile the 8x8 Bayer matrix across (height, width)."""
+    ry = (height + 7) // 8
+    rx = (width + 7) // 8
+    return np.tile(_BAYER_8X8, (ry, rx))[:height, :width]
+
+
+def apply_bayer_dissolve(
+    top: Image.Image,
+    bottom: Image.Image,
+    alpha_field: np.ndarray,
+) -> Image.Image:
+    """Composite `top` over `bottom` using a crisp 1px ordered 8x8 Bayer halftone mask."""
+    a = np.asarray(top.convert("RGBA"), dtype=np.uint8)
+    b = np.asarray(bottom.convert("RGBA"), dtype=np.uint8)
+    h, w = a.shape[:2]
+    keep = (alpha_field > bayer_tile(h, w))[..., None]
+    return Image.fromarray(np.where(keep, a, b), mode="RGBA")
+
+
+def build_glitched_puzzle_art(
+    source_image: Image.Image,
+    width: int = 1280,
+    height: int = 720,
+    *,
+    phase: float = 0.0,
+    seed: int = 2007,
+    desaturate: float = 1.0,
+    brightness: float = 0.88,
+    glitch_strength: float = 1.0,
+) -> Image.Image:
+    """Transform a real source image into genuine NumPy computed glitch art.
+
+    Applies:
+      1. Real luminance-threshold vertical pixel-sorting drips (1px resolution)
+      2. Crisp horizontal RGB channel-split glitch tears (cyan/hot-pink offset)
+      3. Subtle iridescent holographic interference on sorted bright streaks
+      4. Ordered 8x8 Bayer 1px halftone vignette into deep #06060A obsidian
+    """
+    rng = np.random.default_rng(seed)
+    src = source_image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+    if desaturate < 0.999:
+        src = ImageEnhance.Color(src).enhance(desaturate)
+    if abs(brightness - 1.0) > 1e-3:
+        src = ImageEnhance.Brightness(src).enhance(brightness)
+
+    arr = np.asarray(src, dtype=np.uint8).copy()
+    luma = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]).astype(np.float32)
+
+    # 1. Real luminance-threshold vertical 1px pixel-sorting streaks!
+    # Sort vertical spans along artistic bands (outer flanks + expressive diagonal drips)
+    xs_norm = np.linspace(0.0, 1.0, width, dtype=np.float32)
+    band_prob = np.clip(
+        (
+            0.78 * np.exp(-((xs_norm - 0.07) / 0.11) ** 2)
+            + 0.82 * np.exp(-((xs_norm - 0.93) / 0.11) ** 2)
+            + 0.34 * np.exp(-((xs_norm - 0.32) / 0.12) ** 2)
+            + 0.34 * np.exp(-((xs_norm - 0.68) / 0.12) ** 2)
+        )
+        * glitch_strength,
+        0.04,
+        0.92,
+    )
+    sort_cols = np.where(rng.random(width) < band_prob)[0]
+    for c in sort_cols:
+        col_luma = luma[:, c]
+        # Find bright threshold spans to sort organically (true threshold pixel-sorting!)
+        lo_thr = float(rng.uniform(22.0, 48.0))
+        hi_thr = float(rng.uniform(195.0, 248.0))
+        active = (col_luma >= lo_thr) & (col_luma <= hi_thr)
+        # Pick 1-2 contiguous streaks per selected column
+        y_start = int(rng.integers(0, max(1, height - 90)))
+        span = int(rng.integers(48, min(height - y_start, int(height * 0.44))))
+        y_end = y_start + span
+        if active[y_start:y_end].sum() > 14:
+            seg = arr[y_start:y_end, c]
+            seg_luma = col_luma[y_start:y_end]
+            order = np.argsort(seg_luma)
+            if rng.random() < 0.38:
+                order = order[::-1]
+            sorted_seg = seg[order].astype(np.float32)
+            # Subtle holographic cyan/chartreuse/pink chromatic shimmer on sorted tail
+            u = np.linspace(0.0, 1.0, span, dtype=np.float32)
+            shimmer_w = (u**1.6) * (0.28 * glitch_strength)
+            tint = np.empty_like(sorted_seg)
+            tint[:, 0] = 140.0 + 115.0 * np.sin(u * 5.0 + phase + c * 0.02)
+            tint[:, 1] = 120.0 + 130.0 * np.sin(u * 5.0 + 2.1 + phase)
+            tint[:, 2] = 160.0 + 95.0 * np.sin(u * 5.0 + 4.0 + phase)
+            blended = sorted_seg * (1.0 - shimmer_w[:, None]) + tint * shimmer_w[:, None]
+            arr[y_start:y_end, c] = np.clip(blended, 0, 255).astype(np.uint8)
+
+    # 2. Surgical horizontal RGB channel-split glitch tears (razor 2..10px horizontal slices!)
+    n_tears = round(22 * glitch_strength)
+    for _ in range(n_tears):
+        ty = int(rng.integers(8, height - 16))
+        th = int(rng.integers(2, 11))
+        shift_r = int(rng.integers(-18, 19))
+        shift_b = int(rng.integers(-18, 19))
+        if shift_r == 0 and shift_b == 0:
+            shift_r, shift_b = -8, 8
+        band = arr[ty : ty + th].copy()
+        arr[ty : ty + th, :, 0] = np.roll(band[:, :, 0], shift_r, axis=1)
+        arr[ty : ty + th, :, 2] = np.roll(band[:, :, 2], shift_b, axis=1)
+        # Occasional crisp 1px cyan/pink tear hairline
+        if rng.random() < 0.45:
+            col = ELECTRIC_CYAN if rng.random() < 0.5 else HOT_PINK
+            tx0 = int(rng.integers(0, width // 2))
+            tx1 = min(width, tx0 + int(rng.integers(90, 420)))
+            arr[ty, tx0:tx1] = (
+                arr[ty, tx0:tx1].astype(np.float32) * 0.45 + np.array(col, dtype=np.float32) * 0.55
+            ).astype(np.uint8)
+
+    # 3. Subtle global 2px optical RGB chromatic offset on bright highlights only
+    luma_post = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]) / 255.0
+    hi_mask = np.clip((luma_post - 0.25) * 1.5, 0.0, 1.0) * (0.42 * glitch_strength)
+    r_shift = np.roll(arr[:, :, 0].astype(np.float32), -2, axis=1)
+    b_shift = np.roll(arr[:, :, 2].astype(np.float32), 2, axis=1)
+    out = arr.astype(np.float32)
+    out[:, :, 0] = out[:, :, 0] * (1.0 - hi_mask) + np.maximum(out[:, :, 0], r_shift) * hi_mask
+    out[:, :, 2] = out[:, :, 2] * (1.0 - hi_mask) + np.maximum(out[:, :, 2], b_shift) * hi_mask
+
+    # 4. Crisp 1px ordered 8x8 Bayer halftone vignette melting gently toward obsidian
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    nx = (xx / max(1, width - 1)) * 2.0 - 1.0
+    ny = (yy / max(1, height - 1)) * 2.0 - 1.0
+    dist = np.sqrt(nx * nx * 0.85 + ny * ny * 1.05)
+    # Keep rich glitched art visible everywhere while framing edges smoothly
+    keep_prob = np.clip(1.22 - dist * 0.48, 0.34, 1.0)
+    bayer = bayer_tile(height, width)
+    dither_keep = (keep_prob > bayer * 0.65).astype(np.float32)
+    vig_w = (0.52 + 0.48 * dither_keep) * np.clip(1.12 - dist * 0.30, 0.42, 1.0)
+    obs = np.array(OBSIDIAN, dtype=np.float32)[None, None, :]
+    final = obs * (1.0 - vig_w[..., None]) + out * vig_w[..., None]
+
+    rgba = np.dstack([np.clip(final, 0, 255).astype(np.uint8), np.full((height, width), 255, dtype=np.uint8)])
+    return Image.fromarray(rgba, mode="RGBA")
+
+
+class LiveGlitchBackdrop:
+    """Fast vectorized real-time procedural pixel-sort & RGB-tear shader for live animation.
+
+    Precomputes base + sorted luminance columns once (~15 ms), then renders living,
+    continuously rippling pixel-sort melt waves, rolling RGB horizontal tear pulses,
+    and animated 1px Bayer halftone modulation on EVERY frame `t` in milliseconds.
+    """
+
+    def __init__(
+        self,
+        source_image: Image.Image,
+        width: int,
+        height: int,
+        *,
+        seed: int = 2007,
+        desaturate: float = 1.0,
+        brightness: float = 0.86,
+        glitch_strength: float = 1.05,
+    ) -> None:
+        self.width = width
+        self.height = height
+        self.glitch_strength = glitch_strength
+        self.seed = seed
+
+        src = source_image.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+        if desaturate < 0.999:
+            src = ImageEnhance.Color(src).enhance(desaturate)
+        if abs(brightness - 1.0) > 1e-3:
+            src = ImageEnhance.Brightness(src).enhance(brightness)
+
+        base = np.asarray(src, dtype=np.uint8)
+        self.base = base
+
+        # Precompute vertical luminance-sorted streaks once so every animation frame is pure fast NumPy!
+        rng = np.random.default_rng(seed)
+        luma = (0.299 * base[:, :, 0] + 0.587 * base[:, :, 1] + 0.114 * base[:, :, 2]).astype(np.float32)
+        sorted_arr = base.copy()
+        for c in range(width):
+            span = int(rng.integers(max(36, height // 6), max(48, int(height * 0.56))))
+            y0 = int(rng.integers(0, max(1, height - span)))
+            y1 = min(height, y0 + span)
+            seg = sorted_arr[y0:y1, c]
+            order = np.argsort(luma[y0:y1, c])
+            if (c % 3) == 0:
+                order = order[::-1]
+            sorted_arr[y0:y1, c] = seg[order]
+        self.sorted_arr = sorted_arr
+
+        # Precompute normalized coordinates, Bayer mask, and radial vignette envelope
+        yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+        self.nx = xx / max(1, width - 1)
+        self.ny = yy / max(1, height - 1)
+        self.bayer = bayer_tile(height, width)
+        cx_n = self.nx * 2.0 - 1.0
+        cy_n = self.ny * 2.0 - 1.0
+        dist = np.sqrt(cx_n * cx_n * 0.85 + cy_n * cy_n * 1.05)
+        self.vig = np.clip(1.12 - dist * 0.30, 0.42, 1.0).astype(np.float32)
+        self.edge_bias = np.clip(
+            0.85 * np.exp(-((self.nx - 0.07) / 0.14) ** 2)
+            + 0.88 * np.exp(-((self.nx - 0.93) / 0.14) ** 2)
+            + 0.34,
+            0.22,
+            1.0,
+        ).astype(np.float32)
+        # Precompute per-column phase offsets for organic vertical pixel-sort dripping
+        self.col_phase = (rng.uniform(0.0, 2.0 * math.pi, size=(1, width))).astype(np.float32)
+        self.col_speed = (rng.uniform(1.1, 2.4, size=(1, width))).astype(np.float32)
+
+    def render(self, phase: float) -> Image.Image:
+        """Render one living procedural glitch frame at continuous time `phase` (seconds)."""
+        w, h = self.width, self.height
+        # 1. Continuously rippling vertical pixel-sort melt wave + Bayer halftone modulation
+        wave = 0.5 + 0.5 * np.sin(self.ny * 5.2 - phase * self.col_speed + self.col_phase + np.sin(self.nx * 7.0 + phase * 0.9))
+        melt_prob = np.clip(wave * self.edge_bias * self.glitch_strength, 0.0, 1.0)
+        use_sort = melt_prob > (self.bayer * 0.82)
+
+        # Roll sorted streaks downward smoothly with time so pixel drips literally flow!
+        y_roll = round(phase * 38.0) % max(1, h)
+        rolled_sort = np.roll(self.sorted_arr, y_roll, axis=0)
+        frame = np.where(use_sort[..., None], rolled_sort, self.base).astype(np.float32)
+
+        # Subtle holographic cyan/pink iridescent shimmer along active melt crest
+        crest = (melt_prob > 0.72).astype(np.float32) * (0.28 * self.glitch_strength)
+        irid_r = 140.0 + 115.0 * np.sin(self.ny * 6.0 + phase * 2.2)
+        irid_g = 125.0 + 125.0 * np.sin(self.ny * 6.0 + phase * 2.2 + 2.1)
+        irid_b = 165.0 + 90.0 * np.sin(self.ny * 6.0 + phase * 2.2 + 4.1)
+        frame[:, :, 0] = frame[:, :, 0] * (1.0 - crest) + irid_r * crest
+        frame[:, :, 1] = frame[:, :, 1] * (1.0 - crest) + irid_g * crest
+        frame[:, :, 2] = frame[:, :, 2] * (1.0 - crest) + irid_b * crest
+
+        # 2. Rolling horizontal RGB glitch tear micro-pulses (alive at every tick `t`!)
+        arr = np.clip(frame * self.vig[..., None] + np.array(OBSIDIAN, dtype=np.float32) * (1.0 - self.vig[..., None]), 0, 255).astype(np.uint8)
+        n_tears = 8
+        for idx in range(n_tears):
+            # Continuous smooth vertical travel + bursty horizontal shift pulse
+            burst = abs(math.sin(phase * (2.6 + idx * 0.57) + idx * 1.9))
+            if burst < 0.35:
+                continue
+            ty = int(((idx * 97 + phase * (44.0 + idx * 13.0)) % max(1, h - 14)) + 4)
+            th = 2 + (idx % 5)
+            shift = round((burst - 0.35) * 26.0 * (1 if idx % 2 == 0 else -1) * self.glitch_strength)
+            if shift != 0:
+                band = arr[ty : ty + th].copy()
+                arr[ty : ty + th, :, 0] = np.roll(band[:, :, 0], -shift, axis=1)
+                arr[ty : ty + th, :, 2] = np.roll(band[:, :, 2], shift, axis=1)
+            if burst > 0.78:
+                col = ELECTRIC_CYAN if (idx % 2 == 0) else HOT_PINK
+                arr[ty, :, :] = (arr[ty, :, :].astype(np.float32) * 0.55 + np.array(col, dtype=np.float32) * 0.45).astype(np.uint8)
+
+        # Subtle live 2px optical RGB chromatic shimmer on brightest marks
+        hi = ((arr[:, :, 0].astype(np.int32) + arr[:, :, 2].astype(np.int32)) > 260)
+        if np.any(hi):
+            r_sh = np.roll(arr[:, :, 0], -2, axis=1)
+            b_sh = np.roll(arr[:, :, 2], 2, axis=1)
+            arr[:, :, 0] = np.where(hi, np.maximum(arr[:, :, 0], r_sh), arr[:, :, 0])
+            arr[:, :, 2] = np.where(hi, np.maximum(arr[:, :, 2], b_sh), arr[:, :, 2])
+
+        rgba = np.dstack([arr, np.full((h, w), 255, dtype=np.uint8)])
+        img = Image.fromarray(rgba, mode="RGBA")
+        # Animated '07 micro-checkerboard trim & pulsing vertical edge glitch bars
+        draw_checkerboard_strip(img, (0, 0, 8, h), cell=4, alpha=165)
+        draw_checkerboard_strip(img, (w - 8, 0, w, h), cell=4, alpha=165)
+        draw_iridescent_glitch_edge_bars(img, margin=12, top=14, bottom=h - 14, seed=self.seed + int(phase * 6.0))
+        return img
+
+
+def render_glitch_wipe_transition(
+    frame_a: Image.Image,
+    frame_b: Image.Image,
+    t: float,
+) -> Image.Image:
+    """Transition smoothly between two frames via a diagonal 1px Bayer + RGB pixel-sort wipe."""
+    t = clamp01(t)
+    if t <= 0.001:
+        return frame_a
+    if t >= 0.999:
+        return frame_b
+    e = ease_expo_out(t)
+    a = np.asarray(frame_a.convert("RGB"), dtype=np.uint8)
+    b = np.asarray(frame_b.convert("RGB"), dtype=np.uint8)
+    h, w = a.shape[:2]
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    diag = (xx / max(1, w) * 0.72 + yy / max(1, h) * 0.28)
+    bayer = bayer_tile(h, w)
+    # Soft 18%-wide diagonal dithered wipe curtain
+    field = np.clip((e * 1.24 - diag) / 0.24, 0.0, 1.0)
+    use_b = field > bayer
+    out = np.where(use_b[..., None], b, a)
+
+    # Crisp iridescent RGB chromatic tear strictly along the active wipe frontier!
+    frontier = (field > 0.18) & (field < 0.82)
+    if np.any(frontier):
+        shift = max(2, round((1.0 - abs(e - 0.5) * 2.0) * 14.0))
+        r_tear = np.roll(out[:, :, 0], -shift, axis=1)
+        b_tear = np.roll(out[:, :, 2], shift, axis=1)
+        out[:, :, 0] = np.where(frontier, np.maximum(out[:, :, 0], r_tear), out[:, :, 0])
+        out[:, :, 2] = np.where(frontier, np.maximum(out[:, :, 2], b_tear), out[:, :, 2])
+    return Image.fromarray(out, mode="RGB")
+
+
+def draw_checkerboard_strip(
+    canvas: Image.Image,
+    box: tuple[int, int, int, int],
+    *,
+    cell: int = 4,
+    light: tuple[int, int, int] = PURE_WHITE,
+    dark: tuple[int, int, int] = OBSIDIAN,
+    alpha: int = 215,
+) -> None:
+    """Draw a razor-crisp '07 scene micro checkerboard accent strip (4px cells)."""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    x0 = max(0, min(canvas.width, x0))
+    y0 = max(0, min(canvas.height, y0))
+    x1 = max(x0, min(canvas.width, x1))
+    y1 = max(y0, min(canvas.height, y1))
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return
+    yy, xx = np.mgrid[0:h, 0:w]
+    parity = ((xx // cell) + (yy // cell)) % 2 == 0
+    patch = np.empty((h, w, 4), dtype=np.uint8)
+    patch[parity, :3] = light
+    patch[~parity, :3] = dark
+    patch[:, :, 3] = alpha
+    canvas.alpha_composite(Image.fromarray(patch, mode="RGBA"), (x0, y0))
+
+
+def draw_iridescent_glitch_edge_bars(
+    canvas: Image.Image,
+    *,
+    margin: int = 8,
+    top: int = 18,
+    bottom: int | None = None,
+    seed: int = 707,
+) -> None:
+    """Draw crisp 2-3px vertical holographic glitch bars along outer left/right edges.
+
+    Echoes the iconic vertical edge glitch strips in hero-banner-dark.png.
+    """
+    rng = np.random.default_rng(seed)
+    h = canvas.height if bottom is None else bottom
+    palette = [HOT_PINK, ELECTRIC_CYAN, ACID_LIME, VIOLET_GLITCH, PURE_WHITE]
+    d = ImageDraw.Draw(canvas)
+    for base_x in (margin, canvas.width - margin - 6):
+        for offset in (0, 3, 6):
+            y = top
+            while y < h - 14:
+                seg_h = int(rng.integers(14, 78))
+                if rng.random() < 0.68:
+                    col = palette[int(rng.integers(0, len(palette)))]
+                    d.rectangle((base_x + offset, y, base_x + offset + 1, min(h, y + seg_h)), fill=(*col, 255))
+                y += seg_h + int(rng.integers(6, 26))
+
+
+def overlay_diagonal_stripes(
+    canvas: Image.Image,
+    box: tuple[int, int, int, int],
+    *,
+    color: tuple[int, int, int] = (255, 30, 138),
+    alpha: int = 48,
+    period: int = 8,
+    width_px: int = 2,
+) -> None:
+    """Overlay crisp 45-degree '07 scene /// stripes cleanly via RGBA alpha_composite."""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    x0 = max(0, min(canvas.width, x0))
+    y0 = max(0, min(canvas.height, y0))
+    x1 = max(x0, min(canvas.width, x1))
+    y1 = max(y0, min(canvas.height, y1))
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return
+    yy, xx = np.mgrid[0:h, 0:w]
+    mask = ((xx + yy) % period) < width_px
+    patch = np.zeros((h, w, 4), dtype=np.uint8)
+    patch[mask, :3] = color
+    patch[mask, 3] = alpha
+    canvas.alpha_composite(Image.fromarray(patch, mode="RGBA"), (x0, y0))
+
+
+def overlay_micro_dot_grid(
+    canvas: Image.Image,
+    box: tuple[int, int, int, int],
+    *,
+    spacing: int = 16,
+    color: tuple[int, int, int] = ELECTRIC_CYAN,
+    alpha: int = 28,
+) -> None:
+    """Overlay a whisper-fine 1px architectural dot grid inside a dark panel."""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    x0 = max(0, min(canvas.width, x0))
+    y0 = max(0, min(canvas.height, y0))
+    x1 = max(x0, min(canvas.width, x1))
+    y1 = max(y0, min(canvas.height, y1))
+    w, h = x1 - x0, y1 - y0
+    if w <= 2 or h <= 2:
+        return
+    patch = np.zeros((h, w, 4), dtype=np.uint8)
+    patch[spacing // 2 :: spacing, spacing // 2 :: spacing, :3] = color
+    patch[spacing // 2 :: spacing, spacing // 2 :: spacing, 3] = alpha
+    canvas.alpha_composite(Image.fromarray(patch, mode="RGBA"), (x0, y0))
+
+
+def draw_iridescent_rule(
+    canvas: Image.Image,
+    x0: int,
+    y0: int,
+    x1: int,
+    *,
+    height: int = 2,
+) -> None:
+    """Draw a sleek horizontal iridescent gradient hairline (pink -> lime -> cyan)."""
+    w = max(2, x1 - x0)
+    h = max(1, height)
+    u = np.linspace(0.0, 1.0, w, dtype=np.float32)
+    r = np.interp(u, [0.0, 0.35, 0.68, 1.0], [255.0, 255.0, 204.0, 0.0])
+    g = np.interp(u, [0.0, 0.35, 0.68, 1.0], [30.0, 165.0, 255.0, 240.0])
+    b = np.interp(u, [0.0, 0.35, 0.68, 1.0], [138.0, 60.0, 40.0, 255.0])
+    bar = np.zeros((h, w, 4), dtype=np.uint8)
+    bar[:, :, 0] = r[None, :].astype(np.uint8)
+    bar[:, :, 1] = g[None, :].astype(np.uint8)
+    bar[:, :, 2] = b[None, :].astype(np.uint8)
+    bar[:, :, 3] = 255
+    canvas.alpha_composite(Image.fromarray(bar, mode="RGBA"), (x0, y0))
+
+
+def draw_star_glint(
+    canvas: Image.Image,
+    cx: float,
+    cy: float,
+    radius: float = 11.0,
+    *,
+    color: tuple[int, int, int] = PURE_WHITE,
+    tint: tuple[int, int, int] = ELECTRIC_CYAN,
+    alpha: int = 245,
+) -> None:
+    """Draw a crisp 4-point '07 scene pixel-clean sparkle glint (✦)."""
+    r = max(4, math.ceil(radius * 1.6))
+    size = r * 2 + 1
+    ss = 2
+    layer = Image.new("RGBA", (size * ss, size * ss), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    c = r * ss
+    rad = radius * ss
+    inner = rad * 0.20
+    pts = [
+        (c, c - rad),
+        (c + inner, c - inner),
+        (c + rad, c),
+        (c + inner, c + inner),
+        (c, c + rad),
+        (c - inner, c + inner),
+        (c - rad, c),
+        (c - inner, c - inner),
+    ]
+    # Soft tinted halo
+    halo_r = rad * 0.42
+    draw.ellipse((c - halo_r, c - halo_r, c + halo_r, c + halo_r), fill=(*tint, int(alpha * 0.32)))
+    draw.polygon(pts, fill=(*color, alpha))
+    down = layer.resize((size, size), Image.Resampling.LANCZOS)
+    canvas.alpha_composite(down, (round(cx - r), round(cy - r)))
+
+
+# ---------------------------------------------------------------------------
+# Iconic Square TypeSafe Tile & Mark Helpers
+# ---------------------------------------------------------------------------
+@lru_cache(maxsize=16)
+def load_typesafe_square_tile(logo_path: str, size: int) -> Image.Image:
+    """Load the iconic hot-pink square TypeSafe logo tile with crisp white frame."""
+    p = Path(logo_path)
+    out = Image.new("RGBA", (size, size), (*HOT_PINK, 255))
+    if p.exists():
+        raw = Image.open(p).convert("RGBA").resize((size - 4, size - 4), Image.Resampling.LANCZOS)
+        out.alpha_composite(raw, (2, 2))
+    d = ImageDraw.Draw(out)
+    d.rectangle((0, 0, size - 1, size - 1), outline=(*PURE_WHITE, 255), width=2)
+    return out
+
+
+@lru_cache(maxsize=16)
+def extract_typesafe_mark(
+    logo_path: str,
+    size: int,
+    *,
+    fg_color: tuple[int, int, int] = HOT_PINK,
+) -> Image.Image:
+    """Extract the crisp vector TypeSafe isometric hexagon mark on transparent RGBA."""
+    p = Path(logo_path)
+    if not p.exists():
+        im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        m = max(2, size // 6)
+        d.polygon(
+            [(size // 2, m), (size - m, size // 3), (size - m, 2 * size // 3), (size // 2, size - m), (m, 2 * size // 3), (m, size // 3)],
+            outline=(*fg_color, 255),
+            width=max(2, size // 12),
+        )
+        return im
+
+    raw = Image.open(p).convert("RGB")
+    arr = np.asarray(raw, dtype=np.float32)
+    luma = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    alpha = np.clip((122.0 - luma) / 72.0, 0.0, 1.0)
+    ys, xs = np.where(alpha > 0.15)
+    if len(xs) > 0:
+        pad = 2
+        x0, x1 = max(0, int(xs.min()) - pad), min(arr.shape[1], int(xs.max()) + pad + 1)
+        y0, y1 = max(0, int(ys.min()) - pad), min(arr.shape[0], int(ys.max()) + pad + 1)
+        alpha = alpha[y0:y1, x0:x1]
+
+    rgba = np.zeros((alpha.shape[0], alpha.shape[1], 4), dtype=np.uint8)
+    rgba[:, :, :3] = fg_color
+    rgba[:, :, 3] = (alpha * 255.0).astype(np.uint8)
+    tight = Image.fromarray(rgba, mode="RGBA")
+    scale = (size * 0.90) / max(tight.width, tight.height, 1)
+    nw = max(1, round(tight.width * scale))
+    nh = max(1, round(tight.height * scale))
+    resized = tight.resize((nw, nh), Image.Resampling.LANCZOS)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.alpha_composite(resized, ((size - nw) // 2, (size - nh) // 2))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Cascading '07 Scene OS Windows (Feathered Shadows + /// Stripes + [_][□][×])
+# ---------------------------------------------------------------------------
+def _draw_feathered_shadow(
+    canvas: Image.Image,
+    box: tuple[int, int, int, int],
+    *,
+    dx: int = 0,
+    dy: int = 12,
+    radius: float = 20.0,
+    alpha: int = 185,
+) -> None:
+    """Composite a true soft feathered drop shadow behind a floating window."""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    pad = math.ceil(radius * 2.6) + max(abs(dx), abs(dy)) + 4
+    sx0 = max(0, x0 + dx - pad)
+    sy0 = max(0, y0 + dy - pad)
+    sx1 = min(canvas.width, x1 + dx + pad)
+    sy1 = min(canvas.height, y1 + dy + pad)
+    if sx1 <= sx0 or sy1 <= sy0:
+        return
+    sh = Image.new("RGBA", (sx1 - sx0, sy1 - sy0), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sh)
+    d.rectangle(
+        (x0 + dx - sx0, y0 + dy - sy0, x1 + dx - sx0, y1 + dy - sy0),
+        fill=(0, 0, 0, alpha),
+    )
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=radius))
+    canvas.alpha_composite(sh, (sx0, sy0))
+
+
+def _draw_os_buttons(
+    canvas: Image.Image,
+    right_x: int,
+    top_y: int,
+    bar_h: int,
+) -> None:
+    """Draw razor-clean '07 OS [_] [□] [×] buttons with iconic hot-pink [×] button."""
+    btn = max(14, bar_h - 8)
+    gap = 4
+    y0 = top_y + (bar_h - btn) // 2
+    y1 = y0 + btn
+    d = ImageDraw.Draw(canvas)
+
+    for idx, kind in enumerate(("x", "max", "min")):
+        bx1 = right_x - 6 - idx * (btn + gap)
+        bx0 = bx1 - btn
+        if kind == "x":
+            d.rectangle((bx0, y0, bx1, y1), fill=(*HOT_PINK, 255), outline=(*PURE_WHITE, 235), width=1)
+            m = 4
+            d.line((bx0 + m, y0 + m, bx1 - m, y1 - m), fill=(*PURE_WHITE, 255), width=2)
+            d.line((bx0 + m, y1 - m, bx1 - m, y0 + m), fill=(*PURE_WHITE, 255), width=2)
+        else:
+            d.rectangle((bx0, y0, bx1, y1), fill=(12, 14, 22, 255), outline=(196, 208, 226, 200), width=1)
+            m = 4
+            if kind == "min":
+                d.line((bx0 + m, y1 - m, bx1 - m, y1 - m), fill=(*PURE_WHITE, 255), width=2)
+            else:
+                d.rectangle((bx0 + m, y0 + m, bx1 - m, y1 - m), outline=(*PURE_WHITE, 255), width=1)
+                d.line((bx0 + m, y0 + m + 1, bx1 - m, y0 + m + 1), fill=(*PURE_WHITE, 255), width=1)
+
+
+def draw_scene07_window(
+    canvas: Image.Image,
+    box: tuple[int, int, int, int],
+    title: str,
+    *,
+    cascade_ghosts: int = 2,
+    cascade_dx: int = 16,
+    cascade_dy: int = -14,
+    bar_h: int = 30,
+    titlebar_accent: str = "scene_dark",  # "scene_dark" | "hot_pink"
+    checker_edge: bool = True,
+    right_tag: str = "",
+    body_alpha: int = 240,
+    shadow_radius: float = 22.0,
+) -> tuple[int, int, int, int]:
+    """Draw ONE iconic cascading '07 scene OS window matching hero-banner-dark.png.
+
+    Features real feathered drop shadows, crisp ghost window cascade, dark/hot-pink
+    diagonal /// titlebar stripes, 1px holographic bottom accent, optional 4px
+    checkerboard trim, and collision-proof title + right_tag layout.
+    """
+    x0, y0, x1, y1 = (int(v) for v in box)
+
+    # 1. Trailing offset cascading ghost windows
+    ghost_borders = [
+        (HOT_PINK, (28, 12, 26, 232)),
+        (ELECTRIC_CYAN, (12, 22, 30, 224)),
+        (PURE_WHITE, (20, 22, 32, 218)),
+    ]
+    for g in range(cascade_ghosts, 0, -1):
+        gx0 = x0 + g * cascade_dx
+        gy0 = y0 + g * cascade_dy
+        gx1 = x1 + g * cascade_dx
+        gy1 = y1 + g * cascade_dy
+        _draw_feathered_shadow(canvas, (gx0, gy0, gx1, gy1), dx=0, dy=10, radius=14.0, alpha=110)
+        bcol, tb_col = ghost_borders[(g - 1) % len(ghost_borders)]
+        ghost = Image.new("RGBA", (max(2, gx1 - gx0), max(2, gy1 - gy0)), (8, 9, 15, 234))
+        gd = ImageDraw.Draw(ghost)
+        gd.rectangle((0, 0, ghost.width - 1, bar_h), fill=tb_col)
+        gd.rectangle((0, 0, ghost.width - 1, ghost.height - 1), outline=(*bcol, 190), width=1)
+        # Small corner [x] accent on ghost window
+        bx = ghost.width - 20
+        gd.rectangle((bx, 6, bx + 14, 20), fill=(*HOT_PINK, 230), outline=(255, 255, 255, 200), width=1)
+        canvas.alpha_composite(ghost, (gx0, gy0))
+
+    # 2. Deep tactile feathered drop shadow behind active foreground window
+    _draw_feathered_shadow(canvas, (x0, y0, x1, y1), dx=0, dy=14, radius=shadow_radius, alpha=195)
+
+    # 3. Translucent frosted obsidian interior body
+    bw = max(2, x1 - x0)
+    if body_alpha < 252:
+        bg_crop = canvas.crop((max(0, x0), max(0, y0), min(canvas.width, x1), min(canvas.height, y1)))
+        bg_blur = bg_crop.filter(ImageFilter.GaussianBlur(radius=10.0))
+        tint = Image.new("RGBA", bg_blur.size, (*OBSIDIAN, body_alpha))
+        body_img = Image.alpha_composite(bg_blur, tint)
+        canvas.paste(body_img, (max(0, x0), max(0, y0)))
+    else:
+        d = ImageDraw.Draw(canvas)
+        d.rectangle((x0, y0, x1, y1), fill=(*OBSIDIAN, 255))
+
+    # 4. Titlebar gradient + crisp diagonal /// stripes
+    tb_w = max(1, bw - 2)
+    tb_h = max(1, bar_h - 1)
+    grad = np.zeros((tb_h, tb_w, 4), dtype=np.uint8)
+    tx = np.linspace(0.0, 1.0, tb_w, dtype=np.float32)[None, :]
+    if titlebar_accent == "hot_pink":
+        grad[:, :, 0] = (255.0 - 95.0 * tx).astype(np.uint8)
+        grad[:, :, 1] = (30.0 - 10.0 * tx).astype(np.uint8)
+        grad[:, :, 2] = (138.0 - 38.0 * tx).astype(np.uint8)
+        grad[:, :, 3] = 252
+        stripe_col, stripe_a = (0, 0, 0), 54
+    else:
+        # Matches hero-banner-dark.png: rich dark obsidian with subtle crimson-pink sweep!
+        grad[:, :, 0] = (54.0 - 26.0 * tx).astype(np.uint8)
+        grad[:, :, 1] = (14.0 + 6.0 * tx).astype(np.uint8)
+        grad[:, :, 2] = (38.0 + 6.0 * tx).astype(np.uint8)
+        grad[:, :, 3] = 252
+        stripe_col, stripe_a = HOT_PINK, 42
+    canvas.alpha_composite(Image.fromarray(grad, mode="RGBA"), (x0 + 1, y0 + 1))
+    overlay_diagonal_stripes(canvas, (x0 + 1, y0 + 1, x1 - 1, y0 + bar_h), color=stripe_col, alpha=stripe_a, period=8, width_px=2)
+
+    # Signature 1px holographic gradient rule right beneath titlebar!
+    draw_iridescent_rule(canvas, x0 + 1, y0 + bar_h, x1 - 1, height=2)
+
+    # Optional razor-crisp 4px '07 scene checkerboard accent on left inner rail
+    if checker_edge:
+        draw_checkerboard_strip(canvas, (x0 + 1, y0 + bar_h + 2, x0 + 9, y1 - 1), cell=4, alpha=165)
+
+    # Outer 1.5px pure-white/ice-silver frame
+    d = ImageDraw.Draw(canvas)
+    d.rectangle((x0, y0, x1, y1), outline=(*SILVER_ICE, 230), width=1)
+    d.line((x0 + 1, y0 + 1, x1 - 1, y0 + 1), fill=(*PURE_WHITE, 255), width=1)
+
+    # Crisp square hot-pink icon dot on titlebar left
+    ic_y = y0 + (bar_h - 12) // 2
+    d.rectangle((x0 + 10, ic_y, x0 + 22, ic_y + 12), fill=(*OBSIDIAN, 255), outline=(*PURE_WHITE, 235), width=1)
+    d.rectangle((x0 + 13, ic_y + 3, x0 + 19, ic_y + 9), fill=(*HOT_PINK, 255))
+
+    # Collision-proof title + right_tag
+    btn_reserve = (max(14, bar_h - 8) + 4) * 3 + 18
+    rfont = load_font("mono", 10)
+    rw = 0.0
+    if right_tag:
+        rw, _ = measure_tracked_text(right_tag, rfont, tracking=0.4)
+    tx_start = x0 + 30
+    max_tw = max(48.0, (x1 - btn_reserve - (rw + 18 if right_tag else 8)) - tx_start)
+    tfont = load_font("mono_bold", 12)
+    disp = title
+    tw_cur, _ = measure_tracked_text(disp, tfont, tracking=0.6)
+    while tw_cur > max_tw and len(disp) > 6:
+        disp = disp[:-2] + "…"
+        tw_cur, _ = measure_tracked_text(disp, tfont, tracking=0.6)
+    draw_tracked_text(d, (tx_start, y0 + (bar_h - 13) // 2), disp, tfont, fill=(*PURE_WHITE, 255), tracking=0.6)
+    if right_tag and (x1 - btn_reserve - rw) > (tx_start + tw_cur + 10):
+        draw_tracked_text(d, (x1 - btn_reserve - rw, y0 + (bar_h - 11) // 2), right_tag, rfont, fill=(*SILVER_ICE, 220), tracking=0.4)
+
+    _draw_os_buttons(canvas, x1 - 1, y0 + 1, bar_h - 1)
+    left_pad = 10 if checker_edge else 1
+    return (x0 + left_pad, y0 + bar_h + 2, x1 - 1, y1 - 1)
+
+
+# ---------------------------------------------------------------------------
+# Sleek Translucent Audio Micro-Bar (Matches hero-banner.svg EQ aesthetic!)
+# ---------------------------------------------------------------------------
+def draw_audio_micro_bar(
+    canvas: Image.Image,
+    box: tuple[int, int, int, int],
+    *,
+    track_title: str = "RiveR - Solo",
+    elapsed_s: float = 74.0,
+    duration_s: float = 208.0,
+    muted: bool = False,
+    phase: float = 0.0,
+    spectrum: Sequence[float] | None = None,
+) -> None:
+    """Draw a sleek, razor-clean translucent audio micro-bar with rainbow micro-EQ."""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    w, h = max(40, x1 - x0), max(28, y1 - y0)
+
+    # Frosted dark pill backing
+    panel = Image.new("RGBA", (w, h), (7, 8, 14, 228))
+    pd = ImageDraw.Draw(panel)
+    pd.rectangle((0, 0, w - 1, h - 1), outline=(*SILVER_MUTED, 140), width=1)
+    pd.line((1, 1, w - 2, 1), fill=(255, 255, 255, 55), width=1)
+    canvas.alpha_composite(panel, (x0, y0))
+
+    d = ImageDraw.Draw(canvas)
+    em, es = divmod(max(0, int(elapsed_s)), 60)
+    time_str = f"{em:02d}:{es:02d}"
+
+    # Left glowing status dot + LED clock
+    cy = (y0 + y1) // 2
+    dot_col = SILVER_MUTED if muted else ACID_LIME
+    d.ellipse((x0 + 10, cy - 3, x0 + 16, cy + 3), fill=(*dot_col, 255))
+    clk_font = load_font("mono_bold", 15 if h >= 44 else 13)
+    draw_tracked_text(d, (x0 + 23, cy - (9 if h >= 44 else 7)), time_str, clk_font, fill=(*dot_col, 255), tracking=0.8)
+
+    # Track title + compact scrubber rail
+    tx = x0 + 86
+    t_font = load_font("mono_bold", 11)
+    if h >= 64:
+        draw_tracked_text(d, (tx, y0 + 14), f"{'MUTED · ' if muted else ''}{track_title}", t_font, fill=(*PURE_WHITE, 250), tracking=0.35)
+        draw_tracked_text(d, (tx, y0 + 32), "128 kbps · 44.1 kHz · STEREO", load_font("mono", 10), fill=(*ELECTRIC_CYAN, 200), tracking=0.3)
+        sc_y = y0 + 54
+    else:
+        draw_tracked_text(d, (tx, y0 + (8 if h >= 44 else 5)), f"{'MUTED · ' if muted else ''}{track_title}", t_font, fill=(*PURE_WHITE, 250), tracking=0.35)
+        sc_y = y0 + (28 if h >= 44 else 22)
+
+    # Crisp micro scrubber bar under track title
+    sc_w = min(175, max(56, w - 290))
+    d.rectangle((tx, sc_y, tx + sc_w, sc_y + 4), fill=(32, 36, 48, 255))
+    prog = clamp01(elapsed_s / max(1.0, duration_s))
+    kx = tx + round(prog * max(1, sc_w - 14))
+    d.rectangle((tx, sc_y, kx + 4, sc_y + 4), fill=(*HOT_PINK, 255))
+    d.rectangle((kx, sc_y - 2, kx + 14, sc_y + 6), fill=(*HOT_PINK, 255), outline=(*PURE_WHITE, 220), width=1)
+
+    # Crisp rainbow micro-EQ bars (directly echoes hero-banner-dark.png!)
+    eq_n = 11
+    eq_bar_w = 4
+    eq_gap = 3
+    eq_total_w = eq_n * (eq_bar_w + eq_gap) - eq_gap
+    mute_w = 62
+    eq_x0 = x1 - mute_w - eq_total_w - 18
+    eq_h_max = max(14, h - 14)
+    eq_base_y = y1 - 7
+    if eq_x0 > tx + sc_w + 14:
+        for i in range(eq_n):
+            u = i / max(1, eq_n - 1)
+            if spectrum is not None and len(spectrum) > 0:
+                val = float(spectrum[min(len(spectrum) - 1, int(u * len(spectrum)))])
+            else:
+                val = 0.35 + 0.55 * abs(math.sin(u * 5.2 + phase * 3.1) * math.cos(u * 2.7 - phase * 1.7))
+            val = 0.12 if muted else clamp01(val)
+            bh = max(3, round(val * eq_h_max))
+            bx = eq_x0 + i * (eq_bar_w + eq_gap)
+            # Smooth vertical cyan -> lime -> hot-pink gradient inside each crisp micro-bar
+            for py in range(bh):
+                frac = py / max(1, eq_h_max)
+                if muted:
+                    col = SILVER_MUTED
+                elif frac < 0.45:
+                    col = ELECTRIC_CYAN
+                elif frac < 0.78:
+                    col = ACID_LIME
+                else:
+                    col = HOT_PINK
+                d.line((bx, eq_base_y - py, bx + eq_bar_w - 1, eq_base_y - py), fill=(*col, 255), width=1)
+
+    # Right crisp [M] MUTE button pill
+    mx0 = x1 - mute_w - 8
+    my0 = cy - 10
+    m_border = SILVER_MUTED if muted else HOT_PINK
+    d.rectangle((mx0, my0, x1 - 8, cy + 10), fill=(16, 18, 28, 255), outline=(*m_border, 220), width=1)
+    mlab = "[M] OFF" if muted else "[M] ON"
+    mf = load_font("mono_bold", 10)
+    mw, _ = measure_tracked_text(mlab, mf, tracking=0.3)
+    draw_tracked_text(d, (mx0 + (mute_w - mw) / 2.0, cy - 6), mlab, mf, fill=(*(SILVER_MUTED if muted else PURE_WHITE), 255), tracking=0.3)
+
+
+# ---------------------------------------------------------------------------
+# Minimalist Modern Computer Vision Tracking HUD Primitives
+# ---------------------------------------------------------------------------
+def draw_dashed_line(
+    draw: ImageDraw.ImageDraw,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    *,
+    fill: tuple[int, int, int, int] = (0, 240, 255, 190),
+    dash: float = 6.0,
+    gap: float = 5.0,
+    width: int = 1,
+) -> None:
+    """Draw a crisp dashed CV node-connection vector tether."""
+    x0, y0 = p0
+    x1, y1 = p1
+    dist = math.hypot(x1 - x0, y1 - y0)
+    if dist < 1e-3:
+        return
+    ux, uy = (x1 - x0) / dist, (y1 - y0) / dist
+    pos = 0.0
+    step = dash + gap
+    while pos < dist:
+        end = min(dist, pos + dash)
+        draw.line((x0 + ux * pos, y0 + uy * pos, x0 + ux * end, y0 + uy * end), fill=fill, width=width)
+        pos += step
+
+
+def draw_cv_bracket_box(
+    canvas: Image.Image,
+    box: tuple[float, float, float, float],
+    *,
+    color: tuple[int, int, int] = PURE_WHITE,
+    corner_len: int = 12,
+    thickness: int = 2,
+    rgb_split: bool = False,
+    label_top: str = "",
+    label_bottom: str = "",
+) -> None:
+    """Draw a clean, minimalist modern CV corner-bracket box with optional 2px RGB split."""
+    x0, y0, x1, y1 = (round(v) for v in box)
+    cl = max(4, min(corner_len, (x1 - x0) // 2, (y1 - y0) // 2))
+
+    def _draw_brackets(dr: ImageDraw.ImageDraw, ox: int, oy: int, col: tuple[int, int, int, int], w: int) -> None:
+        a0, b0, a1, b1 = x0 + ox, y0 + oy, x1 + ox, y1 + oy
+        dr.line((a0, b0, a0 + cl, b0), fill=col, width=w)
+        dr.line((a0, b0, a0, b0 + cl), fill=col, width=w)
+        dr.line((a1 - cl, b0, a1, b0), fill=col, width=w)
+        dr.line((a1, b0, a1, b0 + cl), fill=col, width=w)
+        dr.line((a0, b1, a0 + cl, b1), fill=col, width=w)
+        dr.line((a0, b1 - cl, a0, b1), fill=col, width=w)
+        dr.line((a1 - cl, b1, a1, b1), fill=col, width=w)
+        dr.line((a1, b1 - cl, a1, b1), fill=col, width=w)
+
+    overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    if rgb_split:
+        _draw_brackets(od, -2, 0, (*HOT_PINK, 215), thickness)
+        _draw_brackets(od, 2, 0, (*ELECTRIC_CYAN, 215), thickness)
+    od.rectangle((x0, y0, x1, y1), outline=(*color, 105), width=1)
+    _draw_brackets(od, 0, 0, (*color, 255), thickness)
+    canvas.alpha_composite(overlay)
+
+    d = ImageDraw.Draw(canvas)
+    f = load_font("mono_bold", 10)
+    if label_top:
+        tw, th = measure_tracked_text(label_top, f, tracking=0.4)
+        px0, py0 = x0, max(2, y0 - int(th) - 8)
+        px1, py1 = int(px0 + tw + 12), py0 + int(th) + 6
+        d.rectangle((px0, py0, px1, py1), fill=(6, 7, 12, 240), outline=(*color, 230), width=1)
+        draw_tracked_text(d, (px0 + 6, py0 + 2), label_top, f, fill=(*color, 255), tracking=0.4)
+    if label_bottom:
+        tw, th = measure_tracked_text(label_bottom, f, tracking=0.4)
+        px0, py0 = x0, min(canvas.height - int(th) - 8, y1 + 4)
+        px1, py1 = int(px0 + tw + 12), py0 + int(th) + 6
+        d.rectangle((px0, py0, px1, py1), fill=(6, 7, 12, 240), outline=(*color, 185), width=1)
+        draw_tracked_text(d, (px0 + 6, py0 + 2), label_bottom, f, fill=(*PURE_WHITE, 248), tracking=0.4)
+
+
+def draw_pill(
+    canvas: Image.Image,
+    xy: tuple[int, int],
+    text: str,
+    *,
+    accent: tuple[int, int, int] = HOT_PINK,
+    filled: bool = False,
+    font_size: int = 10,
+    pad_x: int = 10,
+    pad_y: int = 5,
+) -> tuple[int, int, int, int]:
+    """Draw a clean high-contrast floating mode/status pill (100% WCAG legible)."""
+    font = load_font("mono_bold", font_size)
+    tw, th = measure_tracked_text(text, font, tracking=0.5)
+    w = math.ceil(tw + pad_x * 2)
+    h = math.ceil(th + pad_y * 2)
+    x0, y0 = int(xy[0]), int(xy[1])
+    x1, y1 = x0 + w, y0 + h
+
+    pill = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    pd = ImageDraw.Draw(pill)
+    if filled:
+        luma = 0.299 * accent[0] + 0.587 * accent[1] + 0.114 * accent[2]
+        fg = OBSIDIAN if luma > 135 else PURE_WHITE
+        pd.rectangle((0, 0, w - 1, h - 1), fill=(*accent, 250), outline=(*PURE_WHITE, 210), width=1)
+    else:
+        fg = SILVER_ICE
+        pd.rectangle((0, 0, w - 1, h - 1), fill=(8, 9, 15, 224), outline=(*accent, 185), width=1)
+    draw_tracked_text(pd, (pad_x, pad_y - 1), text, font, fill=(*fg, 255), tracking=0.5)
+    canvas.alpha_composite(pill, (x0, y0))
+    return (x0, y0, x1, y1)
+
+
+def draw_probability_bar(
+    canvas: Image.Image,
+    x0: int,
+    y0: int,
+    width: int,
+    value: float,
+    *,
+    threshold: float | None = 0.50,
+    active: bool = False,
+    vetoed: bool = False,
+    height: int = 6,
+) -> None:
+    """Draw a high-contrast dark-backed probability bar with crisp gradient fill."""
+    d = ImageDraw.Draw(canvas)
+    v = clamp01(value)
+    d.rectangle((x0, y0, x0 + width, y0 + height), fill=(24, 28, 42, 255))
+    fill_w = max(2, round(width * v)) if v > 0.0 else 0
+    if fill_w > 0:
+        if active:
+            # Hot-pink -> electric-cyan gradient bar on dark slate
+            u = np.linspace(0.0, 1.0, fill_w, dtype=np.float32)
+            bar = np.zeros((height, fill_w, 4), dtype=np.uint8)
+            bar[:, :, 0] = (255.0 * (1.0 - u)).astype(np.uint8)
+            bar[:, :, 1] = (30.0 + 210.0 * u).astype(np.uint8)
+            bar[:, :, 2] = (138.0 + 117.0 * u).astype(np.uint8)
+            bar[:, :, 3] = 255
+            canvas.alpha_composite(Image.fromarray(bar, mode="RGBA"), (x0, y0))
+            d = ImageDraw.Draw(canvas)
+            d.line((x0 + fill_w, y0 - 1, x0 + fill_w, y0 + height + 1), fill=(*PURE_WHITE, 255), width=1)
+        elif vetoed:
+            d.rectangle((x0, y0, x0 + fill_w, y0 + height), fill=(*HOT_PINK, 255))
+        else:
+            d.rectangle((x0, y0, x0 + fill_w, y0 + height), fill=(116, 128, 152, 255))
+    if threshold is not None:
+        tx = x0 + round(width * clamp01(threshold))
+        d.line((tx, y0 - 3, tx, y0 + height + 3), fill=(*HOT_PINK, 235), width=1)
