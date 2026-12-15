@@ -4,6 +4,20 @@ The useful unit of work is a decision. On a board of separated icons, two small 
 
 The experiments below use Jev `jev-1.14.0`. All search routes see the same board and reference. Only the evaluator receives labels.
 
+## What the first blind exam changed
+
+On [Round 1](https://github.com/josh-p-dev/jev_logo_finder/issues/16#issuecomment-7720869924), the screen put the correct crop first on 89 of 96 present queries, counting stable order on ties. Only 31 survived the decision rules. We spent 372 grid calls on 93 queries. The new [rank route](docs/jev/rank.md) keeps the crop judgments and replaces those calls with a symmetric stroke check.
+
+| Round 1 method | Evidence | Hits / 96 | Correct rejections / 48 | Complete boards / 48 |
+| --- | --- | ---: | ---: | ---: |
+| Wide, frozen correlation cutoff | Local | 76 | 46 | 29 |
+| Screen 12, original rules | Live | 31 | 47 | 3 |
+| Local first three + stroke check | Development replay | 80 | 48 | 34 |
+| Jev first three + stroke check | Development replay | 94 | 48 | 46 |
+| Smallest stroke error across all twelve | Development replay | 96 | 48 | 48 |
+
+The replay reused the original Noul scores after checking the ordered boxes. We used these cases to choose the rule. Geometry alone won on these synthetic marks. The comparison with the same three-crop budget isolates the value of changing the order. The [fresh Round 2 protocol](https://github.com/josh-p-dev/jev_logo_finder/issues/20) keeps both controls. A different seed tests new examples from familiar families.
+
 ## One board, four budgets
 
 Four live repetitions per route, rotating the starting route each round. [All 16 measurements](example/trials.json) include the slowest responses. The clock covers retrieval, encoding, inference, retries and decision logic. It excludes Python startup, image decoding and writing results. Latency depends on the network and service load.

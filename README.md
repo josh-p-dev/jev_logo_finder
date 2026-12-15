@@ -8,18 +8,32 @@ Find one small symbol in a crowded image, or abstain when the evidence is weak. 
 
 ![Auto replay showing the exact location, reference, matched pixels and one-request receipt](example/auto.jpg)
 
+## Same pixels, different instructions
+
+Put two copies of the puzzle side by side. Both logos have the same stroke error, **2.20 pixels** on a 64 × 64 canvas. Which one should win?
+
+| Ask Jev for | Left eligibility | Right eligibility | Returned center | Requests |
+| --- | ---: | ---: | ---: | ---: |
+| [“only the left copy”](example/left.json) | **0.58** | 0.05 | (1186, 614) | 1 |
+| [“in the right half of the board”](example/right.json) | 0.03 | **0.84** | (2857, 614) | 1 |
+
+In the first run both visual scores were **0.81**. Jev read the location request in parallel with the visual comparisons. Code used the resulting quadrant scores to break the tie. The [experiment](docs/jev/rank.md) includes both live runs and the first design that failed.
+
 ## Try the recorded search without a key
 
 Use Python 3.10 or later. From the project root, run
 
 ```sh
 python -m pip install -r requirements.txt
+python tools/intent_demo.py
 python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/pure.json replay.html
 ```
 
-Open `replay.html`. Select a region, use **← →** to move through the search, or **↑ ↓** to compare candidates. On the result, choose **Hide the predicted region**. Jev’s recorded match score fell from **0.85 to 0.04** when that rectangle was covered. The page works offline and contains both input images. Share it only when those images may be shared.
+Open **`results/intent.html`** to switch between the two requests above. The pixels stay fixed while the selection moves.
 
-This example uses the experimental Jev-only route. Its prediction was two pixels left and one pixel above the center in the screenshot. Substitute [`example/auto.json`](example/auto.json) for the exact match, or [`example/run.json`](example/run.json) to inspect the balanced vote.
+Open **`replay.html`** for a different experiment. Select a region, use **← →** to move through the search, or **↑ ↓** to compare candidates. On the result, choose **Hide the predicted region**. Jev’s recorded match score fell from **0.85 to 0.04** when that rectangle was covered. The page works offline and contains both input images. Share it only when those images may be shared.
+
+This example uses the experimental Jev-only route. Its prediction was two pixels left and one pixel above the center in the screenshot. Substitute [`example/rank.json`](example/rank.json) to inspect the ranked crops and stroke test, [`example/auto.json`](example/auto.json) for the two-crop search, or [`example/run.json`](example/run.json) to inspect the balanced vote.
 
 ## Search a new board
 
@@ -34,6 +48,8 @@ Replace the two image paths with your board and reference. Use `--out DIR` to ke
 | What you have | Run with | How it decides |
 | --- | --- | --- |
 | One distinctive mark | `--mode auto` | Ask about two crops in one shared-state request. Widen on ambiguity and fall back to tiles when needed. |
+| One request budget | `--mode rank` | Jev orders up to 12 crops. A stroke test checks the first three. No grid calls. |
+| Two similar marks | `--mode rank --where "right half"` | Also send the phrase to Jev. Only matching quadrants are eligible. Experimental. |
 | Touching marks or detached strokes | `--screen 12` | Mix contours with multiscale windows, then ask one Noul question per crop in parallel. |
 | Separated icons | Default | Send four grids concurrently. Each candidate occupies each quadrant once. |
 | Unreliable segmentation | `--mode pure` | Ask Jev to localize within overlapping tiles. Zoom and verify against a masked copy. Experimental. |
@@ -42,6 +58,8 @@ Replace the two image paths with your board and reference. Use `--out DIR` to ke
 For sideways symbols add `--quarter-turns` to a local retrieval route. For transparent PNGs the solver and replay choose a contrasting black or white background from the visible pixels. The returned coordinates stay in the original image. See the [decision rules](docs/jev/vision-search-playbook.md) for early exits and abstention.
 
 ## What the extra work buys
+
+The [blind evaluation](https://github.com/josh-p-dev/jev_logo_finder/issues/20) compares rank with the frozen local baseline and two ways to remove Jev. A complete board requires two correct locations **and** one correct abstention. The [experiment log](RESEARCH.md) separates development results from fresh predictions.
 
 | Route | Puzzle median | Puzzle requests | Fresh near-miss suite | Failure on that suite |
 | --- | ---: | ---: | ---: | --- |

@@ -7,6 +7,7 @@ A request can ask several questions about one image. A search can also send seve
 | Input | Flag | First question | Escalation |
 | --- | --- | --- | --- |
 | One clear shape | `--mode auto` | Does either crop match? Skip this step unless the best squared descriptor distance is less than half the second best. | Screen up to 12 proposals, then use the pyramid if unresolved |
+| One request or a location hint | [`--mode rank`](rank.md) | How closely does each crop match? Optional `--where` asks which quadrants fit a phrase. | No grids. Verify ink displacement and abstain on failure. |
 | Touching or disconnected marks | `--screen 12` | Which individual crops match? | Judge up to four in balanced grids |
 | Separated icons | Default | Where is the reference in this 2 × 2 grid, and is it present? | Verify a split with individual crops |
 | Unknown segmentation | `--mode pure` | Where is the reference in each overlapping tile? | Zoom, compare visible and masked views, optionally recenter |
@@ -15,7 +16,7 @@ The target can be missing. Each result represents one prediction or an abstentio
 
 ## Pay for the reference once
 
-In [`verify_split`](../../finder.py), the reference belongs to shared `state`. Each Noul question has its own candidate image in `instructions`. Keep the image reference keys distinct and independent of the local ranking. The score measures the match for one crop, so all crops may score low or several may score high. A fixed threshold cannot guarantee a false-positive rate on a new domain.
+In [`ranking.ask`](../../ranking.py), the reference belongs to shared `state`. Each Noul question has its own candidate image in `instructions`. Keep the image reference keys distinct and independent of the local ranking. The score measures the match for one crop, so all crops may score low or several may score high. A fixed threshold cannot guarantee a false-positive rate on a new domain.
 
 An alternative is to put images directly in `Choice.criteria`. The [SDK example](python-sdk.md) demonstrates this. Choice always picks an option, so include a separate presence question. The solver uses Choice for quadrants and individual Nouls for the screen.
 

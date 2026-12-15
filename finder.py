@@ -13,6 +13,7 @@ import numpy as np
 import requests
 
 import pyramid
+import ranking
 from imaging import read_image
 from jev import MODEL, Jev, encode
 from windows import ink_layers, windows
@@ -133,33 +134,21 @@ def ask(client, target, tiles, order):
     }
 
 
-def make_tiles(layers, items):
+def patches_for(layers, items):
     return [
-        tile(
-            np.rot90(
-                crop(layers[c.get("layer", 0)], c["box_xywh"]), -c.get("turns_ccw", 0)
-            )
-        )
+        np.rot90(crop(layers[c.get("layer", 0)], c["box_xywh"]), -c.get("turns_ccw", 0))
         for c in items
     ]
 
 
+def make_tiles(layers, items):
+    return [tile(patch) for patch in patches_for(layers, items)]
+
+
 def verify_split(client, ref, tiles):
     """Remove the grid and compare each finalist independently in one request."""
-    assets = {"img-target": encode(tile(ref))}
-    questions = {}
-    for i, image in enumerate(tiles):
-        name = f"img-option-{i:02d}"
-        assets[name] = encode(image)
-        questions[str(i)] = {
-            "type": "noul",
-            "instructions": (
-                f"Does this candidate {name} have the same strokes in the same positions as `reference`? "
-                "Ignore blur, but reject mirrored, rotated, or relocated details."
-            ),
-        }
-    data = client.ask({"reference": "img-target"}, questions, assets)
-    return [data["answers"][str(i)]["noul"] for i in range(len(tiles))]
+    answers = ranking.ask(client, tile(ref), tiles)
+    return [answers[str(i)]["noul"] for i in range(len(tiles))]
 
 
 def judge(client, ref, tiles):
@@ -259,10 +248,20 @@ def separated(scores, index):
     return scores[index] > 0.5 and second <= 0.5 and scores[index] - second >= 0.25
 
 
-def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
+def hybrid(
+    board,
+    reference,
+    client,
+    screen,
+    quarter_turns,
+    *,
+    adaptive=False,
+    rank=False,
+    where=None,
+):
     start = perf_counter()
-    if adaptive:
-        screen = 12
+    if adaptive or rank:
+        screen = ranking.POOL
     ink, ref, candidates, count = shortlist(
         board, reference, limit=screen, quarter_turns=quarter_turns
     )
@@ -302,6 +301,22 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
     }
     if probe:
         result["initial_pair"] = probe
+    if rank:
+        result["mode"] = "rank"
+        if items:
+            result.update(
+                ranking.search(
+                    client,
+                    ref,
+                    patches_for(layers, items),
+                    items,
+                    board.shape,
+                    where,
+                    fit=fit,
+                    tile=tile,
+                )
+            )
+        return result
     if not items:
         return result
     if not client:
@@ -372,17 +387,34 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
     return result
 
 
-def validate_options(mode, screen, quarter_turns, *, offline):
-    if mode not in ("hybrid", "auto", "pure") or not 4 <= screen <= 16:
-        raise ValueError("Choose hybrid, pure or auto with screen size 4 through 16")
+def validate_options(mode, screen, quarter_turns, *, offline, where=None):
+    if mode not in ("hybrid", "auto", "pure", "rank") or not 4 <= screen <= 16:
+        raise ValueError(
+            "Choose hybrid, pure, auto or rank with screen size 4 through 16"
+        )
+    if mode == "rank" and screen not in (4, ranking.POOL):
+        raise ValueError("Rank uses a fixed pool of 12. Omit --screen.")
+    if where is not None and (mode != "rank" or not where.strip() or len(where) > 256):
+        raise ValueError(
+            "--where requires --mode rank and a location phrase of 1 to 256 characters"
+        )
     if offline and (mode != "hybrid" or screen != 4):
         raise ValueError("Offline mode supports only the default local shortlist")
     if mode == "pure" and (screen != 4 or quarter_turns):
         raise ValueError("Pure mode has no local screen or template rotation")
 
 
-def find(board, reference, key=None, *, mode="hybrid", screen=4, quarter_turns=False):
-    validate_options(mode, screen, quarter_turns, offline=not key)
+def find(
+    board,
+    reference,
+    key=None,
+    *,
+    mode="hybrid",
+    screen=4,
+    quarter_turns=False,
+    where=None,
+):
+    validate_options(mode, screen, quarter_turns, offline=not key, where=where)
     start = perf_counter()
     client = Jev(key) if key else None
     if mode == "pure":
@@ -395,6 +427,8 @@ def find(board, reference, key=None, *, mode="hybrid", screen=4, quarter_turns=F
             screen,
             quarter_turns,
             adaptive=mode == "auto" and screen == 4,
+            rank=mode == "rank",
+            where=where,
         )
         if (
             mode == "auto"
@@ -477,9 +511,13 @@ def main():
     parser.add_argument("reference", type=Path)
     parser.add_argument(
         "--mode",
-        choices=("hybrid", "pure", "auto"),
+        choices=("hybrid", "pure", "auto", "rank"),
         default="hybrid",
-        help="Local proposals, Jev-only search, or Jev-only fallback after abstention",
+        help="Balanced grids, Jev-only search, adaptive fallback or single-request ranking",
+    )
+    parser.add_argument(
+        "--where",
+        help="Spatial constraint sent to Jev with --mode rank, e.g. 'left half'",
     )
     parser.add_argument(
         "--screen",
@@ -504,7 +542,11 @@ def main():
     args = parser.parse_args()
     try:
         validate_options(
-            args.mode, args.screen, args.quarter_turns, offline=args.offline
+            args.mode,
+            args.screen,
+            args.quarter_turns,
+            offline=args.offline,
+            where=args.where,
         )
         key = None if args.offline else read_key(args.key_file)
         board = read_image(args.board)
@@ -515,6 +557,7 @@ def main():
             quarter_turns=args.quarter_turns,
             mode=args.mode,
             screen=args.screen,
+            where=args.where,
         )
         html = None
         if args.replay:
