@@ -11,6 +11,27 @@ import finder
 
 
 class JevTests(unittest.TestCase):
+    def test_constant_quadrant_cannot_trigger_split_rescue(self):
+        for count in (3, 4):
+            board = np.zeros((48, 48 * count, 3), np.uint8)
+            for i in range(count):
+                cv.circle(board, (24 + 48 * i, 24), 15, (255, 255, 255), 3)
+            answers = {
+                "locate": {"box": {"left": 0, "right": 0.4, "top": 0, "bottom": 0.4}},
+                "pick": {"choice": "upper_left"},
+                "present": {"noul": 0.9},
+            }
+            with (
+                patch.object(finder.Jev, "ask", return_value={"answers": answers}),
+                patch.object(
+                    finder, "verify_split", return_value=[0.9] + [0.05] * (count - 1)
+                ) as rescue,
+            ):
+                result = finder.find(board, board[:, :48], "test")
+            self.assertEqual(result["votes"], [2] * count)
+            self.assertIsNone(result["box_xywh"])
+            rescue.assert_not_called()
+
     def test_split_requires_one_individually_confirmed_match(self):
         board = np.zeros((64, 128, 3), np.uint8)
         cv.circle(board, (32, 32), 17, (255, 255, 255), 3)

@@ -39,7 +39,7 @@ Replace the two image paths with your board and reference. Use `--out DIR` to ke
 | Unreliable segmentation | `--mode pure` | Ask Jev to localize within overlapping tiles. Zoom and verify against a masked copy. Experimental. |
 | Local inspection | `--offline` | Show the best local proposal. This mode cannot verify presence. |
 
-For sideways symbols add `--quarter-turns` to a local retrieval route. The returned coordinates stay in the original image. See the [decision rules](docs/jev/vision-search-playbook.md) for early exits and abstention.
+For sideways symbols add `--quarter-turns` to a local retrieval route. For transparent PNGs the solver and replay choose a contrasting black or white background from the visible pixels. The returned coordinates stay in the original image. See the [decision rules](docs/jev/vision-search-playbook.md) for early exits and abstention.
 
 ## What the extra work buys
 

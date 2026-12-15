@@ -33,17 +33,30 @@ def encode(pixels, *, jpeg=False):
     return Image(data.tobytes(), "image/jpeg" if jpeg else "image/png")
 
 
+def _strings(value):
+    """Jev substitutes image references in JSON string values, never object keys."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, tuple, dict)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _strings(item)
+
+
 def multipart(state, questions, images):
-    # References occur only in string values. Use distinct delimited tags.
+    if any(not name.strip() or name == "request" for name in images):
+        raise ValueError("Empty or reserved multipart image name")
+    if any(a in b for a in images for b in images if a != b):
+        raise ValueError("Overlapping image references")
     assets = {name: {"type": "image", "part": name} for name in images}
     body = {"model": MODEL, "state": state, "questions": questions, "assets": assets}
     payload = json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
     parts = [("request", (None, payload, "application/json"))]
     expanded = len(payload)
-    if any(a in b for a in images for b in images if a != b):
-        raise ValueError("Overlapping image references")
+    strings = list(_strings(state))
+    for q in questions.values():
+        strings.extend(_strings((q.get("instructions"), q.get("criteria"))))
     for name, image in images.items():
-        uses = payload.count(name.encode()) - 2  # subtract asset key and part name
+        uses = sum(text.count(name) for text in strings)
         if uses < 1:
             raise ValueError("Unused Jev image")
         expanded += uses * len(image.data)
@@ -103,10 +116,10 @@ class Jev:
                 resp = session.send(request, allow_redirects=False, timeout=(4, 15))
                 if resp.status_code not in (429, 529) or attempt == 2:
                     break
-                value = resp.headers.get("Retry-After", "")
+                value = resp.headers.get("Retry-After", "").strip()
                 delay = (
                     float(value)
-                    if value.replace(".", "", 1).isdigit()
+                    if value.isascii() and value.replace(".", "", 1).isdigit()
                     else 0.5 * 2**attempt
                 )
                 if not math.isfinite(delay) or delay > 10:

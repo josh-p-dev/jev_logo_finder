@@ -21,6 +21,8 @@ An alternative is to put images directly in `Choice.criteria`. The [SDK example]
 
 ## Test a location twice
 
+In grid mode, always choosing the same quadrant in both heads gives every candidate exactly two votes across the four layouts. Before using individual crop scores to resolve a split, the solver requires more than half of all votes to land on real candidates and at least one candidate to exceed that two-vote baseline. Position alone cannot trigger the rescue.
+
 [`pyramid.search`](../../pyramid.py) creates overlapping views and retains a narrow beam on large boards. A Box and a companion Noul share each tile. Map fractional coordinates through the actual rounded resize and padding. Merge overlapping predictions in board coordinates before zooming.
 
 In the verification request each close-up gets a Box, a visible Noul, and a second Noul after masking the proposed region. A candidate must score above 0.5 when visible, at most 0.5 when hidden, and overlap the original proposal by at least 0.25 IoU. Multiple spatially distinct accepted proposals lead to abstention. The mask can also erase surrounding cues. A drop in score is a diagnostic, not proof of identity.

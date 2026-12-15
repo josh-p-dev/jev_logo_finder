@@ -59,7 +59,7 @@ The [TypeSafe image contract](https://docs.typesafe.ai/images) allows a shared r
 
 ### Recover the crop before judging it
 
-Contours fail when adjacent strokes touch or the mark has detached pieces. [`windows.py`](windows.py) searches an image pyramid by normalized correlation and refines only local peaks. A frame around the board can dominate the scale estimate, so the estimator looks inside a spanning outline when necessary.
+Contours fail when adjacent strokes touch or the mark has detached pieces. [`windows.py`](windows.py) searches an image pyramid by normalized correlation and refines only local peaks. A frame around the board can dominate the scale estimate. The estimator walks the contour tree, ignores holes and skips foreground outlines that contain other foreground components. A symbol with a detached internal island can also look like a frame, so this estimate can still be wrong.
 
 For different ink colors, a second representation can separate strokes that share geometry. Inspired by [preconditioned successive projection in hyperspectral unmixing](https://arxiv.org/abs/1406.5286), the finder samples RGB differences, whitens significant directions, identifies a strong residual direction and projects it away before extracting the next. It skips this step when the sample supports only one direction. With three color channels, complex lighting or nearly identical inks can defeat this heuristic. The original contrast image remains available.
 

@@ -13,6 +13,7 @@ import numpy as np
 import requests
 
 import pyramid
+from imaging import read_image
 from jev import MODEL, Jev, encode
 from windows import ink_layers, windows
 
@@ -345,8 +346,9 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
     calls = judge(client, ref, tiles)
     result["waves"] += 1
     winner, tally, presence = decide(calls, len(tiles))
-    if sum(tally) <= len(calls):
-        # Most votes landed on padding or empty boxes.
+    # A fixed quadrant in both heads gives two votes per real candidate.
+    # A crop cannot rescue a grid without any support beyond that baseline.
+    if sum(tally) <= len(calls) or max(tally) <= 2:
         winner = None
     elif presence > 0.5 and max(tally) < 2 * len(calls):
         checks = prior if prior is not None else verify_split(client, ref, tiles)
@@ -457,7 +459,7 @@ def save_result(out, board, result, *, html=None):
     w, h = result["box_xywh"][2:]
     cx, cy = result["center_xy"]
     marked = board.copy()
-    radius = int(np.hypot(w, h) * 0.7)
+    radius = max(1, int(np.hypot(w, h) * 0.7))
     for color, thickness in [((0, 0, 0), 6), ((0, 255, 210), 3)]:
         cv.circle(marked, (cx, cy), radius, color, thickness, cv.LINE_AA)
     zoom = board[max(0, cy - radius) : cy + radius, max(0, cx - radius) : cx + radius]
@@ -465,13 +467,6 @@ def save_result(out, board, result, *, html=None):
     for name, image in [("marked.jpg", marked), ("crop.png", zoom)]:
         if not cv.imwrite(str(out / name), image):
             raise OSError(f"Couldn't save {name}")
-
-
-def read_image(path):
-    image = cv.imread(str(path))
-    if image is None:
-        raise ValueError(f"Can't read {path}")
-    return image
 
 
 def main():
