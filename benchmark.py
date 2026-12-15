@@ -118,6 +118,11 @@ def main():
     raw = args.manifest.read_bytes()
     cases = json.loads(raw)
     pairs = inputs(args.manifest.resolve().parent, cases)
+    outputs = [args.out / "summary.json"] + [
+        args.out / f"{i:03d}.json" for i in range(len(pairs))
+    ]
+    if any(p.exists() and p.samefile(args.manifest) for p in outputs):
+        parser.error("Choose a different --out directory to preserve the manifest")
     key = None
     if args.live:
         from finder import read_key
@@ -138,6 +143,12 @@ def main():
         )
         reports.append(report)
     summary = summarize(cases, reports)
+    for row, report in zip(summary["rows"], reports, strict=True):
+        row.update(
+            box_xywh=report["box_xywh"],
+            search_ms=report["search_ms"],
+            **report.get("metrics", {}),
+        )
     summary.update(options, live=args.live, manifest_sha256=sha256(raw).hexdigest())
     (args.out / "summary.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"

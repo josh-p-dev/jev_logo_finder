@@ -4,8 +4,10 @@ import json
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import benchmark
+import finder
 import replay
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +15,29 @@ SUITES = ROOT / "benchmarks"
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_stale_replay_removed_only_if_unchanged(self):
+        report = {"box_xywh": None}
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            page = root / "replay.html"
+            finder.save_result(root, None, report, html="generated")
+            finder.save_result(root, None, report)
+            self.assertFalse(page.exists())
+            finder.save_result(root, None, report, html="generated")
+            page.write_text("user edits", encoding="utf-8")
+            finder.save_result(root, None, report)
+            self.assertEqual(page.read_text(encoding="utf-8"), "user edits")
+
+    def test_first_stage_is_retained_when_jevs_tiles_take_over(self):
+        first = json.loads((ROOT / "example/run.json").read_bytes())
+        last = json.loads((ROOT / "example/pure.json").read_bytes())
+        data = replay.evidence({**last, "fallback_from": first})
+        self.assertTrue(data["fallback"])
+        self.assertEqual(data["votes"], first["votes"])
+        self.assertEqual(len(data["calls"]), 4)
+        self.assertEqual(len(data["candidates"]), 4)
+        self.assertEqual(data["box_xywh"], last["box_xywh"])
+
     def test_published_totals_match_boxes_and_manifests(self):
         runs = sorted((SUITES / "runs").glob("*/*.json"))
         self.assertTrue(runs)

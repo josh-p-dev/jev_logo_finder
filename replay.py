@@ -43,8 +43,11 @@ def evidence(result):
     )
     data = {k: result.get(k) for k in fields}
     first = result.get("fallback_from", result)
+    data["fallback"] = first is not result
+    for key in ("local_ms", "proposals", "votes", "individual_presence"):
+        data[key] = first.get(key)
     for group in ("initial_pair", "screen", "candidates", "regions", "checks"):
-        source = first if group in ("initial_pair", "screen") else result
+        source = first if group in ("initial_pair", "screen", "candidates") else result
         data[group] = [
             {
                 k: row.get(k)
@@ -69,7 +72,7 @@ def evidence(result):
     }
     if data["metrics"]["waves"] is None:
         data["metrics"]["waves"] = result.get("waves")
-    calls = result.get("calls", [])
+    calls = first.get("calls", [])
     data["calls"] = [
         {
             "order": row["order"],
@@ -81,7 +84,12 @@ def evidence(result):
         if "order" in row
     ]
     # A partial token count for a screen or tie-break would misstate the total.
-    if calls and not data["individual_presence"] and not data["screen"]:
+    if (
+        calls
+        and not data["fallback"]
+        and not data["individual_presence"]
+        and not data["screen"]
+    ):
         tokens = [(r.get("usage") or {}).get("input_tokens") for r in calls]
         if None not in tokens and data["metrics"]["input_tokens"] is None:
             data["metrics"]["input_tokens"] = sum(tokens)
@@ -194,14 +202,15 @@ const stages = [{title:'Source',rows:[],note:'Pick a point on the board for a cl
 function stage(title,rows,note) {if(rows.length) stages.push({title,rows,note})}
 stage('Pair',data.initial_pair,'The first two crops did not settle the decision. The search widened.');
 stage('Screen',data.screen,'Jev assessed each crop separately. Select a crop to inspect its location.');
-stage('Regions',data.regions,'Tile shading follows Jev’s presence score. The smaller frame shows the predicted symbol.');
 if(!data.screen.length || calls.length) stage('Finalists',data.candidates,'The score is the local shape correlation. Each crop shows the source pixels in their original orientation.');
+stage('Regions',data.regions,'Tile shading follows Jev’s presence score. The smaller frame shows the predicted symbol.');
 stage('Close-ups',data.checks,'Each close-up records a second look. The smaller frame shows the refined location.');
 const uncertain = !final, proposal = data.status==='proposal';
 stages.push({title:'Result', rows:final?[{box_xywh:final}]:[], note:uncertain?
-    'The search returned no location. Earlier stages show the available evidence.':
+    (data.checks.some(c=>c.accepted)?'Several distinct locations passed verification. The search requires a unique match.':
+    'The search returned no location. Earlier stages show the available evidence.'):
     proposal?'Local proposal only. No Jev decision was requested.':
-    calls.length?'Box and Choice votes are mapped back to the original board.':
+    calls.length&&!data.fallback?'Box and Choice votes are mapped back to the original board.':
     'The outline shows the returned location in the original image.'});
 let step = stages.length-1, active = 0;
 
@@ -323,12 +332,15 @@ function select(i) {
     else if(row?.score!=null) receipt('Presence',fmt(row.score));
     if(row?.correlation!=null) {
         receipt('Correlation',fmt(row.correlation));
-        if(data.votes && title==='Finalists') receipt('Grid votes',data.votes[i]);
+        if(data.votes && title==='Finalists') receipt(data.fallback?'Pre-zoom votes':'Grid votes',data.votes[i]);
     }
     if(last) {
         if(data.decision) receipt('Decision',({clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'})[data.decision]||data.decision);
         if(!hasMask && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
-        const win=data.candidates.findIndex(c=>String(c.box_xywh)===String(final));
+        if(data.fallback) receipt('Decision stage','Tile search');
+    }
+    if((last&&!data.fallback)||(title==='Finalists'&&data.fallback)) {
+        const win=last?data.candidates.findIndex(c=>String(c.box_xywh)===String(final)):-1;
         if(win>=0 && calls.length && data.votes)
             receipt('Grid votes',data.votes[win]+' / '+(2*calls.length));
         if(win>=0 && data.individual_presence)

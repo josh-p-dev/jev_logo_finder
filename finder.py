@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 
@@ -423,9 +424,25 @@ def read_key(path):
     return value
 
 
-def save_result(out, board, result):
+def save_result(out, board, result, *, html=None):
     out.mkdir(parents=True, exist_ok=True)
     report = out / "result.json"
+    replay = out / "replay.html"
+    if html is not None:
+        payload = html.encode("utf-8")
+        replay.write_bytes(payload)
+        result = {**result, "replay_sha256": sha256(payload).hexdigest()}
+    elif report.is_file() and replay.is_file():
+        # Preserve unrelated or hand-edited files when reusing the directory.
+        try:
+            previous = json.loads(report.read_bytes())
+        except (ValueError, UnicodeError):
+            previous = {}
+        if (
+            isinstance(previous, dict)
+            and previous.get("replay_sha256") == sha256(replay.read_bytes()).hexdigest()
+        ):
+            replay.unlink()
     if not result["box_xywh"] and report.exists():
         # Don't leave the previous hit next to an abstention on a repeated run.
         for name in ("marked.jpg", "crop.png"):
@@ -497,15 +514,12 @@ def main():
             mode=args.mode,
             screen=args.screen,
         )
-        save_result(args.out, board, result)
+        html = None
         if args.replay:
             from replay import render
 
-            (args.out / "replay.html").write_text(
-                render(args.board, args.reference, result),
-                encoding="utf-8",
-                newline="\n",
-            )
+            html = render(args.board, args.reference, result)
+        save_result(args.out, board, result, html=html)
         print(
             json.dumps(
                 {

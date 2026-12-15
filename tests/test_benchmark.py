@@ -108,6 +108,20 @@ class ManifestTests(unittest.TestCase):
         key.assert_not_called()
         find.assert_not_called()
 
+    def test_manifest_cannot_be_a_planned_output(self):
+        for name in ("000.json", "summary.json"):
+            alias = self.root / name
+            alias.write_bytes(self.manifest.read_bytes())
+            with (
+                patch("sys.argv", [self.argv[0], str(alias), *self.argv[2:], "--live"]),
+                patch("sys.stderr", new_callable=StringIO),
+                patch("finder.read_key") as key,
+                self.assertRaises(SystemExit),
+            ):
+                benchmark.main()
+            key.assert_not_called()
+            self.assertEqual(alias.read_bytes(), self.manifest.read_bytes())
+
     def test_default_is_offline_and_live_requires_full_flag(self):
         with (
             patch("finder.read_key", return_value="mock") as key,
@@ -120,6 +134,9 @@ class ManifestTests(unittest.TestCase):
             find.return_value = {"mode": "offline", "box_xywh": None, "search_ms": 1}
             with patch("sys.argv", self.argv):
                 benchmark.main()
+            row = json.loads((self.root / "summary.json").read_bytes())["rows"][0]
+            self.assertIsNone(row["box_xywh"])
+            self.assertEqual(row["search_ms"], 1)
             key.assert_not_called()
             self.assertIsNone(find.call_args.args[2])
             with (
