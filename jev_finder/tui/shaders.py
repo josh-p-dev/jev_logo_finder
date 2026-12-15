@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
-import jev_fast
+from jev_finder import jev_fast
 
 # ---------------------------------------------------------------------------
 # Palette (Stark Obsidian, Pure White, Surgical Hot-Pink, Electric Cyan, Acid Lime)

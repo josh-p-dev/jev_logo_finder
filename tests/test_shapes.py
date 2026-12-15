@@ -5,7 +5,7 @@ import unittest
 import cv2 as cv
 import numpy as np
 
-from finder import find, shortlist
+from jev_finder.finder import find, shortlist
 
 
 def symbols():

@@ -25,7 +25,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from tui.compositor import (
+from jev_finder.tui.compositor import (
     COST_PER_INPUT_TOKEN_USD,
     DEFAULT_CONTEST_BOARD,
     REPO_ROOT,
@@ -474,7 +474,15 @@ def save_live_run_artifacts(
     """Save marked.jpg, crop.png, result.json, and zero-key replay.html for a live run."""
     if out_dir is None:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        out_dir = REPO_ROOT / ".local" / "runs" / stamp
+        base_root = (
+            REPO_ROOT
+            if (
+                REPO_ROOT.name not in ("site-packages", "dist-packages")
+                and os.access(REPO_ROOT, os.W_OK)
+            )
+            else Path.cwd()
+        )
+        out_dir = base_root / ".local" / "runs" / stamp
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. result.json (exact solver receipt — zero API key fields!)
@@ -507,8 +515,7 @@ def save_live_run_artifacts(
     # 4. Zero-key standalone replay.html (uses replay.render(board, ref, result) when available)
     html_path = out_dir / "replay.html"
     try:
-        import imaging
-        import replay
+        from jev_finder import imaging, replay
 
         board_cv = imaging.read_image(str(board_path))
         ref_cv = imaging.read_image(str(logo_path)) if logo_path is not None else None
@@ -641,8 +648,7 @@ def run_live_search(
     """Run the real repository solver live on ANY scene + optional logo + `--where` or `--find`."""
     if not api_key or not api_key.strip():
         raise ValueError("TYPESAFE_API_KEY is required for live mode (pass via env or masked prompt).")
-    import finder
-    import imaging
+    from jev_finder import finder, imaging
 
     board_cv = imaging.read_image(str(board_path))
     logo_cv = imaging.read_image(str(logo_path)) if logo_path is not None else None

@@ -9,8 +9,8 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from finder import find, read_image, validate_options
-from pyramid import iou
+from jev_finder.finder import find, read_image, validate_options
+from jev_finder.pyramid import iou
 
 
 def inputs(root, cases):
@@ -141,7 +141,7 @@ def main():
         parser.error("Choose a different --out directory to preserve the manifest")
     key = None
     if args.live:
-        from finder import read_key
+        from jev_finder.finder import read_key
 
         key = read_key(args.key_file)
     cv.setNumThreads(1)

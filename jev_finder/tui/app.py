@@ -22,28 +22,28 @@ from typing import ClassVar
 
 from PIL import Image
 
-from tui.audio import AudioEngine
-from tui.compositor import (
+from jev_finder.tui.audio import AudioEngine
+from jev_finder.tui.compositor import (
     DEFAULT_CONTEST_BOARD,
     DEFAULT_LOGO,
     HDCompositor,
     ScenePayload,
 )
-from tui.engine import (
+from jev_finder.tui.engine import (
     SceneLibrary,
     clean_user_path,
     pick_image_file,
     resolve_byo_api_key,
     run_live_search,
 )
-from tui.renderer import (
+from jev_finder.tui.renderer import (
     RendererKind,
     TerminalDisplay,
     get_terminal_geometry,
     render_text_console,
 )
-from tui.shaders import clamp01, render_glitch_wipe_transition
-from tui.web_preview import WebPreviewServer
+from jev_finder.tui.shaders import clamp01, render_glitch_wipe_transition
+from jev_finder.tui.web_preview import WebPreviewServer
 
 
 def _poll_key_nonblocking() -> str | None:

@@ -16,17 +16,18 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import finder
+from jev_finder import finder
 
 SOURCES = (
     "finder.py",
-    "fast_cv.py",
-    "imaging.py",
-    "jev.py",
-    "pyramid.py",
-    "windows.py",
-    "ranking.py",
-    "tools/blind_predict.py",
+    "jev_finder/finder.py",
+    "jev_finder/fast_cv.py",
+    "jev_finder/imaging.py",
+    "jev_finder/jev.py",
+    "jev_finder/pyramid.py",
+    "jev_finder/windows.py",
+    "jev_finder/ranking.py",
+    "scripts/blind_predict.py",
 )
 # Frozen in the blind-exam-v1 control on the 28 development cases.
 WIDE_THRESHOLD = 0.9653371274471283
@@ -36,8 +37,9 @@ def source_hashes():
     hashes = {}
     for name in SOURCES:
         path = ROOT / name
-        module = sys.modules.get(path.stem)
-        if module and Path(module.__file__).resolve() != path:
+        mod_name = ".".join(Path(name).with_suffix("").parts)
+        module = sys.modules.get(mod_name)
+        if module and getattr(module, "__file__", None) and Path(module.__file__).resolve() != path:
             raise ValueError(f"Unexpected source for {name}")
         hashes[name] = sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     return hashes

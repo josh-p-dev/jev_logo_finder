@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2 as cv
 import numpy as np
 
-import jev_fast
+from jev_finder import jev_fast
 
 _ARANGE256 = np.arange(256, dtype=np.int16)
 _BINS256 = np.arange(256, dtype=np.float64)

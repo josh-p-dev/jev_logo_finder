@@ -24,9 +24,7 @@ import numpy as np
 import requests
 from PIL import Image as PILImage
 
-import fast_cv
-import finder
-import jev
+from jev_finder import fast_cv, finder, jev
 
 try:
     import zstandard as zstd
@@ -548,7 +546,7 @@ class JevTransportHardeningTests(unittest.TestCase):
         with (
             jev.Jev("offline-key", max_retries=1) as client,
             patch("requests.Session.send", side_effect=[r1, r2]),
-            patch("jev.time.sleep"),
+            patch("jev_finder.jev.time.sleep"),
             self.assertRaises(requests.HTTPError),
         ):
             client.ask(self.state, self.questions, self.images)

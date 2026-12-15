@@ -18,7 +18,7 @@ import numpy as np
 import requests
 from PIL import Image as PILImage
 
-import jev_metacog as jm
+from jev_finder import jev_metacog as jm
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OPENAPI_PATH = REPO_ROOT / "docs" / "jev" / "openapi.json"

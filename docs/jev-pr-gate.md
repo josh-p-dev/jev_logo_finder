@@ -1,6 +1,6 @@
-# Jev System One PR Integrity Gate (`jev_gate.py`)
+# Jev System One PR Integrity Gate (`jev_finder/jev_gate.py`)
 
-[`jev_gate.py`](../jev_gate.py) uses TypeSafe AI's System One model (`jev-1.14.0`) beyond vision to audit pull requests against this repository's engineering and anti-benchmaxxing rules in **one batched parallel-question call per diff chunk** (`~$0.0001` per typical PR).
+[`jev_finder/jev_gate.py`](../jev_finder/jev_gate.py) uses TypeSafe AI's System One model (`jev-1.14.0`) beyond vision to audit pull requests against this repository's engineering and anti-benchmaxxing rules in **one batched parallel-question call per diff chunk** (`~$0.0001` per typical PR).
 
 ```mermaid
 flowchart LR
@@ -69,13 +69,13 @@ Jev supplies calibrated judgments; deterministic Python code makes every merge/b
 
 ```sh
 # 1. Offline dry-run against current branch diff vs origin/main
-python jev_gate.py --base origin/main --verify-order
+python -m jev_finder.jev_gate --base origin/main --verify-order
 
 # 2. Offline dry-run from a saved diff + benchmark metrics JSON
-python jev_gate.py --diff-file pr.diff --benchmark-json example/run.json --format json
+python -m jev_finder.jev_gate --diff-file pr.diff --benchmark-json example/run.json --format json
 
 # 3. Live audit (explicitly requires --live and TYPESAFE_API_KEY or --key-file)
-python jev_gate.py --base origin/main --verify-order --live --json-out gate.json --markdown-out comment.md
+python -m jev_finder.jev_gate --base origin/main --verify-order --live --json-out gate.json --markdown-out comment.md
 ```
 
 ## Honest Limits

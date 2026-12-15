@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
-from imaging import read_image
+from jev_finder.imaging import read_image
 
 
 def png(image):

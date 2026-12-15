@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from imaging import read_image
+from jev_finder.imaging import read_image
 
 
 def _blank_png():

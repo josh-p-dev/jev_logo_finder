@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import benchmark
+from jev_finder import benchmark
 
 
 class ScoringTests(unittest.TestCase):
@@ -127,8 +127,8 @@ class ManifestTests(unittest.TestCase):
             with (
                 patch("sys.argv", self.argv + ["--live", *flags]),
                 patch("sys.stderr", new_callable=StringIO),
-                patch("benchmark.inputs") as load,
-                patch("finder.read_key") as key,
+                patch("jev_finder.benchmark.inputs") as load,
+                patch("jev_finder.finder.read_key") as key,
                 self.assertRaises(SystemExit),
             ):
                 benchmark.main()
@@ -140,8 +140,8 @@ class ManifestTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(cases), encoding="utf-8")
         with (
             patch("sys.argv", self.argv + ["--live"]),
-            patch("finder.read_key") as key,
-            patch("benchmark.find") as find,
+            patch("jev_finder.finder.read_key") as key,
+            patch("jev_finder.benchmark.find") as find,
             self.assertRaisesRegex(ValueError, "Checksum"),
         ):
             benchmark.main()
@@ -155,7 +155,7 @@ class ManifestTests(unittest.TestCase):
             with (
                 patch("sys.argv", [self.argv[0], str(alias), *self.argv[2:], "--live"]),
                 patch("sys.stderr", new_callable=StringIO),
-                patch("finder.read_key") as key,
+                patch("jev_finder.finder.read_key") as key,
                 self.assertRaises(SystemExit),
             ):
                 benchmark.main()
@@ -164,10 +164,10 @@ class ManifestTests(unittest.TestCase):
 
     def test_default_is_offline_and_live_requires_full_flag(self):
         with (
-            patch("finder.read_key", return_value="mock") as key,
-            patch("benchmark.find") as find,
-            patch("benchmark.read_image"),
-            patch("benchmark.cv.setNumThreads"),
+            patch("jev_finder.finder.read_key", return_value="mock") as key,
+            patch("jev_finder.benchmark.find") as find,
+            patch("jev_finder.benchmark.read_image"),
+            patch("jev_finder.benchmark.cv.setNumThreads"),
             patch("sys.stdout", new_callable=StringIO),
             patch("sys.stderr", new_callable=StringIO),
         ):

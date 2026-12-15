@@ -9,10 +9,7 @@ from unittest.mock import patch
 import cv2 as cv
 import numpy as np
 
-import fast_cv
-import finder
-import jev
-import ranking
+from jev_finder import fast_cv, finder, jev, ranking
 
 
 class RankTests(unittest.TestCase):

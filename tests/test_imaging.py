@@ -9,8 +9,7 @@ import cv2 as cv
 import numpy as np
 from PIL import Image
 
-import finder
-import replay
+from jev_finder import finder, replay
 
 
 class ImagingTests(unittest.TestCase):

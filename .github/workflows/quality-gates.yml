@@ -29,7 +29,7 @@ jobs:
       - name: Lint with ruff (main pin)
         run: ruff check .
       - name: Validate docs and OpenAPI contract
-        run: python tools/check_docs.py
+        run: python scripts/check_docs.py
       - name: Run repository hygiene gates
         run: python scripts/check_repo_hygiene.py
 

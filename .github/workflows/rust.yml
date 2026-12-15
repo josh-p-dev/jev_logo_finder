@@ -55,4 +55,4 @@ jobs:
           JEV_DISABLE_RUST: "1"
         run: python -m unittest discover -s tests -v
       - name: Quick head-to-head Rust vs Python benchmark
-        run: python tools/bench_rust.py --quick
+        run: python scripts/bench_rust.py --quick

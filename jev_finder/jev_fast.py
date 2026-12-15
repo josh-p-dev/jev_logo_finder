@@ -43,7 +43,8 @@ def _lib_filenames() -> tuple[str, ...]:
 
 
 def _candidate_paths() -> list[Path]:
-    root = Path(__file__).resolve().parent
+    pkg_dir = Path(__file__).resolve().parent
+    repo_root = pkg_dir.parent
     names = _lib_filenames()
     candidates: list[Path] = []
 
@@ -56,9 +57,10 @@ def _candidate_paths() -> list[Path]:
             candidates.extend(p / name for name in names)
 
     search_dirs = (
-        root / "rust" / "jev_fast" / "target" / "release",
-        root,
-        root / "rust" / "jev_fast" / "target" / "debug",
+        repo_root / "rust" / "jev_fast" / "target" / "release",
+        pkg_dir,
+        repo_root,
+        repo_root / "rust" / "jev_fast" / "target" / "debug",
     )
     for directory in search_dirs:
         for name in names:

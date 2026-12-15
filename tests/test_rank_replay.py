@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-import replay
+from jev_finder import replay
 
 LOGO = Path(__file__).resolve().parents[1] / "assets/typesafeLogo.png"
 

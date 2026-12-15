@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2 as cv
 import numpy as np
 
-from jev import encode
+from jev_finder.jev import encode
 
 REF = "img-reference"
 MAX_TILES = 12

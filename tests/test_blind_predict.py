@@ -10,7 +10,7 @@ from unittest.mock import patch
 import cv2 as cv
 import numpy as np
 
-from tools import blind_predict as runner
+from scripts import blind_predict as runner
 
 
 class BlindPredictionTests(unittest.TestCase):

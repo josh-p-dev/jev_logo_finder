@@ -3,8 +3,8 @@
 import cv2 as cv
 import numpy as np
 
-import jev_fast
-from jev import encode
+from jev_finder import jev_fast
+from jev_finder.jev import encode
 
 CANVAS = 64
 MAX_DISTANCE = CANVAS / 16

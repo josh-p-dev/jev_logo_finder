@@ -17,12 +17,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import fast_cv
-import finder
-import jev_fast
-import ranking
-from tui.renderer import SYNC_END, SYNC_START, TerminalDisplay, encode_sixel
-from tui.shaders import LiveGlitchBackdrop, bayer_dither_rgb, pixel_sort_glitch_rgb
+from jev_finder import fast_cv, finder, jev_fast, ranking
+from jev_finder.tui.renderer import SYNC_END, SYNC_START, TerminalDisplay, encode_sixel
+from jev_finder.tui.shaders import (
+    LiveGlitchBackdrop,
+    bayer_dither_rgb,
+    pixel_sort_glitch_rgb,
+)
 
 HERO_BOARD = REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg"
 HERO_LOGO = REPO_ROOT / "assets" / "typesafeLogo.png"

@@ -42,9 +42,9 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from tui.audio import DEFAULT_YOUTUBE_ID, discover_local_audio
-from tui.compositor import DEFAULT_CONTEST_BOARD, DEFAULT_LOGO
-from tui.engine import (
+from jev_finder.tui.audio import DEFAULT_YOUTUBE_ID, discover_local_audio
+from jev_finder.tui.compositor import DEFAULT_CONTEST_BOARD, DEFAULT_LOGO
+from jev_finder.tui.engine import (
     ABSENT_JSON,
     AUTO_JSON,
     BLIND_LOCAL_JSON,
@@ -54,7 +54,7 @@ from tui.engine import (
     run_live_search,
 )
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 TOYS_BOARD_PATH = REPO_ROOT / "assets" / "toys_spread.jpg"
 TOYS_BATCH_JSON = REPO_ROOT / "example" / "toys_batch.json"
 
@@ -4125,7 +4125,7 @@ class WebPreviewServer:
                 if mode in ("find", "find_all"):
                     if not query:
                         raise ValueError("Plain-English query required for --find / --find --all.")
-                    import finder
+                    from jev_finder import finder
 
                     native_multi_cat = hasattr(finder, "parse_find_queries")
                     queries = finder.parse_find_queries(query) if native_multi_cat else _parse_find_queries(query)

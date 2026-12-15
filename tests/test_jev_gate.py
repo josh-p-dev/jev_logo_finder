@@ -15,7 +15,7 @@ from unittest.mock import Mock, call, patch
 
 import requests
 
-import jev_gate
+from jev_finder import jev_gate
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OPENAPI_PATH = REPO_ROOT / "docs" / "jev" / "openapi.json"
@@ -842,7 +842,7 @@ class CLITests(unittest.TestCase):
         lim_resp = Mock(status_code=429, headers={"Retry-After": "2"})
 
         with patch("requests.Session.send", side_effect=[lim_resp, ok_resp]), patch(
-            "jev_gate.time.sleep"
+            "jev_finder.jev_gate.time.sleep"
         ) as sleep_mock:
             t = jev_gate.HttpTransport(api_key="offline-key")
             t(req, jev_gate.build_request_headers())

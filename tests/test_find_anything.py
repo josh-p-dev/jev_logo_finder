@@ -9,10 +9,7 @@ from unittest.mock import patch
 import cv2 as cv
 import numpy as np
 
-import finder
-import jev
-import pyramid
-import replay
+from jev_finder import finder, jev, pyramid, replay
 from scripts import check_repo_hygiene as hygiene
 
 

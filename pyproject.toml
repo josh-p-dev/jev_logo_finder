@@ -50,8 +50,8 @@ dev = [
 ]
 
 [project.scripts]
-typesafe-logo-finder = "launch:main"
-jev-logo-finder = "finder:main"
+typesafe-logo-finder = "jev_finder.launch:main"
+jev-logo-finder = "jev_finder.finder:main"
 
 [project.urls]
 Homepage = "https://github.com/josh-p-dev/jev_logo_finder"
@@ -62,8 +62,7 @@ Issues = "https://github.com/josh-p-dev/jev_logo_finder/issues"
 [tool.hatch.build.targets.wheel]
 bypass-selection = true
 include = [
-  "/*.py",
-  "/tui/**",
+  "/jev_finder/**",
   "/assets/**",
   "/example/**",
   "/blind_exam/*-summary.json",
@@ -71,6 +70,9 @@ include = [
 exclude = [
   "/**/__pycache__",
   "/**/*.pyc",
+  "/**/*.dll",
+  "/**/*.so",
+  "/**/*.dylib",
   "/.local",
   "/.venv",
   "/.env*",
@@ -81,8 +83,9 @@ exclude = [
 
 [tool.hatch.build.targets.sdist]
 include = [
-  "/*.py",
-  "/tui/**",
+  "/jev_finder/**",
+  "/finder.py",
+  "/launch.py",
   "/assets/**",
   "/example/**",
   "/blind_exam/*-summary.json",
@@ -93,6 +96,9 @@ include = [
 exclude = [
   "/**/__pycache__",
   "/**/*.pyc",
+  "/**/*.dll",
+  "/**/*.so",
+  "/**/*.dylib",
   "/.local",
   "/.venv",
   "/.env*",
