@@ -62,6 +62,52 @@ def _draw_striped_figure(canvas, box):
         canvas[ty + dy : ty + min(th, dy + 3), tx : tx + tw] = (25, 25, 235)
 
 
+def _identity_answers(
+    questions,
+    assets=None,
+    *,
+    choice="exact_match",
+    exact_prob=0.92,
+    score=2.9,
+    tight_box=None,
+    detect_fn=None,
+):
+    """Build valid 4-primitive Wave-3 identity answers for id_choice/id_score/tight_box."""
+    out = {}
+    rem = round(max(0.0, 1.0 - exact_prob) / 2.0, 4)
+    probs = (
+        {"wrong_object": rem, "similar_decoy": rem, "exact_match": exact_prob}
+        if choice == "exact_match"
+        else {
+            "wrong_object": 0.85 if choice == "wrong_object" else 0.05,
+            "similar_decoy": 0.85 if choice == "similar_decoy" else 0.05,
+            "exact_match": exact_prob,
+        }
+    )
+    for qid, q in questions.items():
+        if qid.startswith("id_choice"):
+            out[qid] = {
+                "choice": choice,
+                "confidence": max(probs.values()),
+                "probabilities": probs,
+            }
+        elif qid.startswith("id_score"):
+            out[qid] = {"score": score, "confidence": 0.88}
+        elif qid.startswith("tight_box"):
+            box = tight_box
+            if box is None and detect_fn is not None and assets is not None:
+                tag = q["instructions"]["specimen"]
+                px = cv.imdecode(
+                    np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                )
+                box = detect_fn(px)
+            if box is None:
+                # Default neutral fallback that unmaps cleanly or falls back to coarse/midpoint.
+                box = _norm_box(0.0, 0.0, 0.01, 0.01)
+            out[qid] = {"box": box, "confidence": 0.92}
+    return out
+
+
 class FindAnythingTests(unittest.TestCase):
     def setUp(self):
         # Crowded 1000x760 synthetic scene with colorful background clutter + tiny Waldo figure.
@@ -159,6 +205,9 @@ class FindAnythingTests(unittest.TestCase):
                     hit = _find_red_striped_target(pixels) is not None
                     answers[qid] = {"noul": 0.88 if hit else 0.06}
                     saw_show_and_hide.append(("hide", hit))
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+            )
             return {"answers": answers}
 
         self.ask.side_effect = mock_jev
@@ -289,6 +338,7 @@ class FindAnythingTests(unittest.TestCase):
                 elif qid.startswith("hide"):
                     # Masking the predicted box fails to drop Noul -> causal veto!
                     answers[qid] = {"noul": 0.70}
+            answers.update(_identity_answers(questions))
             return {"answers": answers}
 
         self.ask.side_effect = stubborn_jev
@@ -318,6 +368,7 @@ class FindAnythingTests(unittest.TestCase):
                     "show0": {"noul": 0.91},
                     "hide0": {"noul": 0.06},
                     "box0": {"box": _norm_box(0.28, 0.28, 0.72, 0.72)},
+                    **_identity_answers(questions),
                 }
             }
 
@@ -360,6 +411,7 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.9}
                 elif qid.startswith("hide"):
                     answers[qid] = {"noul": 0.05}
+            answers.update(_identity_answers(questions))
             return {"answers": answers}
 
         self.ask.side_effect = two_hits
@@ -388,6 +440,7 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.56}
                 elif qid.startswith("hide"):
                     answers[qid] = {"noul": 0.44}
+            answers.update(_identity_answers(questions))
             return {"answers": answers}
 
         self.ask.side_effect = weak_drop_jev
@@ -499,6 +552,7 @@ class FindAnythingTests(unittest.TestCase):
                     "show0": {"noul": 0.91},
                     "hide0": {"noul": 0.07},
                     "box0": {"box": _norm_box(0.55, 0.04, 0.67, 0.56)},
+                    **_identity_answers(questions),
                 }
             }
 
@@ -523,6 +577,7 @@ class FindAnythingTests(unittest.TestCase):
                 "show0": {"noul": 0.95},
                 "hide0": {"noul": 0.02},
                 "box0": {"box": _norm_box(0.0, 0.0, 0.04, 0.04)},
+                **_identity_answers(q),
             }
         }
         guarded = pyramid.verify_query(
@@ -556,9 +611,9 @@ class FindAnythingTests(unittest.TestCase):
                     aligned = succeed_on_recenter and verify_calls["count"] >= 2
                     for qid in questions:
                         if qid.startswith("show"):
-                            answers[qid] = {"noul": 0.62}
+                            answers[qid] = {"noul": 0.64}
                         elif qid.startswith("hide"):
-                            answers[qid] = {"noul": 0.28}
+                            answers[qid] = {"noul": 0.24}
                         elif qid.startswith("box"):
                             # First pass: partial overlap (~0.08 < 0.20); second pass aligns or keeps drifting.
                             answers[qid] = {
@@ -566,6 +621,7 @@ class FindAnythingTests(unittest.TestCase):
                                 if aligned
                                 else _norm_box(0.05, 0.05, 0.42, 0.42)
                             }
+                    answers.update(_identity_answers(questions))
                     return {"answers": answers}
                 for qid in questions:
                     if qid.startswith("present"):
@@ -674,6 +730,7 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.90 if idx == 0 else 0.60}
                 elif qid.startswith("hide"):
                     answers[qid] = {"noul": 0.08 if idx == 0 else 0.04}
+            answers.update(_identity_answers(questions))
             return {"answers": answers}
 
         self.ask.side_effect = dominant_two_hits
@@ -740,6 +797,7 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.90}
                 elif qid.startswith("hide"):
                     answers[qid] = {"noul": 0.06}
+            answers.update(_identity_answers(questions))
             return {"answers": answers}
 
         with (
@@ -873,6 +931,9 @@ class FindAnythingTests(unittest.TestCase):
                     )
                     hit = _find_red_striped_target(pixels) is not None
                     answers[qid] = {"noul": 0.85 if hit else 0.05}
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+            )
             return {"answers": answers}
 
         self.ask.side_effect = mock_4k_jev
@@ -1016,6 +1077,9 @@ class FindAnythingTests(unittest.TestCase):
                     center_patch = pixels[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
                     hit = _find_red_striped_target(center_patch) is not None
                     answers[qid] = {"noul": 0.92 if hit else 0.05}
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+            )
             return {"answers": answers}
 
         self.ask.side_effect = mock_ior_jev
@@ -1144,6 +1208,9 @@ class FindAnythingTests(unittest.TestCase):
                     )
                     # Real red targets drop cleanly to 0.05; blue decoy stays high at 0.74 (veto!).
                     answers[qid] = {"noul": 0.05 if _find_red_striped_target(show_px) else 0.74}
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+            )
             return {"answers": answers}
 
         self.ask.side_effect = mock_decoy_jev
@@ -1486,6 +1553,7 @@ class FindAnythingTests(unittest.TestCase):
                         else bool(detect_for(center))
                     )
                     answers[qid] = {"noul": 0.91 if hit else 0.05}
+            answers.update(_identity_answers(questions))
             return {"answers": answers}
 
         self.ask.side_effect = mock_batch_jev
@@ -1649,6 +1717,9 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {
                         "noul": 0.86 if _find_red_striped_target(pixels) else 0.08
                     }
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+            )
             return {"answers": answers}
 
         self.ask.side_effect = mock_micro_4k_jev
@@ -1783,7 +1854,8 @@ class FindAnythingTests(unittest.TestCase):
             self._validate_wire_contract(state, questions, assets)
             answers = {}
             for qid, q in questions.items():
-                tag = q["instructions"]["closeup"]
+                inst = q["instructions"]
+                tag = inst.get("closeup") or inst.get("specimen")
                 px = cv.imdecode(
                     np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                 )
@@ -1795,6 +1867,9 @@ class FindAnythingTests(unittest.TestCase):
                 elif qid.startswith("box"):
                     det = _find_red_striped_target(px) or _norm_box(0.3, 0.3, 0.7, 0.7)
                     answers[qid] = {"box": det, "confidence": 0.92}
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+            )
             return {"answers": answers}
 
         self.ask.side_effect = strict_whole_crop_jev
@@ -1840,6 +1915,127 @@ class FindAnythingTests(unittest.TestCase):
         self.assertEqual(len(tiles), pyramid.MAX_TILES_ALL)
         self.assertEqual(len(seen_dims), 28)
         self.assertTrue(all(280 <= min(w, h) and max(w, h) <= 1568 for w, h in seen_dims))
+
+    def test_decoy_veto_rejects_high_causal_drop_when_identity_fails_and_orders_choice_safely(
+        self,
+    ):
+        board = np.zeros((280, 280, 3), dtype=np.uint8)
+        seen_choice_order = []
+        seen_score_levels = []
+
+        def make_mock(choice, exact_prob, score):
+            def mock_jev(state, questions, assets):
+                self._validate_wire_contract(state, questions, assets)
+                if "tile" in state:
+                    return {
+                        "answers": {
+                            "present": {"noul": 0.85},
+                            "locate": {
+                                "box": _norm_box(0.35, 0.35, 0.60, 0.60),
+                                "confidence": 0.88,
+                            },
+                        }
+                    }
+                answers = {}
+                for qid, q in questions.items():
+                    if qid.startswith("present"):
+                        answers[qid] = {"noul": 0.84}
+                    elif qid.startswith("box"):
+                        answers[qid] = {
+                            "box": _norm_box(0.30, 0.30, 0.70, 0.70),
+                            "confidence": 0.90,
+                        }
+                    elif qid.startswith("show"):
+                        answers[qid] = {"noul": 0.88}
+                    elif qid.startswith("hide"):
+                        answers[qid] = {"noul": 0.02}
+                    elif qid.startswith("id_choice"):
+                        seen_choice_order.append(list(q["criteria"].keys()))
+                    elif qid.startswith("id_score"):
+                        seen_score_levels.append(len(q["criteria"]))
+                answers.update(
+                    _identity_answers(
+                        questions, choice=choice, exact_prob=exact_prob, score=score
+                    )
+                )
+                return {"answers": answers}
+
+            return mock_jev
+
+        # Case A: Bear-as-octopus / redcoat-as-stripes decoy with huge 0.88->0.02 drop.
+        for label, ch, prob, sc in (
+            ("similar_decoy", "similar_decoy", 0.12, 1.3),
+            ("wrong_object", "wrong_object", 0.05, 0.4),
+            ("low_exact_prob", "exact_match", 0.40, 2.4),
+            ("low_rubric_score", "exact_match", 0.75, 1.85),
+        ):
+            with self.subTest(case=label):
+                self.ask.side_effect = make_mock(ch, prob, sc)
+                res = finder.find_anything(board, "green octopus", "mock-key")
+                self.assertEqual(res["status"], "uncertain")
+                self.assertEqual(res["decision"], "decoy_veto")
+                self.assertIsNone(res["box_xywh"])
+                self.assertTrue(res["checks"][0]["causal_passed"])
+                self.assertFalse(res["checks"][0]["identity_passed"])
+                self.assertFalse(res["checks"][0]["accepted"])
+
+        # Verify AGENTS.md Rule #5 option-order hardening: rejection options FIRST, exact_match LAST.
+        self.assertTrue(seen_choice_order)
+        self.assertTrue(
+            all(
+                order == ["wrong_object", "similar_decoy", "exact_match"]
+                for order in seen_choice_order
+            )
+        )
+        self.assertTrue(all(n == 4 for n in seen_score_levels))
+
+    def test_tight_box_tightens_sloppy_coarse_box_to_exact_subject_silhouette(self):
+        board = np.full((400, 400, 3), (45, 52, 60), dtype=np.uint8)
+        true_silhouette = [180, 170, 30, 48]
+        _draw_striped_figure(board, true_silhouette)
+        # Coarse proposal is oversized (includes generous surrounding clutter).
+        sloppy_coarse = (160, 155, 70, 80)
+
+        def mock_tight_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            answers = {
+                "show0": {"noul": 0.92},
+                "hide0": {"noul": 0.04},
+                "box0": {"box": _norm_box(0.25, 0.25, 0.75, 0.75)},
+            }
+            answers.update(
+                _identity_answers(
+                    questions,
+                    assets,
+                    choice="exact_match",
+                    exact_prob=0.94,
+                    score=2.95,
+                    detect_fn=_find_red_striped_target,
+                )
+            )
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_tight_jev
+        checks = pyramid.verify_query(
+            finder.Jev("mock-key"),
+            board,
+            "red-and-white striped figure",
+            [(sloppy_coarse, 2)],
+            center_focus=True,
+        )
+        chk = checks[0]
+        self.assertTrue(chk["accepted"])
+        self.assertTrue(chk["identity_passed"])
+        self.assertEqual(chk["identity_choice"], "exact_match")
+        self.assertAlmostEqual(chk["identity_exact_prob"], 0.94)
+        self.assertAlmostEqual(chk["identity_score"], 2.95)
+        self.assertEqual(chk["estimate"], chk["tight_box"])
+        # Final estimate matches the tight silhouette far closer than the sloppy coarse box!
+        self.assertGreaterEqual(pyramid.iou(chk["estimate"], true_silhouette), 0.85)
+        self.assertLess(
+            chk["estimate"][2] * chk["estimate"][3],
+            0.5 * (sloppy_coarse[2] * sloppy_coarse[3]),
+        )
 
     def test_cli_exits_1_when_both_reference_and_find_are_omitted(self):
         with tempfile.TemporaryDirectory() as td:

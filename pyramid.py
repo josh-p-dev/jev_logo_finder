@@ -16,7 +16,7 @@ MAX_TILES_ALL = 20
 MAX_SCREEN_TILES = 36
 SCREEN_CHUNK_SIZE = 4
 REFINE_CHUNK_SIZE = 6
-VERIFY_CHUNK_SIZE = 6
+VERIFY_CHUNK_SIZE = 4
 MIN_SCREEN_SCORE = 0.12
 MIN_SCREEN_SCORE_ALL = 0.08
 MIN_COARSE_SCORE = 0.2
@@ -31,12 +31,14 @@ IOR_MIN_SCORE = 0.35
 IOR_PROBE_ONE_MIN_SCORE = 0.5
 IOR_MAX_PER_TILE = 5
 CAUSAL_MIN_SHOW = 0.5
-CAUSAL_MAX_HIDE = 0.5
-CAUSAL_MIN_DROP = 0.25
+CAUSAL_MAX_HIDE = 0.35
+CAUSAL_MIN_DROP = 0.35
 STRONG_CAUSAL_MIN_SHOW = 0.7
 STRONG_CAUSAL_MAX_HIDE = 0.25
 STRONG_CAUSAL_MIN_DROP = 0.45
 STRONG_CAUSAL_MAX_AREA_FRAC = 0.6
+IDENTITY_MIN_EXACT_PROB = 0.45
+IDENTITY_MIN_SCORE = 2.0
 DOMINANCE_MIN_SHOW_GAP = 0.2
 DOMINANCE_MIN_DROP_GAP = 0.2
 NEUTRAL_MASK_VALUE = 128
@@ -763,6 +765,39 @@ def refine_query(client, board, query, candidates, *, single_instance=False, emi
         return [entry for part in pool.map(run_chunk, chunks) for entry in part]
 
 
+def _tight_crop_region(box, shape, pad_frac=0.16):
+    """Aspect-preserving tight crop (~1.32x) isolating one subject with minimal bleed."""
+    x, y, w, h = box
+    bh, bw = shape[:2]
+    px = max(3, round(w * pad_frac))
+    py = max(3, round(h * pad_frac))
+    x0 = max(0, x - px)
+    y0 = max(0, y - py)
+    x1 = min(bw, x + w + px)
+    y1 = min(bh, y + h + py)
+    return (x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+
+
+def _mask_siblings(pixels, region, box, siblings):
+    """Pre-mask distinct sibling candidate boxes in neutral gray while preserving box."""
+    if not siblings:
+        return pixels
+    out = pixels.copy()
+    rx, ry, rw, rh = region
+    x, y, w, h = box
+    left, top = x - rx, y - ry
+    saved = out[top : top + h, left : left + w].copy()
+    for sx, sy, sw, sh in siblings:
+        lx0 = max(0, sx - rx)
+        ly0 = max(0, sy - ry)
+        lx1 = min(rw, sx + sw - rx)
+        ly1 = min(rh, sy + sh - ry)
+        if lx1 > lx0 and ly1 > ly0:
+            out[ly0:ly1, lx0:lx1] = NEUTRAL_MASK_VALUE
+    out[top : top + h, left : left + w] = saved
+    return out
+
+
 def verify_query(
     client,
     board,
@@ -774,7 +809,7 @@ def verify_query(
     emit=None,
     index_offset=0,
 ):
-    """Wave 3: causal show-vs-hide masked deletion verification in <= 6-item requests."""
+    """Wave 3: 4-primitive verification (causal Noul + contrastive Choice + 0..3 Score + tight Box)."""
     if not candidates:
         return []
     all_peer_boxes = [tuple(box) for box, _ in candidates]
@@ -785,41 +820,34 @@ def verify_query(
         indexed[i : i + VERIFY_CHUNK_SIZE]
         for i in range(0, len(indexed), VERIFY_CHUNK_SIZE)
     ]
-    zoom_scale = 1.75 if center_focus else 2.2
+    zoom_scale = 1.65 if center_focus else 2.0
 
     def run_chunk(chunk):
         questions, images, checks = {}, {}, []
         for local_i, (global_i, (box, support)) in enumerate(chunk):
             region = zoom(box, board.shape, zoom_scale)
-            pixels = cut(board, region)
+            siblings = (
+                [other for other in all_peer_boxes if iou(other, box) < 0.25]
+                if len(all_peer_boxes) > 1
+                else []
+            )
+            pixels = _mask_siblings(cut(board, region), region, box, siblings)
             x, y, w, h = box
             left, top = x - region[0], y - region[1]
-            # Pre-mask distinct sibling candidate boxes (IoU < 0.25) in BOTH show
-            # and hide crops so adjacent matching targets never cross-talk or veto
-            # each other during causal deletion.
-            if len(all_peer_boxes) > 1:
-                siblings = [
-                    other
-                    for other in all_peer_boxes
-                    if iou(other, box) < 0.25
-                ]
-                if siblings:
-                    pixels = pixels.copy()
-                    saved_target = pixels[top : top + h, left : left + w].copy()
-                    rx, ry, rw, rh = region
-                    for sx, sy, sw, sh in siblings:
-                        lx0 = max(0, sx - rx)
-                        ly0 = max(0, sy - ry)
-                        lx1 = min(rw, sx + sw - rx)
-                        ly1 = min(rh, sy + sh - ry)
-                        if lx1 > lx0 and ly1 > ly0:
-                            pixels[ly0:ly1, lx0:lx1] = NEUTRAL_MASK_VALUE
-                    pixels[top : top + h, left : left + w] = saved_target
-            name, control = f"img-view-{local_i}", f"img-hide-{local_i}"
+            name = f"img-view-{local_i}"
+            control = f"img-hide-{local_i}"
+            tight_tag = f"img-tight-{local_i}"
             images[name], trans = frame(pixels, 448, jpeg=True)
             masked = pixels.copy()
             masked[top : top + h, left : left + w] = NEUTRAL_MASK_VALUE
             images[control], _ = frame(masked, 448, jpeg=True)
+
+            tight_region = _tight_crop_region(box, board.shape, pad_frac=0.16)
+            tight_pixels = _mask_siblings(
+                cut(board, tight_region), tight_region, box, siblings
+            )
+            images[tight_tag], tight_trans = frame(tight_pixels, 384, jpeg=True)
+
             for kind, tag in (("show", name), ("hide", control)):
                 if center_focus:
                     q_text = (
@@ -856,6 +884,64 @@ def verify_query(
                     "closeup": name,
                 },
             }
+            # Order-bias-hardened contrastive Choice: rejection options FIRST, exact_match LAST.
+            questions[f"id_choice{local_i}"] = {
+                "type": "choice",
+                "instructions": {
+                    "question": (
+                        "Inspect ONLY the single centered subject in `specimen`. "
+                        "Does it literally match EVERY visual attribute requested in `target`?"
+                    ),
+                    "specimen": tight_tag,
+                },
+                "criteria": {
+                    "wrong_object": (
+                        "The centered subject is a completely different category of "
+                        "creature, person, or object than `target` (or mostly background)."
+                    ),
+                    "similar_decoy": (
+                        "A lookalike that shares color, theme, or rough silhouette with "
+                        "`target`, but visibly contradicts a requested visual detail "
+                        "(wrong species or category, wrong colors, wrong surface pattern "
+                        "or markings, or missing a requested feature)."
+                    ),
+                    "exact_match": (
+                        "The centered subject literally satisfies every visible visual "
+                        "attribute requested in `target` with no contradicting details "
+                        "(partial occlusion by foreground clutter is fine when visible "
+                        "features unmistakably match)."
+                    ),
+                },
+            }
+            # 4-level independent Score rubric (0..3) on the tight isolated specimen crop.
+            questions[f"id_score{local_i}"] = {
+                "type": "score",
+                "instructions": {
+                    "question": (
+                        "Rate how strictly the single centered subject in `specimen` "
+                        "matches every visual detail requested in `target`."
+                    ),
+                    "specimen": tight_tag,
+                },
+                "criteria": [
+                    "Unrelated object or background.",
+                    "Wrong category or species, or a superficial color/shape decoy that contradicts a requested detail.",
+                    "Ambiguous or incomplete match where key requested attributes are unclear or contradicted.",
+                    "Clear, faithful match where all visible features literally satisfy every detail of `target` (even if partially occluded).",
+                ],
+            }
+            # Tight silhouette Box on the zoomed specimen crop.
+            questions[f"tight_box{local_i}"] = {
+                "type": "box",
+                "instructions": {
+                    "task": (
+                        "Tightly bound ONLY the exact silhouette of the single centered "
+                        "subject matching `target` inside `specimen`, excluding neighboring "
+                        "people and background."
+                    ),
+                    "specimen": tight_tag,
+                },
+            }
             checks.append(
                 (
                     global_i,
@@ -864,6 +950,8 @@ def verify_query(
                         "coarse": list(box),
                         "support": support,
                         "transform": trans,
+                        "tight_region": tight_region,
+                        "tight_transform": tight_trans,
                     },
                 )
             )
@@ -871,9 +959,14 @@ def verify_query(
         out_checks = []
         for local_i, (global_i, c) in enumerate(checks):
             trans = c.pop("transform")
+            tight_region = c.pop("tight_region")
+            tight_trans = c.pop("tight_transform")
             coarse = tuple(c["coarse"])
             region = tuple(c["box_xywh"])
             box = unmap(answers[f"box{local_i}"]["box"], trans, region)
+            tight_box = unmap(
+                answers[f"tight_box{local_i}"]["box"], tight_trans, tight_region
+            )
             score = answers[f"show{local_i}"]["noul"]
             hidden = answers[f"hide{local_i}"]["noul"]
             drop = round(score - hidden, 4)
@@ -890,23 +983,59 @@ def verify_query(
                 and drop >= STRONG_CAUSAL_MIN_DROP
                 and area_frac <= STRONG_CAUSAL_MAX_AREA_FRAC
             )
-            accepted = causal_ok and (agreement >= 0.2 or strong_causal)
+            geom_ok = agreement >= 0.2 or strong_causal
+
+            choice_ans = answers[f"id_choice{local_i}"]
+            id_choice = choice_ans["choice"]
+            probs = choice_ans.get("probabilities") or {}
+            raw_exact = probs.get("exact_match")
+            if raw_exact is None:
+                raw_exact = (
+                    choice_ans.get("confidence", 0.0)
+                    if id_choice == "exact_match"
+                    else 0.0
+                )
+            exact_prob = round(float(raw_exact), 4)
+            id_score = round(float(answers[f"id_score{local_i}"]["score"]), 4)
+            identity_ok = (
+                id_choice == "exact_match"
+                and exact_prob >= IDENTITY_MIN_EXACT_PROB
+                and id_score >= IDENTITY_MIN_SCORE
+            )
+
+            accepted = causal_ok and geom_ok and identity_ok
             c.update(
                 proposal=list(box) if box is not None else None,
+                tight_box=list(tight_box) if tight_box is not None else None,
                 score=score,
                 hidden=hidden,
                 causal_drop=drop,
                 overlap=agreement,
                 causal_passed=causal_ok,
+                identity_choice=id_choice,
+                identity_exact_prob=exact_prob,
+                identity_score=id_score,
+                identity_passed=identity_ok,
                 accepted=accepted,
             )
             if accepted:
                 if agreement >= 0.2 and box is not None:
-                    c["estimate"] = list(midpoint(coarse, box, board.shape))
+                    base_est = midpoint(coarse, box, board.shape)
                 else:
                     # Overwhelming causal deletion proved the masked coarse box directly.
-                    c["estimate"] = list(coarse)
+                    base_est = coarse
                     c["causal_override"] = True
+                # Tighten final box to the specimen silhouette when tight_box is well-formed.
+                if (
+                    tight_box is not None
+                    and tight_box[2] >= 6
+                    and tight_box[3] >= 6
+                    and (tight_box[2] * tight_box[3]) >= 0.15 * (coarse[2] * coarse[3])
+                    and max(iou(tight_box, base_est), iou(tight_box, coarse)) >= 0.25
+                ):
+                    c["estimate"] = list(tight_box)
+                else:
+                    c["estimate"] = list(base_est)
             out_checks.append(c)
             if emit is not None:
                 emit(
@@ -919,6 +1048,9 @@ def verify_query(
                         "score": c["score"],
                         "hidden": c["hidden"],
                         "causal_drop": c["causal_drop"],
+                        "identity_choice": id_choice,
+                        "identity_exact_prob": exact_prob,
+                        "identity_score": id_score,
                         "accepted": c["accepted"],
                     }
                 )
@@ -990,6 +1122,15 @@ def _format_match(hit, *, category=None, category_index=None, category_rank=None
         "overlap": hit["overlap"],
         "support": hit["support"],
     }
+    for key in (
+        "identity_choice",
+        "identity_exact_prob",
+        "identity_score",
+        "identity_passed",
+        "tight_box",
+    ):
+        if key in hit:
+            out[key] = hit[key]
     if category is not None:
         out["category"] = category
     if category_index is not None:
@@ -1055,6 +1196,9 @@ def _search_single_query(
                     "score": result["presence"],
                     "hidden": result.get("hidden"),
                     "causal_drop": result["causal_drop"],
+                    "identity_choice": result.get("identity_choice"),
+                    "identity_exact_prob": result.get("identity_exact_prob"),
+                    "identity_score": result.get("identity_score"),
                 }
             ]
         else:
@@ -1279,6 +1423,7 @@ def _search_single_query(
             for c in checks
             if not c["accepted"]
             and c.get("causal_passed")
+            and c.get("identity_passed")
             and c["proposal"] is not None
             and c["overlap"] > 0
         ][: (6 if find_all else 4)]
@@ -1323,6 +1468,11 @@ def _search_single_query(
             presence = matches[0]["score"]
             hidden = matches[0]["hidden"]
             causal_drop = matches[0]["causal_drop"]
+        elif any(
+            c.get("causal_passed") and not c.get("identity_passed") for c in checks
+        ):
+            decision = "decoy_veto"
+            box = presence = hidden = causal_drop = None
         elif any(c.get("causal_passed") for c in checks):
             decision = "overlap_veto"
             box = presence = hidden = causal_drop = None
@@ -1360,6 +1510,8 @@ def _search_single_query(
         decision = "causal_verified"
     elif hits and winner is None:
         decision = "ambiguous_match"
+    elif any(c.get("causal_passed") and not c.get("identity_passed") for c in checks):
+        decision = "decoy_veto"
     elif any(c.get("causal_passed") for c in checks):
         decision = "overlap_veto"
     elif any(c["score"] > CAUSAL_MIN_SHOW for c in checks):
@@ -1376,6 +1528,15 @@ def _search_single_query(
             "presence": winner["score"] if winner is not None else None,
             "hidden": winner["hidden"] if winner is not None else None,
             "causal_drop": winner["causal_drop"] if winner is not None else None,
+            "identity_choice": (
+                winner.get("identity_choice") if winner is not None else None
+            ),
+            "identity_exact_prob": (
+                winner.get("identity_exact_prob") if winner is not None else None
+            ),
+            "identity_score": (
+                winner.get("identity_score") if winner is not None else None
+            ),
             "peak_visible": peak_visible,
             "waves": waves,
             "levels": levels,
@@ -1522,6 +1683,8 @@ def search_queries(
         status = "uncertain"
         if all(r["decision"] == "no_coarse_match" for _, _, r in cat_runs):
             decision = "no_coarse_match"
+        elif any(r["decision"] == "decoy_veto" for _, _, r in cat_runs):
+            decision = "decoy_veto"
         elif any(r["decision"] == "overlap_veto" for _, _, r in cat_runs):
             decision = "overlap_veto"
         elif any(r["decision"] == "causal_veto" for _, _, r in cat_runs):
