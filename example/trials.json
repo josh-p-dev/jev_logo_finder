@@ -1,0 +1,274 @@
+[
+  {
+    "mode": "auto",
+    "trial": 1,
+    "ms": 361.1,
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 46855,
+    "input_tokens": 955,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "screen",
+    "trial": 1,
+    "ms": 682.3,
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 185411,
+    "input_tokens": 3385,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "pure",
+    "trial": 1,
+    "ms": 1145.2,
+    "requests": 13,
+    "retries": 0,
+    "upload_bytes": 2172759,
+    "input_tokens": 31819,
+    "waves": 2,
+    "box": [
+      1173,
+      590,
+      24,
+      37
+    ],
+    "iou": 0.632
+  },
+  {
+    "mode": "hybrid",
+    "trial": 1,
+    "ms": 1716.4,
+    "requests": 4,
+    "retries": 0,
+    "upload_bytes": 320857,
+    "input_tokens": 5720,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "screen",
+    "trial": 2,
+    "ms": 1180.8,
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 185411,
+    "input_tokens": 3385,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "pure",
+    "trial": 2,
+    "ms": 2633.3,
+    "requests": 13,
+    "retries": 0,
+    "upload_bytes": 2139234,
+    "input_tokens": 31819,
+    "waves": 2,
+    "box": [
+      1174,
+      600,
+      20,
+      26
+    ],
+    "iou": 0.686
+  },
+  {
+    "mode": "hybrid",
+    "trial": 2,
+    "ms": 480.0,
+    "requests": 4,
+    "retries": 0,
+    "upload_bytes": 320857,
+    "input_tokens": 5720,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "auto",
+    "trial": 2,
+    "ms": 568.7,
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 46855,
+    "input_tokens": 955,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "pure",
+    "trial": 3,
+    "ms": 1021.9,
+    "requests": 13,
+    "retries": 0,
+    "upload_bytes": 2276612,
+    "input_tokens": 31819,
+    "waves": 2,
+    "box": [
+      1174,
+      593,
+      22,
+      28
+    ],
+    "iou": 0.546
+  },
+  {
+    "mode": "hybrid",
+    "trial": 3,
+    "ms": 468.0,
+    "requests": 4,
+    "retries": 0,
+    "upload_bytes": 320857,
+    "input_tokens": 5720,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "auto",
+    "trial": 3,
+    "ms": 421.9,
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 46855,
+    "input_tokens": 955,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "screen",
+    "trial": 3,
+    "ms": 734.1,
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 185411,
+    "input_tokens": 3385,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "hybrid",
+    "trial": 4,
+    "ms": 563.4,
+    "requests": 4,
+    "retries": 0,
+    "upload_bytes": 320857,
+    "input_tokens": 5720,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "auto",
+    "trial": 4,
+    "ms": 343.3,
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 46855,
+    "input_tokens": 955,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "screen",
+    "trial": 4,
+    "ms": 553.4,
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 185411,
+    "input_tokens": 3385,
+    "waves": 1,
+    "box": [
+      1176,
+      599,
+      21,
+      30
+    ],
+    "iou": 1.0
+  },
+  {
+    "mode": "pure",
+    "trial": 4,
+    "ms": 804.0,
+    "requests": 13,
+    "retries": 0,
+    "upload_bytes": 2142258,
+    "input_tokens": 31819,
+    "waves": 2,
+    "box": [
+      1173,
+      593,
+      24,
+      34
+    ],
+    "iou": 0.685
+  }
+]

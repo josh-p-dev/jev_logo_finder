@@ -7,12 +7,15 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from finder import crop, foreground, grid_of, read_image, tile
+from finder import foreground, grid_of, read_image, make_tiles
+from windows import ink_layers
 
 WHITE, MINT, MUTED = (248, 248, 248), (184, 255, 105), (186, 171, 166)
 
 
 def render(board, reference, result):
+    if not result.get("calls"):
+        raise ValueError("This view needs four recorded grids.")
     if result["status"] != "found" or list(board.shape[1::-1]) != result["size_wh"]:
         raise ValueError("Supply a successful live report and its original board.")
     page = np.full((1000, 1600, 3), (22, 17, 16), np.uint8)
@@ -67,10 +70,7 @@ def render(board, reference, result):
     label(976, 148, "PARALLEL REQUESTS", 15, MUTED)
     label(1552, 148, result["model"], 15, MUTED, True)
     ink, _ = foreground(board)
-    tiles = [
-        tile(np.rot90(crop(ink, c["box_xywh"]), -c.get("turns_ccw", 0)))
-        for c in result["candidates"]
-    ]
+    tiles = make_tiles([ink, *ink_layers(board)], result["candidates"])
     tiles.extend(np.zeros_like(tiles[0]) for _ in range(4 - len(tiles)))
     for i, call in enumerate(result["calls"]):
         x, y = 976 + 304 * (i % 2), 170 + 336 * (i // 2)

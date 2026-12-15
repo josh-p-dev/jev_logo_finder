@@ -1,9 +1,8 @@
 """Check coordinate decoding, parallel dispatch and abstention without HTTP."""
 
-import base64
 import unittest
 from threading import Barrier
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import cv2 as cv
 import numpy as np
@@ -40,10 +39,10 @@ class JevTests(unittest.TestCase):
             cv.circle(ink, (16 + 32 * i, 16), 10, 255, -1 if i == 2 else 2)
         candidates = [(1 - i / 10, (32 * i, 0, 32, 32)) for i in range(4)]
 
-        def answer(url, *, json, **kwargs):
+        def answer(state, questions, images):
             barrier.wait()
-            encoded = json["assets"][json["state"]["grid"]]["data_base64"]
-            grid = cv.imdecode(np.frombuffer(base64.b64decode(encoded), np.uint8), 0)
+            encoded = images[state["grid"]].data
+            grid = cv.imdecode(np.frombuffer(encoded, np.uint8), 0)
             # Inspect the actual PNG and choose the solid disk, ranked third.
             centers = grid[140::280, 140::280]
             self.assertEqual(np.count_nonzero(centers), 1)
@@ -56,11 +55,11 @@ class JevTests(unittest.TestCase):
                 pick=dict(choice=finder.SLOTS[i]),
                 present=dict(noul=0.9),
             )
-            return Mock(**{"json.return_value": {"answers": answers}})
+            return {"answers": answers}
 
-        with patch.object(finder.requests, "post", side_effect=answer):
-            tiles = finder.make_tiles(ink, candidates, [0] * 4)
-            calls = finder.judge("test", ink[:, 64:96], tiles)
+        with patch.object(finder.Jev, "ask", side_effect=answer):
+            tiles = finder.make_tiles([ink], [dict(box_xywh=b) for _, b in candidates])
+            calls = finder.judge(finder.Jev("test"), ink[:, 64:96], tiles)
         self.assertEqual(sorted(seen), list(range(4)))
         self.assertEqual(finder.decide(calls, 4), (2, [0, 0, 8, 0], 0.9))
 
@@ -74,6 +73,6 @@ class JevTests(unittest.TestCase):
     def test_blank_board_skips_network(self):
         blank = np.zeros((64, 64, 3), np.uint8)
         ref = cv.circle(blank.copy(), (32, 32), 15, (255, 255, 255), -1)
-        with patch.object(finder.requests, "post") as post:
+        with patch.object(finder.Jev, "ask") as post:
             self.assertEqual(finder.find(blank, ref, "test")["status"], "no_candidates")
             post.assert_not_called()

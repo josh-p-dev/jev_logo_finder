@@ -1,7 +1,6 @@
 """Find a reference symbol on a board of separate icons, then let Jev localize it."""
 
 import argparse
-import base64
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -12,8 +11,10 @@ import cv2 as cv
 import numpy as np
 import requests
 
-MODEL = "jev-1.14.0"
-ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+import pyramid
+from jev import MODEL, Jev, encode
+from windows import ink_layers, windows
+
 SLOTS = ("upper_left", "upper_right", "lower_left", "lower_right")
 
 
@@ -88,55 +89,41 @@ def tile(patch):
     return cv.normalize(fit(patch, 280, 28), None, 255, 0, cv.NORM_INF)
 
 
-def asset(pixels):
-    png = cv.imencode(".png", pixels, [cv.IMWRITE_PNG_COMPRESSION, 1])[1]
-    return dict(type="image", format="png", data_base64=base64.b64encode(png).decode())
-
-
 def grid_of(tiles, order):
     return np.block([[tiles[i] for i in row] for row in (order[:2], order[2:])])
 
 
-def request_jev(key, body):
-    headers = {"Authorization": f"Bearer {key}", "TypeSafe-Danger-Zone-Images": "true"}
-    response = requests.post(
-        ENDPOINT, headers=headers, json=body, timeout=(4, 12), allow_redirects=False
-    )
-    response.raise_for_status()
-    return response.json()
-
-
-def ask(key, target, tiles, order):
+def ask(client, target, tiles, order):
     start = perf_counter()
     grid = grid_of(tiles, order)
-    body = {
-        "model": MODEL,
-        "state": {"reference": "img-reference", "grid": "img-grid"},
-        "assets": {"img-reference": target, "img-grid": asset(grid)},
-        "questions": {
-            "locate": {
-                "type": "box",
-                "instructions": "Bound the single symbol in `grid` matching `reference`. Ignore blur.",
-            },
-            "pick": {
-                "type": "choice",
-                "instructions": "Which quadrant of `grid` contains the same symbol as `reference`? "
-                "Compare stroke layout and internal gaps. Ignore blur and brightness.",
-                "criteria": {s: s.replace("_", " ") + " quadrant" for s in SLOTS},
-            },
-            "present": {
-                "type": "noul",
-                "instructions": "Does any symbol in `grid` match `reference` exactly apart from image quality?",
-            },
+    questions = {
+        "locate": {
+            "type": "box",
+            "instructions": "Bound the single symbol in `grid` matching `reference`. Ignore blur.",
+        },
+        "pick": {
+            "type": "choice",
+            "instructions": "Which quadrant of `grid` contains the same symbol as `reference`? "
+            "Compare stroke layout and internal gaps. Ignore blur and brightness.",
+            "criteria": {s: s.replace("_", " ") + " quadrant" for s in SLOTS},
+        },
+        "present": {
+            "type": "noul",
+            "instructions": "Does any symbol in `grid` match `reference` exactly apart from image quality?",
         },
     }
-    data = request_jev(key, body)
+    data = client.ask(
+        {"reference": "img-reference", "grid": "img-grid"},
+        questions,
+        {"img-reference": target, "img-grid": encode(grid)},
+    )
     answers = data["answers"]
     b = answers["locate"]["box"]
     slot = int(b["left"] + b["right"] >= 1) + 2 * int(b["top"] + b["bottom"] >= 1)
+    valid = b["right"] > b["left"] and b["bottom"] > b["top"]
     return dict(
         order=order,
-        box_vote=order[slot],
+        box_vote=order[slot] if valid else None,
         choice_vote=order[SLOTS.index(answers["pick"]["choice"])],
         answers=answers,
         usage=data.get("usage"),
@@ -144,20 +131,24 @@ def ask(key, target, tiles, order):
     )
 
 
-def make_tiles(ink, candidates, turns):
+def make_tiles(layers, items):
     return [
-        tile(np.rot90(crop(ink, b), -k))
-        for (_, b), k in zip(candidates, turns, strict=True)
+        tile(
+            np.rot90(
+                crop(layers[c.get("layer", 0)], c["box_xywh"]), -c.get("turns_ccw", 0)
+            )
+        )
+        for c in items
     ]
 
 
-def verify_split(key, ref, tiles):
+def verify_split(client, ref, tiles):
     """Remove the grid and compare each finalist independently in one request."""
-    assets = {"img-target": asset(tile(ref))}
+    assets = {"img-target": encode(tile(ref))}
     questions = {}
     for i, image in enumerate(tiles):
-        name = f"img-option-{i}"
-        assets[name] = asset(image)
+        name = f"img-option-{i:02d}"
+        assets[name] = encode(image)
         questions[str(i)] = dict(
             type="noul",
             instructions=(
@@ -165,20 +156,12 @@ def verify_split(key, ref, tiles):
                 "Ignore blur, but reject mirrored, rotated, or relocated details."
             ),
         )
-    data = request_jev(
-        key,
-        dict(
-            model=MODEL,
-            state={"reference": "img-target"},
-            assets=assets,
-            questions=questions,
-        ),
-    )
+    data = client.ask({"reference": "img-target"}, questions, assets)
     return [data["answers"][str(i)]["noul"] for i in range(len(tiles))]
 
 
-def judge(key, ref, tiles):
-    target = asset(tile(ref))
+def judge(client, ref, tiles):
+    target = encode(tile(ref))
     tiles = tiles.copy()
     while len(tiles) < 4:
         tiles.append(np.zeros_like(tiles[0]))
@@ -186,7 +169,7 @@ def judge(key, ref, tiles):
     order = np.random.default_rng(0).permutation(4)
     orders = [np.roll(order, i).tolist() for i in range(4)]
     with ThreadPoolExecutor(4) as pool:
-        calls = list(pool.map(lambda p: ask(key, target, tiles, p), orders))
+        calls = list(pool.map(lambda p: ask(client, target, tiles, p), orders))
     return calls
 
 
@@ -201,54 +184,229 @@ def decide(calls, count):
     return winner, tally, presence
 
 
-def find(board, reference, key=None, *, quarter_turns=False):
-    start = perf_counter()
-    ink, ref, candidates, count = shortlist(
-        board, reference, quarter_turns=quarter_turns
-    )
+def proposals(board, ink, ref, candidates, limit, quarter_turns):
+    """Reserve space for both contours and spatially distinct window matches."""
+    items = []
+    if limit > 4:
+        dense = []
+        layers = [ink, *ink_layers(board)]
+        for channel, plane in enumerate(layers):
+            for k in range(4 if quarter_turns else 1):
+                for score, box in windows(plane, np.rot90(ref, k), limit=limit // 2):
+                    dense.append((score, box, k, channel))
+        for score, box, k, channel in sorted(dense, reverse=True):
+            if any(pyramid.iou(c["box_xywh"], box) > 0.5 for c in items):
+                continue
+            items.append(
+                dict(
+                    correlation=score,
+                    box_xywh=box,
+                    source="window",
+                    turns_ccw=k,
+                    layer=channel,
+                )
+            )
+            if len(items) >= limit // 2:
+                break
+    else:
+        layers = [ink]
+    if (
+        candidates
+        and items
+        and pyramid.iou(candidates[0][1], items[0]["box_xywh"]) > 0.5
+    ):
+        # A template window can shave off stroke ends. Keep the full outline
+        # when both retrieval methods independently chose the same region.
+        score, box = candidates[0]
+        items[0] = dict(
+            source="contour",
+            correlation=score,
+            box_xywh=box,
+            also_top_contour=True,
+            window_xywh=items[0]["box_xywh"],
+            turns_ccw=items[0]["turns_ccw"],
+            layer=0,
+        )
     turns = [0] * len(candidates)
     if quarter_turns and candidates:
-        patches = [crop(ink, b) for _, b in candidates]
-        turns = correlations(patches, ref, True).argmax(axis=1).tolist()
-    local_ms = round((perf_counter() - start) * 1000, 1)
-    result = dict(
-        size_wh=list(board.shape[1::-1]),
-        proposals=count,
-        candidates=[
-            dict(correlation=s, box_xywh=b, turns_ccw=k)
-            for (s, b), k in zip(candidates, turns)
-        ],
-        local_ms=local_ms,
-        mode="live" if key else "offline",
-    )
-    if not candidates:
-        result.update(status="no_candidates", box_xywh=None, search_ms=local_ms)
-        return result
-    if key:
-        tiles = make_tiles(ink, candidates, turns)
-        calls = judge(key, ref, tiles)
-        winner, tally, presence = decide(calls, len(candidates))
-        if presence > 0.5 and max(tally) < 2 * len(calls):
-            checks = verify_split(key, ref, tiles)
-            result["individual_presence"] = checks
-            confirmed = [i for i, p in enumerate(checks) if p > 0.5 and tally[i]]
-            winner = confirmed[0] if len(confirmed) == 1 else None
-        result.update(
-            model=MODEL,
-            calls=calls,
-            votes=tally,
-            presence=presence,
-            status="found" if winner is not None else "uncertain",
+        turns = (
+            correlations([crop(ink, b) for _, b in candidates], ref, True)
+            .argmax(axis=1)
+            .tolist()
         )
-    else:
-        winner = 0
-        result.update(status="proposal")
-    result["search_ms"] = round((perf_counter() - start) * 1000, 1)
-    result["box_xywh"] = candidates[winner][1] if winner is not None else None
+    for (score, box), k in zip(candidates, turns):
+        if len(items) >= limit:
+            break
+        if limit > 4 and any(pyramid.iou(c["box_xywh"], box) > 0.5 for c in items):
+            continue
+        items.append(
+            dict(
+                correlation=score, box_xywh=box, source="contour", turns_ccw=k, layer=0
+            )
+        )
+    return layers, items
+
+
+def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
+    start = perf_counter()
+    if adaptive:
+        screen = 12
+    ink, ref, candidates, count = shortlist(
+        board, reference, limit=screen, quarter_turns=quarter_turns
+    )
+    probe = []
+    probe_ms = 0
+    if adaptive and len(candidates) >= 2:
+        # The descriptors have unit length. Squared distance is 2 * (1 - NCC).
+        first, second = candidates[0][0], candidates[1][0]
+        if 1 - first < 0.5 * (1 - second):
+            _, pair = proposals(board, ink, ref, candidates[:2], 2, quarter_turns)
+            then = perf_counter()
+            scores = verify_split(client, ref, make_tiles([ink], pair))
+            probe_ms = (perf_counter() - then) * 1000
+            probe = [dict(**c, score=p) for c, p in zip(pair, scores)]
+            if scores[0] >= 0.75 and scores[1] <= 0.25:
+                return dict(
+                    mode="hybrid",
+                    decision="clear_pair",
+                    proposals=count,
+                    candidates=pair,
+                    screen=probe,
+                    local_ms=round((then - start) * 1000, 1),
+                    waves=1,
+                    status="found",
+                    presence=scores[0],
+                    box_xywh=pair[0]["box_xywh"],
+                )
+    layers, items = proposals(board, ink, ref, candidates, screen, quarter_turns)
+    result = dict(
+        mode="hybrid" if client else "offline",
+        proposals=count,
+        candidates=items,
+        local_ms=round((perf_counter() - start) * 1000 - probe_ms, 1),
+        waves=int(bool(probe)),
+        status="no_candidates",
+        box_xywh=None,
+    )
+    if probe:
+        result["initial_pair"] = probe
+    if not items:
+        return result
+    if not client:
+        result.update(status="proposal", box_xywh=candidates[0][1])
+        return result
+    tiles = make_tiles(layers, items)
+    prior = None
+    if screen > 4:
+        scores = verify_split(client, ref, tiles)
+        ranked = sorted(range(len(items)), key=lambda i: -scores[i])
+        top = scores[ranked[0]]
+        result.update(
+            screen=[dict(**c, score=p) for c, p in zip(items, scores)],
+            waves=result["waves"] + 1,
+            presence=top,
+            status="uncertain",
+        )
+        # Spend the extra round trip only if the independent checks are ambiguous.
+        if top < 0.25:
+            if count >= screen and len(items) == screen:
+                result["decision"] = "no_screen_support"
+            return result
+        if (
+            items[0].get("also_top_contour")
+            and scores[0] > 0.5
+            and top - scores[0] < 0.25
+        ):
+            result.update(
+                status="found",
+                box_xywh=items[0]["box_xywh"],
+                presence=scores[0],
+                decision="two_retrievers_and_jev",
+            )
+            return result
+        if top >= 0.75 and all(scores[i] <= 0.25 for i in ranked[1:]):
+            result.update(
+                status="found",
+                box_xywh=items[ranked[0]]["box_xywh"],
+                decision="isolated_match",
+            )
+            return result
+        selected = ranked[:4]
+        tiles = [tiles[i] for i in selected]
+        prior = [scores[i] for i in selected]
+        result["candidates"] = [items[i] for i in selected]
+    calls = judge(client, ref, tiles)
+    result["waves"] += 1
+    winner, tally, presence = decide(calls, len(tiles))
+    if presence > 0.5 and max(tally) < 2 * len(calls):
+        checks = prior if prior is not None else verify_split(client, ref, tiles)
+        result["waves"] += int(prior is None)
+        result["individual_presence"] = checks
+        confirmed = [i for i, p in enumerate(checks) if p > 0.5 and tally[i]]
+        winner = confirmed[0] if len(confirmed) == 1 else None
+    result.update(
+        calls=calls,
+        votes=tally,
+        presence=presence,
+        status="found" if winner is not None else "uncertain",
+    )
     if winner is not None:
+        result["box_xywh"] = result["candidates"][winner]["box_xywh"]
+    return result
+
+
+def find(board, reference, key=None, *, mode="hybrid", screen=4, quarter_turns=False):
+    if mode not in ("hybrid", "auto", "pure") or not 4 <= screen <= 16:
+        raise ValueError("Choose hybrid, pure or auto with screen size 4 through 16")
+    if not key and (mode != "hybrid" or screen != 4):
+        raise ValueError("Offline mode supports only the default local shortlist")
+    if mode == "pure" and (screen != 4 or quarter_turns):
+        raise ValueError("Pure mode has no local screen or template rotation")
+    start = perf_counter()
+    client = Jev(key) if key else None
+    if mode == "pure":
+        result = pyramid.search(client, board, reference)
+    else:
+        result = hybrid(
+            board,
+            reference,
+            client,
+            screen,
+            quarter_turns,
+            adaptive=mode == "auto" and screen == 4,
+        )
+        if (
+            mode == "auto"
+            and not result["box_xywh"]
+            and result.get("decision") != "no_screen_support"
+        ):
+            first = result
+            result = pyramid.search(client, board, reference)
+            result["fallback_from"] = first
+            result["waves"] += first["waves"]
+    if client:
+        result.update(
+            model=MODEL, metrics=dict(**client.metrics(), waves=result.pop("waves"))
+        )
+    result.update(
+        requested_mode=mode,
+        size_wh=list(board.shape[1::-1]),
+        search_ms=round((perf_counter() - start) * 1000, 1),
+    )
+    if result["box_xywh"] is not None:
         x, y, w, h = result["box_xywh"]
         result["center_xy"] = [x + w // 2, y + h // 2]
     return result
+
+
+def read_key(path):
+    value = (
+        os.getenv("TYPESAFE_API_KEY")
+        or Path(path).read_text(encoding="utf-8-sig").strip()
+    )
+    if not value:
+        raise ValueError("Missing TypeSafe key. Use --offline for local proposals.")
+    return value
 
 
 def save_result(out, board, result):
@@ -288,6 +446,19 @@ def main():
     parser.add_argument("board", type=Path)
     parser.add_argument("reference", type=Path)
     parser.add_argument(
+        "--mode",
+        choices=("hybrid", "pure", "auto"),
+        default="hybrid",
+        help="Local proposals, Jev-only search, or Jev-only fallback after abstention",
+    )
+    parser.add_argument(
+        "--screen",
+        type=int,
+        default=4,
+        metavar="K",
+        help="5 to 16 enables a batched candidate screen and dense window search",
+    )
+    parser.add_argument(
         "--quarter-turns",
         action="store_true",
         help="Allow 90, 180 and 270 degree rotations of the reference",
@@ -299,22 +470,33 @@ def main():
     parser.add_argument("--key-file", type=Path, default=Path("typesafeAPI_key.txt"))
     args = parser.parse_args()
     try:
-        key = None
-        if not args.offline:
-            key = (
-                os.getenv("TYPESAFE_API_KEY")
-                or args.key_file.read_text(encoding="utf-8-sig").strip()
-            )
-            if not key or len(key.split()) != 1:
-                parser.error("Expected a TypeSafe key. Use --offline to skip Jev.")
+        key = None if args.offline else read_key(args.key_file)
         board = read_image(args.board)
         result = find(
-            board, read_image(args.reference), key, quarter_turns=args.quarter_turns
+            board,
+            read_image(args.reference),
+            key,
+            quarter_turns=args.quarter_turns,
+            mode=args.mode,
+            screen=args.screen,
         )
         save_result(args.out, board, result)
         print(
             json.dumps(
-                {k: v for k, v in result.items() if k not in ("candidates", "calls")}
+                {
+                    k: v
+                    for k, v in result.items()
+                    if k
+                    not in (
+                        "candidates",
+                        "calls",
+                        "levels",
+                        "regions",
+                        "checks",
+                        "fallback_from",
+                        "screen",
+                    )
+                }
             )
         )
     except (ValueError, OSError, requests.RequestException) as error:

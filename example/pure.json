@@ -1,0 +1,382 @@
+{
+  "mode": "pure",
+  "status": "found",
+  "box_xywh": [
+    1174,
+    600,
+    20,
+    26
+  ],
+  "presence": 0.85,
+  "levels": [],
+  "regions": [
+    {
+      "box_xywh": [
+        0,
+        0,
+        515,
+        377
+      ],
+      "score": 0.38,
+      "confidence": 0.23,
+      "proposal": [
+        10,
+        268,
+        47,
+        52
+      ]
+    },
+    {
+      "box_xywh": [
+        385,
+        0,
+        515,
+        377
+      ],
+      "score": 0.31,
+      "confidence": 0.29,
+      "proposal": [
+        447,
+        256,
+        46,
+        31
+      ]
+    },
+    {
+      "box_xywh": [
+        771,
+        0,
+        515,
+        377
+      ],
+      "score": 0.34,
+      "confidence": 0.31,
+      "proposal": [
+        833,
+        196,
+        46,
+        42
+      ]
+    },
+    {
+      "box_xywh": [
+        1156,
+        0,
+        515,
+        377
+      ],
+      "score": 0.46,
+      "confidence": 0.15,
+      "proposal": [
+        1202,
+        192,
+        31,
+        23
+      ]
+    },
+    {
+      "box_xywh": [
+        0,
+        282,
+        515,
+        377
+      ],
+      "score": 0.41,
+      "confidence": 0.04,
+      "proposal": [
+        335,
+        301,
+        51,
+        279
+      ]
+    },
+    {
+      "box_xywh": [
+        385,
+        282,
+        515,
+        377
+      ],
+      "score": 0.3,
+      "confidence": 0.11,
+      "proposal": [
+        776,
+        365,
+        57,
+        38
+      ]
+    },
+    {
+      "box_xywh": [
+        771,
+        282,
+        515,
+        377
+      ],
+      "score": 0.64,
+      "confidence": 0.3,
+      "proposal": [
+        1168,
+        602,
+        20,
+        27
+      ]
+    },
+    {
+      "box_xywh": [
+        1156,
+        282,
+        515,
+        377
+      ],
+      "score": 0.6,
+      "confidence": 0.76,
+      "proposal": [
+        1177,
+        591,
+        20,
+        30
+      ]
+    },
+    {
+      "box_xywh": [
+        0,
+        564,
+        515,
+        377
+      ],
+      "score": 0.25,
+      "confidence": 0.04,
+      "proposal": [
+        103,
+        639,
+        21,
+        42
+      ]
+    },
+    {
+      "box_xywh": [
+        385,
+        564,
+        515,
+        377
+      ],
+      "score": 0.4,
+      "confidence": 0.31,
+      "proposal": [
+        797,
+        605,
+        46,
+        68
+      ]
+    },
+    {
+      "box_xywh": [
+        771,
+        564,
+        515,
+        377
+      ],
+      "score": 0.61,
+      "confidence": 0.62,
+      "proposal": [
+        1173,
+        594,
+        31,
+        27
+      ]
+    },
+    {
+      "box_xywh": [
+        1156,
+        564,
+        515,
+        377
+      ],
+      "score": 0.63,
+      "confidence": 0.82,
+      "proposal": [
+        1171,
+        594,
+        21,
+        27
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "box_xywh": [
+        1160,
+        584,
+        49,
+        49
+      ],
+      "coarse": [
+        1173,
+        594,
+        23,
+        28
+      ],
+      "support": 4,
+      "proposal": [
+        1176,
+        606,
+        17,
+        25
+      ],
+      "score": 0.85,
+      "hidden": 0.04,
+      "overlap": 0.34127979924717694,
+      "accepted": true,
+      "estimate": [
+        1174,
+        600,
+        20,
+        26
+      ]
+    },
+    {
+      "box_xywh": [
+        760,
+        580,
+        119,
+        119
+      ],
+      "coarse": [
+        797,
+        605,
+        46,
+        68
+      ],
+      "support": 1,
+      "proposal": [
+        842,
+        584,
+        32,
+        47
+      ],
+      "score": 0.1,
+      "hidden": 0.19,
+      "overlap": 0.005644811115935736,
+      "accepted": false
+    },
+    {
+      "box_xywh": [
+        816,
+        177,
+        80,
+        80
+      ],
+      "coarse": [
+        833,
+        196,
+        46,
+        42
+      ],
+      "support": 1,
+      "proposal": [
+        858,
+        219,
+        18,
+        16
+      ],
+      "score": 0.08,
+      "hidden": 0.03,
+      "overlap": 0.14906832298136646,
+      "accepted": false
+    },
+    {
+      "box_xywh": [
+        430,
+        232,
+        80,
+        80
+      ],
+      "coarse": [
+        447,
+        256,
+        46,
+        31
+      ],
+      "support": 1,
+      "proposal": [
+        458,
+        266,
+        23,
+        19
+      ],
+      "score": 0.1,
+      "hidden": 0.06,
+      "overlap": 0.3064516129032258,
+      "accepted": false
+    },
+    {
+      "box_xywh": [
+        0,
+        248,
+        91,
+        91
+      ],
+      "coarse": [
+        10,
+        268,
+        47,
+        52
+      ],
+      "support": 1,
+      "proposal": [
+        5,
+        295,
+        19,
+        20
+      ],
+      "score": 0.07,
+      "hidden": 0.04,
+      "overlap": 0.11006289308176101,
+      "accepted": false
+    },
+    {
+      "box_xywh": [
+        1190,
+        176,
+        54,
+        54
+      ],
+      "coarse": [
+        1202,
+        192,
+        31,
+        23
+      ],
+      "support": 1,
+      "proposal": [
+        1209,
+        200,
+        17,
+        28
+      ],
+      "score": 0.16,
+      "hidden": 0.1,
+      "overlap": 0.27301927194860814,
+      "accepted": false
+    }
+  ],
+  "model": "jev-1.14.0",
+  "metrics": {
+    "requests": 13,
+    "retries": 0,
+    "upload_bytes": 2139234,
+    "input_tokens": 31819,
+    "waves": 2
+  },
+  "requested_mode": "pure",
+  "size_wh": [
+    1671,
+    941
+  ],
+  "search_ms": 2633.3,
+  "center_xy": [
+    1184,
+    613
+  ]
+}
