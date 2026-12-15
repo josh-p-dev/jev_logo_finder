@@ -15,6 +15,13 @@ SUITES = ROOT / "benchmarks"
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_replay_rejects_aggregate_and_tolerates_null_fields(self):
+        with self.assertRaises(ValueError):
+            replay.evidence([])
+        data = replay.evidence({"box_xywh": None, "metrics": None, "calls": None})
+        self.assertEqual(data["calls"], [])
+        self.assertIsNone(data["metrics"]["requests"])
+
     def test_stale_replay_removed_only_if_unchanged(self):
         report = {"box_xywh": None}
         with TemporaryDirectory() as temp:

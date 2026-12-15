@@ -25,6 +25,8 @@ def picture(path, size=None):
 
 def evidence(result):
     """Export only the geometry and measurements used in the replay."""
+    if not isinstance(result, dict) or "box_xywh" not in result:
+        raise ValueError("Choose one search result JSON, such as example/auto.json")
     fields = (
         "size_wh",
         "mode",
@@ -42,7 +44,7 @@ def evidence(result):
         "individual_presence",
     )
     data = {k: result.get(k) for k in fields}
-    first = result.get("fallback_from", result)
+    first = result.get("fallback_from") or result
     data["fallback"] = first is not result
     for key in ("local_ms", "proposals", "votes", "individual_presence"):
         data[key] = first.get(key)
@@ -63,16 +65,16 @@ def evidence(result):
                     "estimate",
                 )
             }
-            for row in source.get(group, [])
+            for row in source.get(group) or []
         ]
-    metrics = result.get("metrics", {})
+    metrics = result.get("metrics") or {}
     data["metrics"] = {
         k: metrics.get(k)
         for k in ("requests", "input_tokens", "upload_bytes", "waves", "cost_usd")
     }
     if data["metrics"]["waves"] is None:
         data["metrics"]["waves"] = result.get("waves")
-    calls = first.get("calls", [])
+    calls = first.get("calls") or []
     data["calls"] = [
         {
             "order": row["order"],
@@ -99,8 +101,8 @@ def evidence(result):
 
 
 def render(board, reference, report):
-    source, dims = picture(board, report.get("size_wh"))
     data = evidence(report)
+    source, dims = picture(board, data["size_wh"])
     data["size_wh"] = dims
     payload = json.dumps(data, ensure_ascii=True, allow_nan=False).replace(
         "<", "\\u003c"

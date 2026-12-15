@@ -370,13 +370,17 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
     return result
 
 
-def find(board, reference, key=None, *, mode="hybrid", screen=4, quarter_turns=False):
+def validate_options(mode, screen, quarter_turns, *, offline):
     if mode not in ("hybrid", "auto", "pure") or not 4 <= screen <= 16:
         raise ValueError("Choose hybrid, pure or auto with screen size 4 through 16")
-    if not key and (mode != "hybrid" or screen != 4):
+    if offline and (mode != "hybrid" or screen != 4):
         raise ValueError("Offline mode supports only the default local shortlist")
     if mode == "pure" and (screen != 4 or quarter_turns):
         raise ValueError("Pure mode has no local screen or template rotation")
+
+
+def find(board, reference, key=None, *, mode="hybrid", screen=4, quarter_turns=False):
+    validate_options(mode, screen, quarter_turns, offline=not key)
     start = perf_counter()
     client = Jev(key) if key else None
     if mode == "pure":
@@ -504,6 +508,9 @@ def main():
     parser.add_argument("--key-file", type=Path, default=Path("typesafeAPI_key.txt"))
     args = parser.parse_args()
     try:
+        validate_options(
+            args.mode, args.screen, args.quarter_turns, offline=args.offline
+        )
         key = None if args.offline else read_key(args.key_file)
         board = read_image(args.board)
         result = find(

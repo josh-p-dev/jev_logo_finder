@@ -9,12 +9,13 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from finder import find, read_image
+from finder import find, read_image, validate_options
 from pyramid import iou
 
 
 def inputs(root, cases):
     """Preflight every path and optional digest before the first paid request."""
+    root = root.resolve(strict=True)
     if not isinstance(cases, list) or not cases:
         raise ValueError("Expected a nonempty JSON list")
     pairs = []
@@ -26,13 +27,18 @@ def inputs(root, cases):
             if relative.anchor or ".." in relative.parts:
                 raise ValueError("Image paths must stay under the manifest directory")
             path = (root / relative).resolve(strict=True)
-            if not path.is_relative_to(root) or path.suffix.lower() not in {
-                ".png",
-                ".jpg",
-                ".jpeg",
-                ".webp",
-                ".bmp",
-            }:
+            if (
+                not path.is_relative_to(root)
+                or not path.is_file()
+                or path.suffix.lower()
+                not in {
+                    ".png",
+                    ".jpg",
+                    ".jpeg",
+                    ".webp",
+                    ".bmp",
+                }
+            ):
                 raise ValueError("Expected a local image under the manifest directory")
             digest = sha256(path.read_bytes()).hexdigest()
             if case.get(name + "_sha256", digest) != digest:
@@ -57,6 +63,8 @@ def inputs(root, cases):
 
 def summarize(cases, reports):
     """Score completed reports in manifest order, without invoking the solver."""
+    if not cases:
+        raise ValueError("Expected at least one evaluation case")
     rows = []
     for index, (case, result) in enumerate(zip(cases, reports, strict=True)):
         target, box = case["target_bbox"], result["box_xywh"]
@@ -71,7 +79,9 @@ def summarize(cases, reports):
 
     def total(field):
         counts = [
-            r.get("metrics", {}).get(field, 0 if r.get("mode") == "offline" else None)
+            (r.get("metrics") or {}).get(
+                field, 0 if r.get("mode") == "offline" else None
+            )
             for r in reports
         ]
         return None if None in counts else sum(counts)
@@ -113,8 +123,12 @@ def main():
     )
     parser.add_argument("--key-file", type=Path, default=Path("typesafeAPI_key.txt"))
     args = parser.parse_args()
-    if not args.live and (args.mode != "hybrid" or args.screen != 4):
-        parser.error("Offline evaluations support only hybrid proposals")
+    try:
+        validate_options(
+            args.mode, args.screen, args.quarter_turns, offline=not args.live
+        )
+    except ValueError as error:
+        parser.error(str(error))
     raw = args.manifest.read_bytes()
     cases = json.loads(raw)
     pairs = inputs(args.manifest.resolve().parent, cases)
@@ -147,7 +161,7 @@ def main():
         row.update(
             box_xywh=report["box_xywh"],
             search_ms=report["search_ms"],
-            **report.get("metrics", {}),
+            **(report.get("metrics") or {}),
         )
     summary.update(options, live=args.live, manifest_sha256=sha256(raw).hexdigest())
     (args.out / "summary.json").write_text(

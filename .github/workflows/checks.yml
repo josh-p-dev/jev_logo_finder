@@ -31,4 +31,8 @@ jobs:
       - run: python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --offline --replay
       - run: python benchmarks/loops.py
       - run: python benchmarks/letters.py
+      - name: Check regenerated manifests
+        run: |
+          cmp benchmarks/letters.json results/letters/manifest.json
+          cmp benchmarks/loops.json results/loops/manifest.json
       - run: python benchmark.py results/letters/manifest.json

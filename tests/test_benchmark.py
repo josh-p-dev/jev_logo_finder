@@ -12,6 +12,15 @@ import benchmark
 
 
 class ScoringTests(unittest.TestCase):
+    def test_empty_cases_and_missing_metrics(self):
+        with self.assertRaises(ValueError):
+            benchmark.summarize([], [])
+        result = benchmark.summarize(
+            [{"target_bbox": None}],
+            [{"box_xywh": None, "search_ms": 1, "metrics": None}],
+        )
+        self.assertIsNone(result["requests"])
+
     def test_iou_boundary_and_all_five_outcomes(self):
         target = [0, 0, 10, 10]
         cases = [{"target_bbox": t} for t in [target] * 3 + [None, None]]
@@ -94,6 +103,37 @@ class ManifestTests(unittest.TestCase):
         for bad in ["../board.png", str(self.root / "board.png"), "manifest.json"]:
             with self.subTest(path=bad), self.assertRaises(ValueError):
                 benchmark.inputs(self.root, [self.case | {"board": bad}])
+
+    def test_relative_root_and_image_directory(self):
+        cases = [
+            {
+                "board": "HZicDELakAAsa1W.jpg",
+                "reference": "typesafeLogo.png",
+                "target_bbox": None,
+            }
+        ]
+        pairs = benchmark.inputs(Path("assets"), cases)
+        self.assertEqual(pairs[0][0], Path("assets/HZicDELakAAsa1W.jpg").resolve())
+        (self.root / "folder.png").mkdir()
+        with self.assertRaises(ValueError):
+            benchmark.inputs(self.root, [self.case | {"board": "folder.png"}])
+
+    def test_bad_live_flags_are_rejected_before_loading_inputs(self):
+        for flags in [
+            ["--screen", "17"],
+            ["--mode", "pure", "--quarter-turns"],
+            ["--mode", "pure", "--screen", "12"],
+        ]:
+            with (
+                patch("sys.argv", self.argv + ["--live", *flags]),
+                patch("sys.stderr", new_callable=StringIO),
+                patch("benchmark.inputs") as load,
+                patch("finder.read_key") as key,
+                self.assertRaises(SystemExit),
+            ):
+                benchmark.main()
+            key.assert_not_called()
+            load.assert_not_called()
 
     def test_late_checksum_error_stops_before_first_live_call(self):
         cases = [self.case, self.case | {"reference_sha256": "0" * 64}]
