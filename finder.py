@@ -29,9 +29,18 @@ from fast_cv import (
 )
 from imaging import read_image
 from jev import MODEL, Jev, encode
+from pyramid import parse_find_queries
 
 SLOTS = ("upper_left", "upper_right", "lower_left", "lower_right")
 COMPRESS_MODES = ("none", "auto", "zstd", "gzip")
+CATEGORY_PALETTE_BGR = (
+    (255, 240, 0),    # #00F0FF cyan
+    (138, 30, 255),   # #FF1E8A hot pink
+    (0, 255, 204),    # #CCFF00 acid lime
+    (0, 184, 255),    # #FFB800 amber
+    (255, 102, 179),  # #B366FF violet
+    (91, 94, 255),    # #FF5E5B coral
+)
 
 __all__ = [
     "COMPRESS_MODES",
@@ -51,6 +60,7 @@ __all__ = [
     "judge",
     "main",
     "make_tiles",
+    "parse_find_queries",
     "patches_for",
     "proposals",
     "read_image",
@@ -320,13 +330,15 @@ def validate_options(
     if find_all and find_query is None:
         raise ValueError("--all requires --find '<target description>'")
     if find_query is not None:
+        parsed_queries = parse_find_queries(find_query)
         if (
             not isinstance(find_query, str)
-            or not find_query.strip()
-            or len(find_query) > 256
+            or not parsed_queries
+            or len(parsed_queries) > pyramid.MAX_BATCH_CATEGORIES
+            or any(len(q) > 256 for q in parsed_queries)
         ):
             raise ValueError(
-                "--find requires a target description of 1 to 256 characters"
+                "--find requires 1 to 12 comma-separated target descriptions of 1 to 256 characters each"
             )
         if has_reference:
             raise ValueError(
@@ -525,14 +537,26 @@ def save_result(out, board, result, *, html=None):
     cx, cy = result["center_xy"]
     marked = board.copy()
     matches = result.get("matches")
-    if isinstance(matches, list) and len(matches) > 1:
+    categories = result.get("categories")
+    is_multi_cat = isinstance(categories, list) and len(categories) >= 2
+    if isinstance(matches, list) and (len(matches) > 1 or is_multi_cat):
         bh, bw = marked.shape[:2]
         for idx, match in enumerate(matches, start=1):
             mx, my, mw, mh = match["box_xywh"]
+            cat_idx = int(match.get("category_index") or 0)
+            color = (
+                CATEGORY_PALETTE_BGR[cat_idx % len(CATEGORY_PALETTE_BGR)]
+                if is_multi_cat
+                else (0, 255, 210)
+            )
             x1, y1 = min(bw - 1, mx + mw), min(bh - 1, my + mh)
             cv.rectangle(marked, (mx, my), (x1, y1), (0, 0, 0), 5, cv.LINE_AA)
-            cv.rectangle(marked, (mx, my), (x1, y1), (0, 255, 210), 2, cv.LINE_AA)
-            label = f"#{idx}"
+            cv.rectangle(marked, (mx, my), (x1, y1), color, 2, cv.LINE_AA)
+            if is_multi_cat:
+                cat_rank = int(match.get("category_rank") or idx)
+                label = f"C{cat_idx + 1} #{cat_rank}"
+            else:
+                label = f"#{idx}"
             (tw, th), baseline = cv.getTextSize(
                 label, cv.FONT_HERSHEY_SIMPLEX, 0.55, 2
             )
@@ -551,10 +575,50 @@ def save_result(out, board, result, *, html=None):
                 (lx + 2, ly - 1),
                 cv.FONT_HERSHEY_SIMPLEX,
                 0.55,
-                (191, 239, 121),
+                color if is_multi_cat else (191, 239, 121),
                 2,
                 cv.LINE_AA,
             )
+        if is_multi_cat:
+            lines = []
+            max_tw = 0
+            for cat in categories:
+                ci = int(cat.get("index", len(lines)))
+                q_txt = str(cat.get("query", ""))
+                short_q = q_txt if len(q_txt) <= 28 else q_txt[:25] + "..."
+                text = f"C{ci + 1} {short_q}: {int(cat.get('count', 0))}"
+                (ltw, _), _ = cv.getTextSize(text, cv.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+                max_tw = max(max_tw, ltw)
+                lines.append((ci, text))
+            pad_y, row_h = 8, 22
+            box_w = min(bw - 16, max_tw + 38)
+            box_h = min(bh - 16, pad_y * 2 + row_h * len(lines))
+            overlay = marked.copy()
+            cv.rectangle(overlay, (8, 8), (8 + box_w, 8 + box_h), (14, 18, 19), -1)
+            cv.addWeighted(overlay, 0.82, marked, 0.18, 0, marked)
+            cv.rectangle(marked, (8, 8), (8 + box_w, 8 + box_h), (70, 84, 84), 1)
+            for row_i, (ci, text) in enumerate(lines):
+                cy_row = 8 + pad_y + row_i * row_h + 14
+                if cy_row > bh - 8:
+                    break
+                swatch = CATEGORY_PALETTE_BGR[ci % len(CATEGORY_PALETTE_BGR)]
+                cv.rectangle(
+                    marked,
+                    (16, cy_row - 10),
+                    (26, cy_row),
+                    swatch,
+                    -1,
+                )
+                cv.putText(
+                    marked,
+                    text,
+                    (34, cy_row),
+                    cv.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    (244, 242, 232),
+                    1,
+                    cv.LINE_AA,
+                )
     else:
         radius = max(1, int(np.hypot(w, h) * 0.7))
         for color, thickness in [((0, 0, 0), 6), ((0, 255, 210), 3)]:
@@ -582,8 +646,8 @@ def build_parser():
         "--find",
         dest="find_query",
         help=(
-            "Reference-free plain-English target description (no target image required), "
-            "e.g. 'Waldo in a red-and-white striped shirt'"
+            "Reference-free plain-English target description (or comma-separated categories "
+            "for batched multi-category search), e.g. 'octopus, people wearing red and white stripes'"
         ),
     )
     parser.add_argument(

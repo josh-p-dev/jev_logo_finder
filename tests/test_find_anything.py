@@ -1367,6 +1367,407 @@ class FindAnythingTests(unittest.TestCase):
             self.assertEqual(data["match_count"], 3)
             self.assertEqual(len(data["matches"]), 3)
 
+    def test_parse_find_queries_trims_drops_empties_and_deduplicates_case_insensitively(
+        self,
+    ):
+        self.assertEqual(
+            finder.parse_find_queries(" robot , octopus, ROBOT, , robots with stripes "),
+            ["robot", "octopus", "robots with stripes"],
+        )
+        # Oxford-comma descriptive sentences stay one single query (never split 'and mustache').
+        prose = "Odlaw in a yellow-and-black striped shirt, yellow-and-black bobble hat, dark round glasses, and mustache"
+        self.assertEqual(finder.parse_find_queries(prose), [prose])
+        self.assertEqual(
+            finder.parse_find_queries("a dog, wearing a blue collar, sitting on grass"),
+            ["a dog, wearing a blue collar, sitting on grass"],
+        )
+        self.assertEqual(finder.parse_find_queries(" , , "), [])
+        for bad_query in (" , , ", ",".join(f"cat{i}" for i in range(13))):
+            with self.subTest(bad_query=bad_query), self.assertRaises(ValueError):
+                finder.find(self.scene[:120, :120], None, "mock-key", find_query=bad_query)
+        self.ask.assert_not_called()
+
+    def test_multi_category_comma_batch_counts_mixed_present_and_absent_and_emits_events(
+        self,
+    ):
+        scene = np.full((280, 280, 3), (45, 52, 60), dtype=np.uint8)
+        striped_boxes = [[24, 28, 26, 36], [190, 178, 26, 36]]
+        green_box = [120, 44, 30, 30]
+        for box in striped_boxes:
+            _draw_striped_figure(scene, box)
+        gx, gy, gw, gh = green_box
+        scene[gy : gy + gh, gx : gx + gw] = (30, 235, 30)
+
+        def _detect_green(pixels):
+            b, g, r = cv.split(pixels)
+            mask = ((g > 190) & (r < 80) & (b < 80)).astype(np.uint8)
+            nz = cv.findNonZero(mask)
+            if nz is None:
+                return []
+            x, y, w, h = cv.boundingRect(nz)
+            if w < 6 or h < 6:
+                return []
+            ph, pw = pixels.shape[:2]
+            return [_norm_box(x / pw, y / ph, (x + w) / pw, (y + h) / ph)]
+
+        def mock_batch_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            target = state["target"]
+
+            def detect_for(pixels):
+                if target == "striped figure":
+                    return _find_all_red_striped_targets(pixels)
+                if target == "green cube":
+                    return _detect_green(pixels)
+                return []
+
+            if "tile" in state:
+                pixels = cv.imdecode(
+                    np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+                )
+                found = detect_for(pixels)
+                multi = (
+                    "several"
+                    if len(found) >= 2
+                    else ("one" if len(found) == 1 else "none")
+                )
+                return {
+                    "answers": {
+                        "present": {"noul": 0.90 if found else 0.04},
+                        "locate": {
+                            "box": found[0] if found else _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.9 if found else 0.1,
+                        },
+                        "multi": {"choice": multi},
+                    }
+                }
+            answers = {}
+            for qid, q in questions.items():
+                if qid.startswith("present"):
+                    tag = q["instructions"]["crop"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    answers[qid] = {"noul": 0.89 if detect_for(pixels) else 0.05}
+                elif qid.startswith("box"):
+                    inst = q["instructions"]
+                    tag = inst.get("crop") or inst.get("closeup")
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    h, w = pixels.shape[:2]
+                    sub = pixels[h // 5 : 4 * h // 5, w // 5 : 4 * w // 5]
+                    if target == "striped figure":
+                        inner = _find_red_striped_target(sub)
+                        found = [inner] if inner is not None else []
+                    else:
+                        found = detect_for(sub)
+                    if found:
+                        b0 = found[0]
+                        best = _norm_box(
+                            0.2 + 0.6 * b0["left"],
+                            0.2 + 0.6 * b0["top"],
+                            0.2 + 0.6 * b0["right"],
+                            0.2 + 0.6 * b0["bottom"],
+                        )
+                    else:
+                        best = _norm_box(0.4, 0.4, 0.6, 0.6)
+                    answers[qid] = {"box": best, "confidence": 0.91}
+                elif qid.startswith(("show", "hide")):
+                    tag = q["instructions"]["closeup"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    h, w = pixels.shape[:2]
+                    center = pixels[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
+                    hit = (
+                        _find_red_striped_target(center) is not None
+                        if target == "striped figure"
+                        else bool(detect_for(center))
+                    )
+                    answers[qid] = {"noul": 0.91 if hit else 0.05}
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_batch_jev
+        events = []
+        result = finder.find_anything(
+            scene,
+            "striped figure, green cube, purple elephant",
+            "mock-key",
+            on_event=events.append,
+        )
+        self.assertEqual(result["status"], "found")
+        self.assertEqual(result["decision"], "causal_verified_batch")
+        self.assertTrue(result["find_all"])
+        self.assertEqual(
+            result["category_counts"],
+            {"striped figure": 2, "green cube": 1, "purple elephant": 0},
+        )
+        self.assertEqual(result["total_count"], 3)
+        self.assertEqual(result["match_count"], 3)
+        self.assertEqual(len(result["matches"]), 3)
+        self.assertEqual(len(result["categories"]), 3)
+        self.assertEqual(result["categories"][2]["status"], "uncertain")
+        self.assertEqual(result["categories"][2]["count"], 0)
+        self.assertEqual(result["categories"][2]["matches"], [])
+        self.assertIsNotNone(result["hidden"])
+        for m in result["matches"]:
+            self.assertIn("category", m)
+            self.assertIn("category_index", m)
+            self.assertIn("category_rank", m)
+            self.assertIn("hidden", m)
+
+        # Verify category-tagged live event stream.
+        json.dumps(events)
+        self.assertEqual(events[0]["type"], "init")
+        self.assertEqual(events[0]["mode"], "find_batch")
+        self.assertEqual(events[0]["total_categories"], 3)
+        self.assertEqual(events[-1]["type"], "complete")
+        self.assertEqual(events[-1]["total_count"], 3)
+        self.assertEqual(
+            len([e for e in events if e["type"] == "category_start"]), 3
+        )
+        self.assertEqual(len([e for e in events if e["type"] == "category_done"]), 3)
+        wave_evs = [
+            e
+            for e in events
+            if e["type"]
+            in ("locate_tile", "ior_mask", "refine_candidate", "causal_check")
+        ]
+        self.assertTrue(wave_evs)
+        self.assertTrue(all("category" in e and "category_index" in e for e in wave_evs))
+
+        findings = []
+        hygiene._validate_run_dict(result, "example/toys_batch.json", findings)
+        self.assertEqual(findings, [])
+
+    def test_multi_category_all_absent_returns_uncertain_and_zero_counts(self):
+        self.ask.side_effect = lambda s, q, a: {
+            "answers": {
+                "present": {"noul": 0.04},
+                "locate": {"box": _norm_box(0.2, 0.2, 0.3, 0.3), "confidence": 0.1},
+                "multi": {"choice": "none"},
+            }
+        }
+        res = finder.find_anything(
+            self.scene[:280, :280], "purple elephant, flying teapot", "mock-key"
+        )
+        self.assertEqual(res["status"], "uncertain")
+        self.assertEqual(res["decision"], "no_coarse_match")
+        self.assertIsNone(res["box_xywh"])
+        self.assertEqual(res["total_count"], 0)
+        self.assertEqual(res["match_count"], 0)
+        self.assertEqual(res["matches"], [])
+        self.assertEqual(
+            res["category_counts"], {"purple elephant": 0, "flying teapot": 0}
+        )
+
+    def test_4k_micro_target_triggers_2x2_subdivision_and_confidence_floor(self):
+        # Verify cluster() confidence floor keeps strong Noul ahead of weak distractor.
+        ranked = list(
+            pyramid.cluster(
+                [
+                    {"proposal": [10, 10, 30, 30], "score": 0.80, "confidence": 0.05},
+                    {"proposal": [200, 200, 30, 30], "score": 0.25, "confidence": 0.50},
+                ]
+            )
+        )
+        self.assertEqual(ranked[0][0], (10, 10, 30, 30))
+
+        # 3564x2256 4K scene with tiny 36x48 micro-target at (2068, 2003).
+        board_4k = np.full((2256, 3564, 3), (45, 52, 60), dtype=np.uint8)
+        micro_target = [2068, 2003, 36, 48]
+        _draw_striped_figure(board_4k, micro_target)
+
+        def mock_micro_4k_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                raw = assets[state["tile"]].data
+                _, tw, th = jev.validate_image_bytes(raw)
+                pixels = cv.imdecode(np.frombuffer(raw, np.uint8), cv.IMREAD_COLOR)
+                detected = _find_red_striped_target(pixels)
+                # Large 648x564 tile (upscaled 1.5x -> ~972 px) fails to lock confidently;
+                # 2x2 subdivided 371x323 sub-tile (upscaled 1.5x -> ~560 px) locks dead-on!
+                if max(tw, th) > 700:
+                    return {
+                        "answers": {
+                            "present": {"noul": 0.22 if detected else 0.04},
+                            "locate": {
+                                "box": _norm_box(0.05, 0.05, 0.15, 0.15),
+                                "confidence": 0.05,
+                            },
+                        }
+                    }
+                if detected is not None:
+                    return {
+                        "answers": {
+                            "present": {"noul": 0.82},
+                            "locate": {"box": detected, "confidence": 0.88},
+                        }
+                    }
+                return {
+                    "answers": {
+                        "present": {"noul": 0.04},
+                        "locate": {
+                            "box": _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.1,
+                        },
+                    }
+                }
+            answers = {}
+            for qid, q in questions.items():
+                if qid.isdigit():
+                    tag = q["instructions"]["tile"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    hit = _find_red_striped_target(pixels) is not None
+                    answers[qid] = {"noul": 0.40 if hit else 0.04}
+                elif qid.startswith("present"):
+                    tag = q["instructions"]["crop"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    answers[qid] = {
+                        "noul": 0.88 if _find_red_striped_target(pixels) else 0.04
+                    }
+                elif qid.startswith("box"):
+                    inst = q["instructions"]
+                    tag = inst.get("crop") or inst.get("closeup")
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    det = _find_red_striped_target(pixels) or _norm_box(
+                        0.4, 0.4, 0.6, 0.6
+                    )
+                    answers[qid] = {"box": det, "confidence": 0.90}
+                elif qid.startswith(("show", "hide")):
+                    tag = q["instructions"]["closeup"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    answers[qid] = {
+                        "noul": 0.86 if _find_red_striped_target(pixels) else 0.08
+                    }
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_micro_4k_jev
+        res = finder.find_anything(board_4k, "tiny micro character", "mock-key")
+        self.assertEqual(res["status"], "found")
+        self.assertEqual(res["decision"], "causal_verified")
+        self.assertGreaterEqual(pyramid.iou(res["box_xywh"], micro_target), 0.70)
+        self.assertAlmostEqual(res["hidden"], 0.08)
+        subdivided = [r for r in res["regions"] if r.get("subdivided")]
+        self.assertTrue(1 <= len(subdivided) <= pyramid.SUBDIVIDE_MAX_LOCATE)
+
+    def test_multi_category_save_result_draws_color_coded_legend_and_replay_catbar(
+        self,
+    ):
+        matches = [
+            {
+                "box_xywh": [120, 160, 50, 50],
+                "center_xy": [145, 185],
+                "score": 0.92,
+                "hidden": 0.04,
+                "causal_drop": 0.88,
+                "overlap": 0.70,
+                "support": 2,
+                "category": "octopus",
+                "category_index": 0,
+                "category_rank": 1,
+            },
+            {
+                "box_xywh": [420, 260, 44, 56],
+                "center_xy": [442, 288],
+                "score": 0.85,
+                "hidden": 0.06,
+                "causal_drop": 0.79,
+                "overlap": 0.62,
+                "support": 2,
+                "category": "striped figure",
+                "category_index": 1,
+                "category_rank": 1,
+            },
+        ]
+        categories = [
+            {
+                "index": 0,
+                "query": "octopus",
+                "status": "found",
+                "decision": "causal_verified_all",
+                "count": 1,
+                "peak_visible": 0.92,
+                "matches": [matches[0]],
+            },
+            {
+                "index": 1,
+                "query": "striped figure",
+                "status": "found",
+                "decision": "causal_verified_all",
+                "count": 1,
+                "peak_visible": 0.85,
+                "matches": [matches[1]],
+            },
+            {
+                "index": 2,
+                "query": "absent dragon",
+                "status": "uncertain",
+                "decision": "no_coarse_match",
+                "count": 0,
+                "peak_visible": 0.05,
+                "matches": [],
+            },
+        ]
+        report = {
+            "mode": "find",
+            "requested_mode": "find",
+            "find_query": "octopus, striped figure, absent dragon",
+            "find_all": True,
+            "status": "found",
+            "decision": "causal_verified_batch",
+            "size_wh": [1000, 760],
+            "box_xywh": matches[0]["box_xywh"],
+            "center_xy": matches[0]["center_xy"],
+            "presence": 0.92,
+            "hidden": 0.04,
+            "causal_drop": 0.88,
+            "categories": categories,
+            "category_counts": {"octopus": 1, "striped figure": 1, "absent dragon": 0},
+            "total_count": 2,
+            "match_count": 2,
+            "matches": matches,
+            "regions": [],
+            "checks": [],
+            "metrics": {"requests": 24, "input_tokens": 42000, "waves": 3},
+            "model": "jev-1.14.0",
+            "search_ms": 1410.0,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            scene_path = root / "scene.png"
+            out_dir = root / "out"
+            cv.imwrite(str(scene_path), self.scene)
+            html = replay.render(scene_path, None, report)
+            finder.save_result(out_dir, self.scene, report, html=html)
+
+            marked = cv.imread(str(out_dir / "marked.jpg"))
+            diff = np.abs(marked.astype(int) - self.scene.astype(int)).max(axis=2)
+            # Top-left legend card and both category match boxes must be visibly drawn.
+            self.assertGreater(int(diff[10:70, 10:120].max()), 30)
+            for m in matches:
+                mx, my, mw, mh = m["box_xywh"]
+                self.assertGreater(
+                    int(diff[my - 4 : my + mh + 4, mx - 4 : mx + mw + 4].max()), 60
+                )
+            self.assertIn("default-src 'none'", html)
+            self.assertEqual(html.count("</script>"), 1)
+            self.assertIn('id="catbar"', html)
+            self.assertIn("causal_verified_batch:'All categories causally verified'", html)
+            data, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
+            self.assertEqual(len(data["categories"]), 3)
+            self.assertEqual(data["total_count"], 2)
+            self.assertEqual(data["category_counts"]["absent dragon"], 0)
+
     def test_cli_exits_1_when_both_reference_and_find_are_omitted(self):
         with tempfile.TemporaryDirectory() as td:
             scene_path = Path(td) / "scene.png"
