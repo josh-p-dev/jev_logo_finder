@@ -90,8 +90,10 @@ pub fn bayer_dither_rgb_impl(
         let d_row = &mut dst[y * row_bytes..(y + 1) * row_bytes];
         let row_lut = &lut[y & 3];
         for (x, (sp, dp)) in s_row
-            .chunks_exact(3)
-            .zip(d_row.chunks_exact_mut(3))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(d_row.as_chunks_mut::<3>().0.iter_mut())
             .enumerate()
         {
             let t = &row_lut[x & 3];
@@ -178,7 +180,7 @@ fn apply_rgb_tears_with_scratch(
             let half = if idx % 2 == 0 { CYAN_HALF } else { PINK_HALF };
             let r_start = ty * row_bytes;
             let row = &mut buf[r_start..r_start + row_bytes];
-            for px in row.chunks_exact_mut(3) {
+            for px in row.as_chunks_mut::<3>().0.iter_mut() {
                 px[0] = (px[0] >> 1).saturating_add(half[0]);
                 px[1] = (px[1] >> 1).saturating_add(half[1]);
                 px[2] = (px[2] >> 1).saturating_add(half[2]);
@@ -464,7 +466,12 @@ pub fn live_glitch_frame_rgba_impl(
 
         // Fused RGB -> RGBA (+ optional fast 2x or general nearest upscale).
         if out_w == sw && out_h == sh {
-            for (sp, dp) in small.chunks_exact(3).zip(dst_rgba.chunks_exact_mut(4)) {
+            for (sp, dp) in small
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(dst_rgba.as_chunks_mut::<4>().0.iter_mut())
+            {
                 dp[0] = sp[0];
                 dp[1] = sp[1];
                 dp[2] = sp[2];
@@ -477,7 +484,7 @@ pub fn live_glitch_frame_rgba_impl(
                 let dy0 = (sy * 2) * out_row_bytes;
                 let (row0, rest) =
                     dst_rgba[dy0..dy0 + out_row_bytes * 2].split_at_mut(out_row_bytes);
-                for (sx, sp) in s_row.chunks_exact(3).enumerate() {
+                for (sx, sp) in s_row.as_chunks::<3>().0.iter().enumerate() {
                     let d0 = sx * 8;
                     row0[d0] = sp[0];
                     row0[d0 + 1] = sp[1];
@@ -581,7 +588,7 @@ mod tests {
             &mut out,
         )
         .unwrap();
-        for px in out.chunks_exact(4) {
+        for px in out.as_chunks::<4>().0.iter() {
             assert_eq!(px[3], 255);
         }
     }

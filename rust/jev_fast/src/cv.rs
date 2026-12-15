@@ -29,7 +29,9 @@ fn ink_layers_bgr_chunk(
     out_bright: &mut [u8],
 ) {
     for (((px, ch), dk), br) in bgr
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .zip(out_chroma.iter_mut())
         .zip(out_dark.iter_mut())
         .zip(out_bright.iter_mut())
@@ -109,7 +111,7 @@ fn project_chunk_1(
     lg0: &[i32; 256],
     lr0: &[i32; 256],
 ) {
-    for (px, d0) in bgr.chunks_exact(3).zip(p0.iter_mut()) {
+    for (px, d0) in bgr.as_chunks::<3>().0.iter().zip(p0.iter_mut()) {
         let v = (lb0[usize::from(px[0])] + lg0[usize::from(px[1])] + lr0[usize::from(px[2])]) >> 16;
         *d0 = v.clamp(0, 255) as u8;
     }
@@ -128,7 +130,13 @@ fn project_chunk_2(
     lg1: &[i32; 256],
     lr1: &[i32; 256],
 ) {
-    for ((px, d0), d1) in bgr.chunks_exact(3).zip(p0.iter_mut()).zip(p1.iter_mut()) {
+    for ((px, d0), d1) in bgr
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(p0.iter_mut())
+        .zip(p1.iter_mut())
+    {
         let bi = usize::from(px[0]);
         let gi = usize::from(px[1]);
         let ri = usize::from(px[2]);
@@ -152,7 +160,9 @@ fn project_chunk_3(
     let (lb1, lg1, lr1) = (&lb[1], &lg[1], &lr[1]);
     let (lb2, lg2, lr2) = (&lb[2], &lg[2], &lr[2]);
     for (((px, d0), d1), d2) in bgr
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .zip(p0.iter_mut())
         .zip(p1.iter_mut())
         .zip(p2.iter_mut())
@@ -434,8 +444,8 @@ impl EdtScratch {
         }
         if self.inv_2d.len() <= height {
             self.inv_2d.resize(height + 1, 0.0);
-            for d in 1..=height {
-                self.inv_2d[d] = 0.5_f32 / d as f32;
+            for (d, slot) in self.inv_2d.iter_mut().enumerate().skip(1) {
+                *slot = 0.5_f32 / d as f32;
             }
         }
         if self.d2_ref.len() < pixels {

@@ -170,7 +170,7 @@ fn build_palette(bins: &mut [HistBin], n_colors: usize) -> Vec<[u8; 3]> {
                 (c, rgb)
             })
             .collect();
-        items.sort_by(|a, b| b.0.cmp(&a.0));
+        items.sort_by_key(|&(c, _)| std::cmp::Reverse(c));
         return items.into_iter().map(|(_, rgb)| rgb).collect();
     }
 
@@ -235,7 +235,7 @@ fn build_palette(bins: &mut [HistBin], n_colors: usize) -> Vec<[u8; 3]> {
             ));
         }
     }
-    centroids.sort_by(|a, b| b.0.cmp(&a.0));
+    centroids.sort_by_key(|&(c, _)| std::cmp::Reverse(c));
     if centroids.is_empty() {
         vec![[0, 0, 0]]
     } else {
@@ -332,8 +332,8 @@ pub fn encode_sixel_rgb_impl(
                 }
             }
             if pad_h > 0 {
-                for px in sc.work_buf[nh * nw * 3..].chunks_exact_mut(3) {
-                    px.copy_from_slice(&PAD_RGB);
+                for px in sc.work_buf[nh * nw * 3..].as_chunks_mut::<3>().0.iter_mut() {
+                    *px = PAD_RGB;
                 }
             }
         }
@@ -352,7 +352,7 @@ pub fn encode_sixel_rgb_impl(
         let work: &[u8] = if use_direct { rgb } else { &work_buf[..] };
 
         // Pass 1: 5-5-5 RGB histogram over all pixels (O(active_bins) reset!).
-        for px in work.chunks_exact(3) {
+        for px in work.as_chunks::<3>().0.iter() {
             let r = px[0];
             let g = px[1];
             let b = px[2];
@@ -392,8 +392,7 @@ pub fn encode_sixel_rgb_impl(
         let raw_palette = build_palette(bins, n_colors);
 
         // Pass 3: Map active 5-5-5 bins to nearest palette index.
-        let palette: Vec<[u8; 3]>;
-        if !dither {
+        let palette: Vec<[u8; 3]> = if !dither {
             let mut used_flag = [false; 256];
             let mut bin_to_raw = Vec::with_capacity(bins.len());
             for b in bins.iter() {
@@ -419,7 +418,7 @@ pub fn encode_sixel_rgb_impl(
                 lut_color[key] = remap[usize::from(raw_pi)];
                 touched_lut.push(key);
             }
-            palette = compacted;
+            compacted
         } else {
             for b in bins.iter() {
                 let c = u64::from(b.count).max(1);
@@ -431,8 +430,8 @@ pub fn encode_sixel_rgb_impl(
                 lut_color[key] = nearest_palette_index(&raw_palette, r, g, bl);
                 touched_lut.push(key);
             }
-            palette = raw_palette;
-        }
+            raw_palette
+        };
 
         let k = palette.len();
         let n_bands = ph / 6;
@@ -485,7 +484,7 @@ pub fn encode_sixel_rgb_impl(
                 let row_rgb = &work[(y_base + dy) * row_stride..(y_base + dy + 1) * row_stride];
 
                 if !dither {
-                    for (x, px) in row_rgb.chunks_exact(3).enumerate() {
+                    for (x, px) in row_rgb.as_chunks::<3>().0.iter().enumerate() {
                         let ci = usize::from(lut_color[rgb555_key(px[0], px[1], px[2])]);
                         if !present[ci] {
                             present[ci] = true;
@@ -495,7 +494,7 @@ pub fn encode_sixel_rgb_impl(
                     }
                 } else {
                     err_next.fill([0i16; 3]);
-                    for (x, px) in row_rgb.chunks_exact(3).enumerate() {
+                    for (x, px) in row_rgb.as_chunks::<3>().0.iter().enumerate() {
                         let e = err_cur[x + 1];
                         let r = (i32::from(px[0]) + i32::from(e[0])).clamp(0, 255);
                         let g = (i32::from(px[1]) + i32::from(e[1])).clamp(0, 255);
