@@ -67,7 +67,10 @@ def render(board, reference, result):
     label(976, 148, "PARALLEL REQUESTS", 15, MUTED)
     label(1552, 148, result["model"], 15, MUTED, True)
     ink, _ = foreground(board)
-    tiles = [tile(crop(ink, c["box_xywh"])) for c in result["candidates"]]
+    tiles = [
+        tile(np.rot90(crop(ink, c["box_xywh"]), -c.get("turns_ccw", 0)))
+        for c in result["candidates"]
+    ]
     tiles.extend(np.zeros_like(tiles[0]) for _ in range(4 - len(tiles)))
     for i, call in enumerate(result["calls"]):
         x, y = 976 + 304 * (i % 2), 170 + 336 * (i // 2)
@@ -80,7 +83,8 @@ def render(board, reference, result):
         label(x, y + 302, answers["pick"]["choice"].replace("_", " ").capitalize())
         label(x + 272, y + 302, f"{call['elapsed_ms']} ms", 16, MUTED, True)
 
-    votes = max(result["votes"])
+    index = next(i for i, c in enumerate(result["candidates"]) if c["box_xywh"] == box)
+    votes = result["votes"][index]
     label(
         976,
         891,
@@ -88,7 +92,12 @@ def render(board, reference, result):
         24,
         MINT,
     )
-    label(976, 937, "Box marks the symbol. Choice gives its quadrant.", 15, MUTED)
+    note = "Box marks the symbol. Choice gives its quadrant."
+    if "individual_presence" in result:
+        note = (
+            f"Individual Jev check scored {result['individual_presence'][index]:.2f}."
+        )
+    label(976, 937, note, 15, MUTED)
     return page
 
 

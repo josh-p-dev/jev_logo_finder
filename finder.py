@@ -19,11 +19,18 @@ SLOTS = ("upper_left", "upper_right", "lower_left", "lower_right")
 
 def foreground(image):
     """Estimate the background on a small sample and keep contrast of either polarity."""
-    sample = cv.resize(image, (64, 64), interpolation=cv.INTER_NEAREST)
-    background = tuple(int(np.bincount(c).argmax()) for c in sample.reshape(-1, 3).T)
-    b, g, r = cv.split(cv.absdiff(image, background))
-    ink = cv.max(cv.max(b, g), r)
-    cut, _ = cv.threshold(ink, 0, 255, cv.THRESH_OTSU)
+
+    def contrast(background):
+        b, g, r = cv.split(cv.absdiff(image, background))
+        ink = cv.max(cv.max(b, g), r)
+        cut, binary = cv.threshold(ink, 0, 255, cv.THRESH_OTSU)
+        return ink, cut, binary
+
+    sample = cv.resize(image, (64, 64), interpolation=cv.INTER_NEAREST).reshape(-1, 3)
+    ink, cut, binary = contrast(tuple(int(np.bincount(c).argmax()) for c in sample.T))
+    # On a gradient the most frequent exact color can be the glyphs themselves.
+    if cv.countNonZero(binary) > ink.size / 2:
+        ink, cut, _ = contrast(tuple(np.median(sample, axis=0).tolist()))
     # Keep the dim antialiased edges of thin strokes.
     noise = cv.mean(ink, cv.compare(ink, int(cut), cv.CMP_LE))[0]
     mask = cv.compare(ink, round((noise + cut) / 2), cv.CMP_GT)
@@ -47,7 +54,21 @@ def fit(patch, side, margin):
     return canvas
 
 
-def shortlist(board, reference, limit=4):
+def correlations(patches, ref, quarter_turns):
+    """Compare all boxes against one or four orientations in one matrix pass."""
+    templates = [np.rot90(ref, k) for k in range(4)] if quarter_turns else [ref]
+    # Smooth only the descriptors. Jev still sees the original stroke detail.
+    samples = np.stack(
+        [cv.GaussianBlur(fit(p, 24, 1), (3, 3), 0) for p in patches + templates]
+    ).astype(np.float32)
+    rows = samples.reshape(len(samples), -1)
+    rows -= rows.mean(axis=1, keepdims=True)
+    rows /= np.linalg.norm(rows, axis=1, keepdims=True).clip(min=1)
+    n = len(patches)
+    return np.einsum("ij,kj->ik", rows[:n], rows[n:])
+
+
+def shortlist(board, reference, limit=4, *, quarter_turns=False):
     ink, mask = foreground(board)
     ref, ref_mask = foreground(reference)
     ref = crop(ref, cv.boundingRect(ref_mask))
@@ -57,13 +78,8 @@ def shortlist(board, reference, limit=4):
     boxes = [b for b in map(cv.boundingRect, contours) if min(b[2:]) >= 3]
     if not boxes:
         return ink, ref, [], 0
-    # All comparisons are one batched normalized cross-correlation.
-    patches = [crop(ink, b) for b in boxes] + [ref]
-    samples = np.stack([fit(p, 24, 1) for p in patches]).astype(np.float32)
-    rows = samples.reshape(len(patches), -1)
-    rows -= rows.mean(axis=1, keepdims=True)
-    rows /= np.linalg.norm(rows, axis=1, keepdims=True).clip(min=1)
-    scores = np.einsum("ij,j->i", rows[:-1], rows[-1])
+    patches = [crop(ink, b) for b in boxes]
+    scores = correlations(patches, ref, quarter_turns).max(axis=1)
     best = np.argsort(-scores, kind="stable")[:limit]
     return ink, ref, [(float(scores[i]), boxes[i]) for i in best], len(boxes)
 
@@ -79,6 +95,15 @@ def asset(pixels):
 
 def grid_of(tiles, order):
     return np.block([[tiles[i] for i in row] for row in (order[:2], order[2:])])
+
+
+def request_jev(key, body):
+    headers = {"Authorization": f"Bearer {key}", "TypeSafe-Danger-Zone-Images": "true"}
+    response = requests.post(
+        ENDPOINT, headers=headers, json=body, timeout=(4, 12), allow_redirects=False
+    )
+    response.raise_for_status()
+    return response.json()
 
 
 def ask(key, target, tiles, order):
@@ -105,12 +130,7 @@ def ask(key, target, tiles, order):
             },
         },
     }
-    headers = {"Authorization": f"Bearer {key}", "TypeSafe-Danger-Zone-Images": "true"}
-    response = requests.post(
-        ENDPOINT, headers=headers, json=body, timeout=(4, 12), allow_redirects=False
-    )
-    response.raise_for_status()
-    data = response.json()
+    data = request_jev(key, body)
     answers = data["answers"]
     b = answers["locate"]["box"]
     slot = int(b["left"] + b["right"] >= 1) + 2 * int(b["top"] + b["bottom"] >= 1)
@@ -124,9 +144,42 @@ def ask(key, target, tiles, order):
     )
 
 
-def judge(key, ref, ink, candidates):
+def make_tiles(ink, candidates, turns):
+    return [
+        tile(np.rot90(crop(ink, b), -k))
+        for (_, b), k in zip(candidates, turns, strict=True)
+    ]
+
+
+def verify_split(key, ref, tiles):
+    """Remove the grid and compare each finalist independently in one request."""
+    assets = {"img-target": asset(tile(ref))}
+    questions = {}
+    for i, image in enumerate(tiles):
+        name = f"img-option-{i}"
+        assets[name] = asset(image)
+        questions[str(i)] = dict(
+            type="noul",
+            instructions=(
+                f"Does this candidate {name} have the same strokes in the same positions as `reference`? "
+                "Ignore blur, but reject mirrored, rotated, or relocated details."
+            ),
+        )
+    data = request_jev(
+        key,
+        dict(
+            model=MODEL,
+            state={"reference": "img-target"},
+            assets=assets,
+            questions=questions,
+        ),
+    )
+    return [data["answers"][str(i)]["noul"] for i in range(len(tiles))]
+
+
+def judge(key, ref, tiles):
     target = asset(tile(ref))
-    tiles = [tile(crop(ink, b)) for _, b in candidates]
+    tiles = tiles.copy()
     while len(tiles) < 4:
         tiles.append(np.zeros_like(tiles[0]))
     # A balanced design puts each symbol in every quadrant exactly once.
@@ -148,14 +201,23 @@ def decide(calls, count):
     return winner, tally, presence
 
 
-def find(board, reference, key=None):
+def find(board, reference, key=None, *, quarter_turns=False):
     start = perf_counter()
-    ink, ref, candidates, count = shortlist(board, reference)
+    ink, ref, candidates, count = shortlist(
+        board, reference, quarter_turns=quarter_turns
+    )
+    turns = [0] * len(candidates)
+    if quarter_turns and candidates:
+        patches = [crop(ink, b) for _, b in candidates]
+        turns = correlations(patches, ref, True).argmax(axis=1).tolist()
     local_ms = round((perf_counter() - start) * 1000, 1)
     result = dict(
         size_wh=list(board.shape[1::-1]),
         proposals=count,
-        candidates=[dict(correlation=s, box_xywh=b) for s, b in candidates],
+        candidates=[
+            dict(correlation=s, box_xywh=b, turns_ccw=k)
+            for (s, b), k in zip(candidates, turns)
+        ],
         local_ms=local_ms,
         mode="live" if key else "offline",
     )
@@ -163,8 +225,14 @@ def find(board, reference, key=None):
         result.update(status="no_candidates", box_xywh=None, search_ms=local_ms)
         return result
     if key:
-        calls = judge(key, ref, ink, candidates)
+        tiles = make_tiles(ink, candidates, turns)
+        calls = judge(key, ref, tiles)
         winner, tally, presence = decide(calls, len(candidates))
+        if presence > 0.5 and max(tally) < 2 * len(calls):
+            checks = verify_split(key, ref, tiles)
+            result["individual_presence"] = checks
+            confirmed = [i for i, p in enumerate(checks) if p > 0.5 and tally[i]]
+            winner = confirmed[0] if len(confirmed) == 1 else None
         result.update(
             model=MODEL,
             calls=calls,
@@ -190,9 +258,7 @@ def save_result(out, board, result):
         # Don't leave the previous hit next to an abstention on a repeated run.
         for name in ("marked.jpg", "crop.png"):
             (out / name).unlink(missing_ok=True)
-    report.write_text(
-        json.dumps(result, indent=2) + "\n", encoding="utf-8"
-    )
+    report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     if not result["box_xywh"]:
         return
     x, y, w, h = result["box_xywh"]
@@ -216,9 +282,16 @@ def read_image(path):
 
 
 def main():
+    # Tiny thumbnail filters cost more to schedule across a CPU pool than to run.
+    cv.setNumThreads(1)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", type=Path)
     parser.add_argument("reference", type=Path)
+    parser.add_argument(
+        "--quarter-turns",
+        action="store_true",
+        help="Allow 90, 180 and 270 degree rotations of the reference",
+    )
     parser.add_argument(
         "--offline", action="store_true", help="Return only the top local proposal"
     )
@@ -235,7 +308,9 @@ def main():
             if not key or len(key.split()) != 1:
                 parser.error("Expected a TypeSafe key. Use --offline to skip Jev.")
         board = read_image(args.board)
-        result = find(board, read_image(args.reference), key)
+        result = find(
+            board, read_image(args.reference), key, quarter_turns=args.quarter_turns
+        )
         save_result(args.out, board, result)
         print(
             json.dumps(

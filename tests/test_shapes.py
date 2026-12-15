@@ -5,7 +5,7 @@ import unittest
 import cv2 as cv
 import numpy as np
 
-from finder import shortlist
+from finder import find, shortlist
 
 
 def symbols():
@@ -21,6 +21,21 @@ def symbols():
 
 
 class ShapeSearch(unittest.TestCase):
+    def test_quarter_turns_preserve_source_coordinates(self):
+        _, cross, _, fork = symbols()
+        ref = cv.cvtColor(fork, cv.COLOR_GRAY2BGR)
+        for k in range(4):
+            board = cv.cvtColor(
+                np.hstack([cross, np.rot90(fork, k)]), cv.COLOR_GRAY2BGR
+            )
+            hit = find(board, ref, quarter_turns=True)
+            self.assertEqual(hit["candidates"][0]["turns_ccw"], k)
+            y, x = np.nonzero(np.rot90(fork, k))
+            self.assertEqual(
+                hit["center_xy"],
+                [96 + (x.min() + x.max()) // 2, (y.min() + y.max()) // 2],
+            )
+
     def test_small_icon_in_a_different_color(self):
         board = np.zeros((320, 320, 3), np.uint8)
         for x in range(40, 320, 80):

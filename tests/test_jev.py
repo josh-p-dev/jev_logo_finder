@@ -12,6 +12,25 @@ import finder
 
 
 class JevTests(unittest.TestCase):
+    def test_split_requires_one_individually_confirmed_match(self):
+        board = np.zeros((64, 128, 3), np.uint8)
+        cv.circle(board, (32, 32), 17, (255, 255, 255), 3)
+        cv.rectangle(board, (78, 15), (112, 49), (255, 255, 255), 3)
+        ref = board[:, :64]
+        votes = [(0, 0), (1, 1), (1, 0), (1, 1)]
+        replies = [
+            dict(box_vote=a, choice_vote=b, answers=dict(present=dict(noul=0.9)))
+            for a, b in votes
+        ]
+        with (
+            patch.object(finder, "judge", return_value=replies),
+            patch.object(finder, "verify_split", side_effect=[[0.8, 0.2], [0.8, 0.8]]),
+        ):
+            hit = finder.find(board, ref, "test")
+            self.assertEqual(hit["votes"], [3, 5])
+            self.assertEqual(hit["center_xy"], [32, 32])
+            self.assertIsNone(finder.find(board, ref, "test")["box_xywh"])
+
     def test_balanced_views_can_overrule_the_first_proposal(self):
         # Force all four workers to rendezvous. A serial implementation fails.
         barrier = Barrier(4, timeout=5)
@@ -40,7 +59,8 @@ class JevTests(unittest.TestCase):
             return Mock(**{"json.return_value": {"answers": answers}})
 
         with patch.object(finder.requests, "post", side_effect=answer):
-            calls = finder.judge("test", ink[:, 64:96], ink, candidates)
+            tiles = finder.make_tiles(ink, candidates, [0] * 4)
+            calls = finder.judge("test", ink[:, 64:96], tiles)
         self.assertEqual(sorted(seen), list(range(4)))
         self.assertEqual(finder.decide(calls, 4), (2, [0, 0, 8, 0], 0.9))
 
