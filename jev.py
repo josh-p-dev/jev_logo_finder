@@ -22,6 +22,7 @@ and ``MAX_BODY``, while adding:
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import json
 import math
@@ -32,7 +33,7 @@ import time
 import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import timedelta, timezone
 from email.utils import parsedate_to_datetime
 from threading import Lock
 from typing import Any
@@ -74,6 +75,7 @@ _JPEG_SOF_REJECT = frozenset(
     {0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 )
 _VALID_COMPRESS_MODES = frozenset({"none", "auto", "zstd", "gzip"})
+_UTC = timezone(timedelta(0))
 
 
 @dataclass(frozen=True)
@@ -284,15 +286,14 @@ def _validate_question_specs(questions: Mapping[str, Any]) -> None:
         if not isinstance(qid, str) or not qid:
             raise ValueError("Question ID must be a non-empty string")
         if not isinstance(q, Mapping):
-            raise ValueError(f"Question {qid!r} must be a mapping")
+            raise TypeError(f"Question {qid!r} must be a mapping")
         kind = q.get("type")
         if kind == "noul":
             crit = q.get("criteria")
-            if crit is not None:
-                if not isinstance(crit, Mapping) or (
-                    set(crit.keys()) - {"true", "false"}
-                ):
-                    raise ValueError(f"Invalid noul criteria on question {qid!r}")
+            if crit is not None and (
+                not isinstance(crit, Mapping) or (set(crit.keys()) - {"true", "false"})
+            ):
+                raise ValueError(f"Invalid noul criteria on question {qid!r}")
         elif kind == "choice":
             crit = q.get("criteria")
             if not isinstance(crit, Mapping) or not (
@@ -331,7 +332,7 @@ def _prepare_multipart(
     model: str | None = None,
 ) -> tuple[list[tuple[str, tuple[str | None, bytes, str]]], dict[str, int]]:
     if not isinstance(images, Mapping):
-        raise ValueError("images must be a mapping of reference key -> Image")
+        raise TypeError("images must be a mapping of reference key -> Image")
     eff_model = MODEL if model is None else model
     keys = list(images.keys())
     _validate_question_specs(questions)
@@ -378,7 +379,7 @@ def _prepare_multipart(
     expanded = len(payload)
     for name, image in images.items():
         if not isinstance(image, Image):
-            raise ValueError(f"Asset {name!r} must be an Image instance")
+            raise TypeError(f"Asset {name!r} must be an Image instance")
         detected_mime, _, _ = validate_image_bytes(image.data)
         declared_mime = "image/jpeg" if image.mime == "image/jpg" else image.mime
         if declared_mime != detected_mime:
@@ -530,7 +531,7 @@ def parse_retry_after(
         dt = parsedate_to_datetime(raw)
         if dt is not None:
             if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
+                dt = dt.replace(tzinfo=_UTC)
             ref_ts = time.time() if now is None else float(now)
             delta = dt.timestamp() - ref_ts
             if not math.isfinite(delta) or delta > max_delay:
@@ -644,7 +645,7 @@ def _extract_usage(data: Mapping[str, Any]) -> tuple[int | None, int | None]:
     if raw_usage is None:
         return None, None
     if not isinstance(raw_usage, Mapping):
-        raise ValueError("Invalid Jev usage")
+        raise TypeError("Invalid Jev usage")
     in_tok = raw_usage.get("input_tokens")
     if in_tok is not None and (type(in_tok) is not int or in_tok < 0):
         raise ValueError("Invalid Jev usage")
@@ -745,18 +746,14 @@ class Jev:
             self._sessions.clear()
         for sess in sessions:
             sess.adapters.clear()
-            try:
+            with contextlib.suppress(OSError, requests.RequestException):
                 sess.close()
-            except Exception:
-                pass
-        try:
+        with contextlib.suppress(OSError, requests.RequestException):
             self._adapter.close()
-        except Exception:
-            pass
         if hasattr(self._local, "session"):
             delattr(self._local, "session")
 
-    def __enter__(self) -> Jev:
+    def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -842,7 +839,7 @@ class Jev:
         eff_long = self._long_context if long_context is None else bool(long_context)
         try:
             parts, info = _prepare_multipart(state, questions, images, model=eff_model)
-        except ValueError:
+        except (TypeError, ValueError):
             with self._lock:
                 self.wire_violations += 1
             raise
@@ -894,8 +891,9 @@ class Jev:
                 self.requests += 1
                 self.upload_bytes += wire_len
                 self.retries += int(attempt > 0)
-                if info["expanded_bytes"] > self.expanded_bytes_max:
-                    self.expanded_bytes_max = info["expanded_bytes"]
+                self.expanded_bytes_max = max(
+                    self.expanded_bytes_max, info["expanded_bytes"]
+                )
             resp = session.send(request, allow_redirects=False, timeout=self._timeout)
             if resp.status_code not in (429, 529) or attempt == total_attempts - 1:
                 break
@@ -995,7 +993,7 @@ class TypeSafeSDKAdapter:
         eff_model = model or self._model or MODEL
         try:
             _, info = _prepare_multipart(state, questions, images, model=eff_model)
-        except ValueError:
+        except (TypeError, ValueError):
             with self._lock:
                 self.wire_violations += 1
             raise
@@ -1062,7 +1060,7 @@ class TypeSafeSDKAdapter:
     def close(self) -> None:
         self._client.close()
 
-    def __enter__(self) -> TypeSafeSDKAdapter:
+    def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:

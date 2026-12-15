@@ -154,7 +154,7 @@ def _foreground_internal(
 
         cut, noise, fg_frac = est_g(bg_g)
         if fg_frac > 0.5:
-            bg_g = int(round(float(np.median(sample_g))))
+            bg_g = round(float(np.median(sample_g)))
             cut, noise, fg_frac = est_g(bg_g)
 
         if allow_local_bg and min(h, w) >= 128 and noise >= 18.0:
@@ -211,9 +211,9 @@ def _foreground_internal(
     if fg_frac > 0.5:
         med = np.median(sample, axis=0)
         bg = (
-            int(round(float(med[0]))),
-            int(round(float(med[1]))),
-            int(round(float(med[2]))),
+            round(float(med[0])),
+            round(float(med[1])),
+            round(float(med[2])),
         )
         cut, noise, fg_frac = est_bgr(bg)
 
@@ -338,7 +338,7 @@ def rotate_tight(
         return np.rot90(patch, 3)
 
     h, w = patch.shape[:2]
-    diag = int(math.ceil(math.hypot(h, w))) + 4
+    diag = math.ceil(math.hypot(h, w)) + 4
     pad = np.zeros((diag, diag), dtype=np.uint8)
     ox, oy = (diag - w) >> 1, (diag - h) >> 1
     pad[oy : oy + h, ox : ox + w] = patch
@@ -383,7 +383,7 @@ def _fit_blur_norm_rows(
     inter_linear = cv.INTER_LINEAR
     for i, p in enumerate(patches):
         h, w = p.shape[:2]
-        m = h if h >= w else w
+        m = max(h, w)
         scale = inner / m
         nw = max(1, round(w * scale))
         nh = max(1, round(h * scale))
@@ -432,7 +432,7 @@ def _fit_blur_norm_rows_subpixel(
     inter_linear = cv.INTER_LINEAR
     for i, p in enumerate(patches):
         h, w = p.shape[:2]
-        m = h if h >= w else w
+        m = max(h, w)
         s = inner / m
         if s < 0.5:
             p = resize(
@@ -441,7 +441,7 @@ def _fit_blur_norm_rows_subpixel(
                 interpolation=inter_area,
             )
             h, w = p.shape[:2]
-            s = inner / (h if h >= w else w)
+            s = inner / max(h, w)
         cx = (w - 1) * 0.5
         cy = (h - 1) * 0.5
         mat = np.array(
@@ -1031,7 +1031,7 @@ def make_tiles(layers: list[np.ndarray], items: list[dict]) -> list[np.ndarray]:
     out: list[np.ndarray] = []
     for c in items:
         patch = crop(layers[c.get("layer", 0)], c["box_xywh"])
-        if "angle_deg" in c and c["angle_deg"]:
+        if c.get("angle_deg"):
             patch = canonicalize_patch(patch, float(c["angle_deg"]))
         elif c.get("turns_ccw", 0):
             patch = np.rot90(patch, -int(c["turns_ccw"]))
@@ -1106,7 +1106,7 @@ def windows(
             sizes = _glyph_sizes(mask, min_side=3, scale=1)
 
     typical = float(np.median(sizes)) if len(sizes) else min(h_img, w_img) ** 0.5
-    step = max(1, min(int(math.ceil(typical / 10.0)), min(h_img, w_img) // 4))
+    step = max(1, min(math.ceil(typical / 10.0), min(h_img, w_img) // 4))
     shape = np.array(ref.shape[1::-1], dtype=np.float64) / max(ref.shape[:2])
 
     def template(size: float) -> np.ndarray:
@@ -1244,7 +1244,7 @@ def proposals(
                     tpl_rot = rotate_tight(ref_s, ang)
                     for sc, box in windows(plane, tpl_rot, limit=max(2, limit // 3)):
                         dense.append(
-                            (sc, box, int(round(ang / 90.0)) % 4, ang, channel)
+                            (sc, box, round(ang / 90.0) % 4, ang, channel)
                         )
         else:
             for channel, plane in enumerate(layers):
@@ -1300,7 +1300,7 @@ def proposals(
                     refine_top=len(norm_cands),
                 )
                 cand_angles = [float(a) for a in est]
-            cand_turns = [int(round(a / 90.0)) % 4 for a in cand_angles]
+            cand_turns = [round(a / 90.0) % 4 for a in cand_angles]
         elif qt:
             turns_arr = correlations(
                 [crop(ink, b) for _, b, _ in norm_cands], ref, quarter_turns=True
