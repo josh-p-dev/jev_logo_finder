@@ -481,6 +481,9 @@ def main():
         "--offline", action="store_true", help="Return only the top local proposal"
     )
     parser.add_argument("--out", type=Path, default=Path("results"))
+    parser.add_argument(
+        "--replay", action="store_true", help="Also write a self-contained replay.html"
+    )
     parser.add_argument("--key-file", type=Path, default=Path("typesafeAPI_key.txt"))
     args = parser.parse_args()
     try:
@@ -495,6 +498,14 @@ def main():
             screen=args.screen,
         )
         save_result(args.out, board, result)
+        if args.replay:
+            from replay import render
+
+            (args.out / "replay.html").write_text(
+                render(args.board, args.reference, result),
+                encoding="utf-8",
+                newline="\n",
+            )
         print(
             json.dumps(
                 {

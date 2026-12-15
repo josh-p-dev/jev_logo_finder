@@ -1,0 +1,50 @@
+"""Recompute every published score and check the offline replay boundary."""
+
+import json
+import unittest
+from hashlib import sha256
+from pathlib import Path
+
+import benchmark
+import replay
+
+ROOT = Path(__file__).resolve().parents[1]
+SUITES = ROOT / "benchmarks"
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_published_totals_match_boxes_and_manifests(self):
+        runs = sorted((SUITES / "runs").glob("*/*.json"))
+        self.assertTrue(runs)
+        for path in runs:
+            with self.subTest(report=str(path)):
+                suite = "loops" if path.parent.name == "loops" else "letters"
+                raw = (SUITES / f"{suite}.json").read_bytes()
+                saved = json.loads(path.read_bytes())
+                self.assertEqual(sha256(raw).hexdigest(), saved["manifest_sha256"])
+                rows = saved["rows"]
+                reports = [
+                    {
+                        "box_xywh": r["box_xywh"],
+                        "search_ms": r["search_ms"],
+                        "metrics": r,
+                    }
+                    for r in rows
+                ]
+                actual = benchmark.summarize(json.loads(raw), reports)
+                for row in actual.pop("rows"):
+                    self.assertEqual(row, {k: rows[row["index"]][k] for k in row})
+                self.assertEqual(actual, {k: saved[k] for k in actual})
+
+    def test_replay_uses_only_the_recorded_evidence(self):
+        report = json.loads((ROOT / "example/auto.json").read_bytes())
+        report["unrelated"] = "private-field"
+        report["model"] = "</script><script>unexpected()</script>"
+        args = ROOT / "assets/HZicDELakAAsa1W.jpg", ROOT / "assets/typesafeLogo.png"
+        html = replay.render(*args, report)
+        self.assertNotIn("private-field", html)
+        self.assertEqual(html.count("</script>"), 1)
+        self.assertIn("default-src 'none'", html)
+        self.assertIn("data:image/png;base64,", html)
+        with self.assertRaisesRegex(ValueError, "dimensions"):
+            replay.render(*args, {**report, "size_wh": [1, 2]})

@@ -1,0 +1,190 @@
+[
+  {
+    "board": "board_01.jpg",
+    "reference": "reference_01.png",
+    "target_bbox": [
+      364,
+      247,
+      20,
+      29
+    ],
+    "board_sha256": "cb53e4f38582468a2c0fc26f7af07ebf0e938db7d1ba1efc08c7e349f48ccaae",
+    "reference_sha256": "8b21ae561615539875f1f923b13d8ed7a8b96608c3d18b11fd24c41bd7fbee25",
+    "group": "touching"
+  },
+  {
+    "board": "board_02.png",
+    "reference": "reference_02.png",
+    "target_bbox": [
+      478,
+      324,
+      25,
+      36
+    ],
+    "board_sha256": "21cee4c0b1ebcaf3033c32b4034745a17ba57b5e09a789b43273b948a03e4853",
+    "reference_sha256": "8ee3b3c896f44e6ec8962c731caff30778c28cb24515ccb3850e1d47def7e3b1",
+    "group": "ordinary"
+  },
+  {
+    "board": "board_06.png",
+    "reference": "reference_06.png",
+    "target_bbox": [
+      54,
+      17,
+      27,
+      39
+    ],
+    "board_sha256": "5b1bea0892a38787bb806d366c0d0219a739402f9812b999ebace414e6ec39f9",
+    "reference_sha256": "ad37462b4592e5d270ae7c0ee7c0206082ba5e84bbca9a3be76ed2a8dcc5f889",
+    "group": "ordinary"
+  },
+  {
+    "board": "board_13.png",
+    "reference": "reference_13.png",
+    "target_bbox": [
+      339,
+      133,
+      24,
+      29
+    ],
+    "board_sha256": "881acf658fec64c560b00ee47fbb00bf8703182450b0ab10db4647bc2a07d27e",
+    "reference_sha256": "f9b6c5297092b889ebf2cdc63cf481ce9cf2554d351155822b9ceeaf05d0da31",
+    "group": "touching"
+  },
+  {
+    "board": "board_12.jpg",
+    "reference": "reference_12.png",
+    "target_bbox": [
+      43,
+      21,
+      54,
+      52
+    ],
+    "board_sha256": "fc15f6db1508466d216fa520505c1ab889279d8199e70efc636e680a1df5dd57",
+    "reference_sha256": "d86f0cf17d39bcc512b97c673096b4bfafe04827906ca22f480f795b9d2ce6d1",
+    "group": "ordinary"
+  },
+  {
+    "board": "board_05.jpg",
+    "reference": "reference_05.png",
+    "target_bbox": null,
+    "board_sha256": "4cdecacaa5faf57a5c82e00164542a86db8bf301051a2c7438ab9d76a8bd6a19",
+    "reference_sha256": "e8924947f8a56c068b57bbfeec0523af90737a03f247d935f02bbc6aca4cbc85",
+    "group": "absent"
+  },
+  {
+    "board": "board_09.png",
+    "reference": "reference_09.png",
+    "target_bbox": [
+      77,
+      165,
+      37,
+      42
+    ],
+    "board_sha256": "823b19076a2c4723eddf8c8fdde11b8a55a10df22a326f205a69c756dfeb32c2",
+    "reference_sha256": "60482cc134ec748654008e57d88d579769fdcd7a291ed0de58b9813c711f806d",
+    "group": "touching"
+  },
+  {
+    "board": "board_00.png",
+    "reference": "reference_00.png",
+    "target_bbox": null,
+    "board_sha256": "eb46394325f45ae363ad6b85c4d435a5b51f90596827237c9c5a4518404a4c9f",
+    "reference_sha256": "b2ea86358dfa02beb7b63ffdc5355f995052bc382227cf5754f279e78ac861a6",
+    "group": "absent"
+  },
+  {
+    "board": "board_10.jpg",
+    "reference": "reference_10.png",
+    "target_bbox": null,
+    "board_sha256": "b5360a712c4833a9d86e32789f52109e892d43db4627c58182dd4bbb0372b03a",
+    "reference_sha256": "4ba6a320e16544dd78e8fd5f3d69072d9f90933bbe234cc2e5b4e1491a087dd5",
+    "group": "absent"
+  },
+  {
+    "board": "board_07.jpg",
+    "reference": "reference_07.png",
+    "target_bbox": [
+      55,
+      248,
+      34,
+      49
+    ],
+    "board_sha256": "842cf0793a5ba360f41ecabebe31e5801301a571d4a9765dac4458b8d5724d92",
+    "reference_sha256": "e45826f7cb6a32c2fb20abbf1703196a49153d46c0c2b0c0b443b02cb594ee71",
+    "group": "touching"
+  },
+  {
+    "board": "board_14.jpg",
+    "reference": "reference_14.png",
+    "target_bbox": [
+      124,
+      96,
+      50,
+      55
+    ],
+    "board_sha256": "b1d80a8e9f503b6c09502c9403b148dc9b35541c34a3b43591968c498e51e9d3",
+    "reference_sha256": "d0a9af87427d1f43b8ef02fad95c25c5d746083c03f76b5dbdac709adb3f8dc4",
+    "group": "ordinary"
+  },
+  {
+    "board": "board_03.jpg",
+    "reference": "reference_03.png",
+    "target_bbox": [
+      37,
+      95,
+      26,
+      39
+    ],
+    "board_sha256": "46b83fc501c0b27de259b44a9d6961177d01c692bafbb5b4865d91cacb105961",
+    "reference_sha256": "68d9a23241d244bd5050aabd860b1c1ecc106e0366ddf4adbcdee18a0f24c6e3",
+    "group": "touching"
+  },
+  {
+    "board": "board_04.png",
+    "reference": "reference_04.png",
+    "target_bbox": [
+      462,
+      9,
+      28,
+      45
+    ],
+    "board_sha256": "a7dae1b94534c878f5933e17706c71c322e12de59f51d35d32c9dcab11563d33",
+    "reference_sha256": "f9ef1308a58c1a4647b02ebeee91b8270284ad394bd948cdccfb77234d822a85",
+    "group": "ordinary"
+  },
+  {
+    "board": "board_08.jpg",
+    "reference": "reference_08.png",
+    "target_bbox": [
+      498,
+      176,
+      38,
+      54
+    ],
+    "board_sha256": "127931e9b2d8b16d4d92708641b61d658accfe844bd8e79b41f05896f1c3305e",
+    "reference_sha256": "0d1e5e0cbafa23fa9fffd1adda86496870e9e19f9a360da193a0a3b090b4b62b",
+    "group": "ordinary"
+  },
+  {
+    "board": "board_11.png",
+    "reference": "reference_11.png",
+    "target_bbox": [
+      426,
+      19,
+      21,
+      24
+    ],
+    "board_sha256": "c2e20f0a293cd63d128ac34d647d3bbd9e7d0e657c1cd0e995046520f1133674",
+    "reference_sha256": "7aa996ad7b49f6afc55f68864ac4935c7271eba6faa091a5107072216545ede2",
+    "group": "touching"
+  },
+  {
+    "board": "board_15.png",
+    "reference": "reference_15.png",
+    "target_bbox": null,
+    "board_sha256": "c2c7270da3187bf45eb786d110c9e448ccea1d5ca26b41f93bee9e9c102465e6",
+    "reference_sha256": "395324606917de248cd10ed679dce9857463074d95496592c1cb96a11dbc2dcf",
+    "group": "absent"
+  }
+]
