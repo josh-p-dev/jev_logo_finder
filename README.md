@@ -3,7 +3,7 @@
 [![Offline checks](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/checks.yml/badge.svg)](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/checks.yml)
 [![Quality gates](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/quality-gates.yml/badge.svg)](https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/quality-gates.yml)
 
-**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[48-Board Blind Exam Viewer](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)** · **[Frozen Release `blind-exam-v1`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1)** · [Blind exam protocol](blind_exam/README.md) · [Experiment log](RESEARCH.md) · [ECOC screening](docs/ecoc-screening.md) · [Jev 1.14 guide](docs/jev/README.md) · [CI quality gates](docs/quality-gates.md)
+**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[48-Board Blind Exam Viewer](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)** · **[Frozen Release `blind-exam-v1`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1)** · [Blind exam protocol](blind_exam/README.md) · [Experiment log](RESEARCH.md) · [ECOC screening](docs/ecoc-screening.md) · [PR integrity gate](docs/jev-pr-gate.md) · [Metacognitive Jev](docs/metacognitive-jev.md) · [Jev 1.14 guide](docs/jev/README.md) · [CI quality gates](docs/quality-gates.md)
 
 Find one small symbol inside a crowded image — or abstain cleanly when the evidence is weak. Deterministic computer vision (`fast_cv.py`, `windows.py`) proposes candidate locations, **[TypeSafe AI's Jev (`jev-1.14.0`) System One model](https://docs.typesafe.ai/images)** makes calibrated perceptual judgments over shared `state`, and deterministic decision code verifies matches, rejects absent boards, and records every artifact for zero-key offline replay.
 
@@ -11,7 +11,7 @@ Find one small symbol inside a crowded image — or abstain cleanly when the evi
 
 ![Auto replay showing the exact location, reference, matched pixels, and one-request receipt](example/auto.jpg)
 
-> **Strict Evidence Boundary:** Every metric below is separated by execution tier — **Verified Live Jev API (`jev-1.14.0`)** runs archived in [`example/trials.json`](example/trials.json) and [`RESEARCH.md`](RESEARCH.md) (`benchmarks/runs/`) are never mixed with **Offline / Local** baselines (`blind_exam/`, `fast_cv.py`, `jev.py` loopback transport, or standalone `ecoc.py`).
+> **Strict Evidence Boundary:** Every metric below is separated by execution tier — **Verified Live Jev API (`jev-1.14.0`)** runs archived in [`example/trials.json`](example/trials.json) and [`RESEARCH.md`](RESEARCH.md) (`benchmarks/runs/`) are never mixed with **Offline / Local** baselines (`blind_exam/`, `fast_cv.py`, `jev.py` loopback transport, or standalone `ecoc.py`, `jev_gate.py`, and `jev_metacog.py`).
 
 ---
 
@@ -271,6 +271,43 @@ Each exam deals **48 boards** across two constant-topology families — **24 Orc
 
 ---
 
+## Beyond Image Processing: System One Across Code, Search Control & Curation
+
+> **Tier: Standalone Offline-Verified Modules (`--dry-run` default; explicit `--live` opt-in).** Both [`jev_gate.py`](jev_gate.py) (`jev-gate/1.0`, [`docs/jev-pr-gate.md`](docs/jev-pr-gate.md)) and [`jev_metacog.py`](jev_metacog.py) (`jev-metacog/1.0`, [`docs/metacognitive-jev.md`](docs/metacognitive-jev.md)) validate every generated `POST /v1/systemone` payload against [`docs/jev/openapi.json`](docs/jev/openapi.json) offline and enforce strict Jev 1.14 wire, image, MAD confidence, and companion-`noul` gates. Token/cost figures below are offline estimates at `$0.042 / 1M` input tokens (`$0` output tokens).
+
+Because `jev-1.14.0` evaluates mixed parallel questions over any structured JSON + image `state` with free output tokens, the exact same System One architecture generalizes beyond fixed-template logo search to **PR integrity auditing**, **multimodal search-compute routing**, **zero-reference semantic localization**, and **active hard-negative curation**:
+
+| Capability & Module | System One Design (`jev-1.14.0`) | Headers & Packing Discipline | Offline Est. Tokens / Cost | Guide |
+| --- | --- | --- | ---: | --- |
+| **PR Integrity Gate** ([`jev_gate.py`](jev_gate.py)) | **1 batched pure-text call/chunk (`8` questions):** `6` atomic `noul` checks (`hardcodes_coordinates`, `hardcodes_palette`, `peeks_at_labels`, `suppresses_failures`, `leaks_secrets`, `uses_jev_genuinely`) + 5-level `engineering_craft` `score` (`MAD_unif = 1.2`) + 3-way `verdict` `choice` (`p_max / p_second` + `--verify-order` cyclic rotation); exits `0` / `2` / `3` / `1` | Omits `TypeSafe-Danger-Zone-Images`; strict UTF-8 no-BOM, finite JSON, depth `<= 64`, `32k/64k` default (`262k` w/ `--long-context`) | `~2,400` tok / **`~$0.00010`** *(~100-line PR)* | [`docs/jev-pr-gate.md`](docs/jev-pr-gate.md) |
+| **Multimodal Metacognitive Router** ([`jev_metacog.py`](jev_metacog.py) `route`) | Fuses `896 px` board overview + `280 × 280` reference + pre-bucketed OpenCV telemetry (`1,486` proposals, `top_corr = 0.980`, `corr_margin = 0.127` on `HZicDELakAAsa1W.jpg`) in **1 shared `state`** (`target_present`, in-request reversed `scene_regime`/`multiplicity`, `needs_rotation`, `cv_shortlist_reliable`, 4-level `visual_difficulty` MAD) → routes across 6 strategies | `TypeSafe-Danger-Zone-Images: true`; 1x image encoding across 8 parallel questions; zero extra round-trip for order debiasing | `3,181` tok / **`~$0.000134`** *(1 router call)* | [`docs/metacognitive-jev.md`](docs/metacognitive-jev.md) |
+| **Zero-Reference & Hybrid Semantic Search** ([`jev_metacog.py`](jev_metacog.py) `semantic`) | Composable `text_only` (**zero reference PNG**, impossible for OpenCV), `reference_only`, or `hybrid` (`--reference` + `--where` predicate) across overlapping Wave 1 tiles (`noul` + `box` + 4-level `score`) → `2.5×` zoom-refine Wave 2 + exact `unmap_box` + companion-`noul` & MAD abstention | `TypeSafe-Danger-Zone-Images: true`; every tile strictly `[280, 1568]` px; skips Wave 2 completely when Wave 1 `noul` rejects | `10,272` W1 / `14,547` max / **`~$0.000611`** *(`text_only`, 8 tiles)* | [`docs/metacognitive-jev.md`](docs/metacognitive-jev.md) |
+| **Active Blind-Exam Decoy Curator** ([`jev_metacog.py`](jev_metacog.py) `curate`) | Generates 9 deterministic structural mutations (incl. exact-copy control) or loads `--candidates-dir`; evaluates `is_identical` (`noul`) + 4-level `silhouette_similarity` (`score`), strictly rejecting duplicates (`> 0.15`), flagging bimodal ratings (`MAD < 0.50`) as `ambiguous`, and ranking top-K hard negatives | `TypeSafe-Danger-Zone-Images: true`; packs `reference` + all candidates **once** in shared `state` (**47.4%–49.4% visual token savings** across `2 × N` questions, auto-chunked `<= 64k/32k` & `32 MiB`) | `5,846` tok / **`~$0.000246`** *(9 candidates, 1 call)* | [`docs/metacognitive-jev.md`](docs/metacognitive-jev.md) |
+
+### Try Beyond-Vision Modules (1-Line `--dry-run` & `--live` Commands)
+
+All commands default to offline `--dry-run` (zero network access, zero API key reads); pass `--live` explicitly with `TYPESAFE_API_KEY` (or `--key-file PATH`) to execute against `https://api.typesafe.ai/v1/systemone`:
+
+```sh
+# 1. PR Integrity Gate — offline dry-run (default) vs live audit of current diff
+python jev_gate.py --base origin/main --verify-order
+python jev_gate.py --base origin/main --verify-order --live --json-out gate.json --markdown-out comment.md
+
+# 2. Multimodal Metacognitive Search Controller — offline dry-run vs live routing plan
+python jev_metacog.py route assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --dry-run
+python jev_metacog.py route assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --live --json-out route_plan.json
+
+# 3. Zero-Reference Semantic Search (no reference PNG!) — offline dry-run vs live
+python jev_metacog.py semantic assets/HZicDELakAAsa1W.jpg --query "two interlocking isometric hexagons forming an 8-hole vertical prism" --dry-run
+python jev_metacog.py semantic assets/HZicDELakAAsa1W.jpg --query "two interlocking isometric hexagons forming an 8-hole vertical prism" --live --json-out semantic_hit.json
+
+# 4. Active Blind-Exam Decoy Curator — offline dry-run vs live hard-negative ranking
+python jev_metacog.py curate assets/typesafeLogo.png --dry-run
+python jev_metacog.py curate assets/typesafeLogo.png --live --json-out curated_decoys.json
+```
+
+---
+
 ## Honest Limits & Failure Modes
 
 Following [`RESEARCH.md`](RESEARCH.md) and [`docs/jev/jaggedness-and-craft.md`](docs/jev/jaggedness-and-craft.md):
@@ -279,7 +316,7 @@ Following [`RESEARCH.md`](RESEARCH.md) and [`docs/jev/jaggedness-and-craft.md`](
 2. **Synthetic suite shortcuts & why `blind-exam-v1` exists:** In [`benchmarks/loops.json`](benchmarks/loops.json), every target has one enclosed hole while distractors have zero or two; in [`benchmarks/letters.json`](benchmarks/letters.json), absent boards share one polarity and sequence position. [`blind_exam/`](blind_exam/README.md) removes hole-count shortcuts and separates solver freeze from deal seed, but real-world photographs, unseen logo families, and live `jev-screen` blind-exam scores remain to be measured on fresh runs.
 3. **Single-model correlated votes:** Latin-square quadrant rotation eliminates *positional* bias, not shared perceptual errors made by `jev-1.14.0` across permutations (which is why [`example/absent.json`](example/absent.json) placed `6/8` votes on one decoy before companion `Noul = 0.11` vetoed it).
 4. **Segmentation and budget tradeoffs:** Default `--mode hybrid --screen 4` misses touching or disconnected strokes (use `--screen 12` or `--mode auto`). On ambiguous boards, `--mode auto` can traverse clear-pair → screen 12 → four grids → tile pyramid and spend more tokens than the baseline. In `--mode pure`, coarse pruning can drop small marks, and hero boxes hit `4/4` at `IoU >= 0.5` (`0.546–0.686`) rather than pixel-exact contours.
-5. **Offline-only coverage on newer modules:** `ecoc.py`, `--any-angle` de-rotation, and the `blind-exam-v1` Round 1 controls are verified offline/locally and should not be conflated with live `jev-1.14.0` accuracy until measured in paired live runs.
+5. **Offline-only coverage on newer modules:** `ecoc.py`, `jev_gate.py`, `jev_metacog.py`, `--any-angle` de-rotation, and the `blind-exam-v1` Round 1 controls are verified offline/locally (including OpenAPI contract validation and mock oracles) and should not be conflated with live `jev-1.14.0` accuracy until calibrated in paired live runs.
 
 ---
 
@@ -300,7 +337,7 @@ cmp benchmarks/loops.json results/loops/manifest.json
 python benchmark.py results/letters/manifest.json
 ```
 
-The unit suite (**102 offline tests**) recomputes all 14 saved benchmark reports from their boxes and frozen manifests, validates `jev.py` multipart wire contracts and real loopback pooling, checks `fast_cv.py` parity and rotation recovery, verifies `ecoc.py` math, and checks `blind_exam/` SHA-256 commitments (`python -m unittest discover -s blind_exam -p "test_*.py" -v`). Paid benchmarking always requires an explicit `--live` flag.
+The unit suite (**141 offline tests**) recomputes all 14 saved benchmark reports from their boxes and frozen manifests, validates `jev.py` multipart wire contracts and real loopback pooling, checks `fast_cv.py` parity and rotation recovery, verifies `ecoc.py` math, validates `jev_gate.py` and `jev_metacog.py` OpenAPI 3.1 payloads, calibration gates, coordinate unmapping, and mock oracles, and checks `blind_exam/` SHA-256 commitments (`python -m unittest discover -s blind_exam -p "test_*.py" -v`). Paid benchmarking and beyond-vision live calls always require an explicit `--live` flag.
 
 ---
 
@@ -313,6 +350,8 @@ The unit suite (**102 offline tests**) recomputes all 14 saved benchmark reports
 | [`jev.py`](jev.py) | Thread-safe pooled multipart `jev-1.14.0` client, binary image & contract validator, `zstd`/`gzip` compression, `score` validation, telemetry |
 | [`pyramid.py`](pyramid.py) · [`windows.py`](windows.py) · [`imaging.py`](imaging.py) | Zero-CV overlapping tile pyramid + masked deletion control (`--mode pure`), dense multi-scale window reference, EXIF & alpha-matte image loader |
 | [`ecoc.py`](ecoc.py) · [`docs/ecoc-screening.md`](docs/ecoc-screening.md) | Standalone offline-verified `PG(2,2)` / `PG(2,3)` projective-plane screening, Shared-State Packing Law, 4-level `score` MAD gate, and e-value abstention |
+| [`jev_gate.py`](jev_gate.py) · [`docs/jev-pr-gate.md`](docs/jev-pr-gate.md) | System One PR integrity gate (`jev-gate/1.0`): audits diffs & benchmark receipts in one pure-text parallel call (`6 noul` + 5-level `score` MAD + `choice` separation & `--verify-order`) |
+| [`jev_metacog.py`](jev_metacog.py) · [`docs/metacognitive-jev.md`](docs/metacognitive-jev.md) | Multimodal metacognitive search controller (`route`), zero-reference & hybrid semantic tile search (`semantic`), and shared-state active blind-exam decoy curator (`curate`) (`jev-metacog/1.0`) |
 | [`replay.py`](replay.py) · [`proof.py`](proof.py) | Zero-key offline interactive `replay.html` generator and four-grid visual proof sheet renderer |
 | [`benchmark.py`](benchmark.py) · [`benchmarks/letters.py`](benchmarks/letters.py) · [`benchmarks/loops.py`](benchmarks/loops.py) · [`RESEARCH.md`](RESEARCH.md) | Reproducible synthetic generators (`letters.py`, `loops.py`), archived live runs, experiment log, and methodology |
 | [`blind_exam/README.md`](blind_exam/README.md) · [`blind_exam/frozen.json`](blind_exam/frozen.json) · [`blind_exam/protocol.sha256`](blind_exam/protocol.sha256) | Cryptographically committed post-submission 48-board blind exam protocol (`blind-exam-v1`), SHA-256 manifests, and Round 1 offline baseline summaries |
