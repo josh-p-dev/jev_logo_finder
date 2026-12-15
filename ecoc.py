@@ -27,10 +27,14 @@ MIN_PIXELS = MIN_SIDE * MIN_SIDE
 MAX_PIXELS = MAX_SIDE * MAX_SIDE
 MAX_BODY_BYTES = 32 * 1024 * 1024
 MAX_SINGLE_FILE_BYTES = 16 * 1024 * 1024
+DEFAULT_PER_REQUEST_CONTEXT_TOKENS = 64_000
+DEFAULT_PER_QUESTION_CONTEXT_TOKENS = 32_000
+LONG_CONTEXT_TOKENS = 262_000
 
 # Calibrated against recorded live `jev-1.14.0` telemetry (`example/run.json`):
 # 280x280 ref -> 256 visual tokens, 560x560 grid -> 1,024 visual tokens.
 VISUAL_PIXEL_DIVISOR = 306.25
+DEFAULT_TEXT_TOKENS_PER_QUESTION = 60
 INPUT_USD_PER_MILLION = 0.042
 
 SCORE_RUBRIC_LEVELS: tuple[str, str, str, str] = (
@@ -74,6 +78,9 @@ class PackingEstimate:
     single_call_visual_tokens: int
     concurrent_visual_tokens: int
     recommended_mode: str
+    per_request_tokens: int
+    per_question_tokens: int
+    within_default_context: bool
     single_call_cost_usd: float
     concurrent_cost_usd: float
 
@@ -84,12 +91,15 @@ def estimate_packing_plan(
     *,
     ref_wh: tuple[int, int] = (280, 280),
     image_wh: tuple[int, int] = (560, 560),
+    text_tokens_per_question: int = DEFAULT_TEXT_TOKENS_PER_QUESTION,
 ) -> PackingEstimate:
     """Apply the Shared-State Packing Law: (T - 1) * V_ref < T * (Q - 1) * V_p."""
     if num_images < 1:
         raise ValueError("num_images must be >= 1")
     if questions_per_image < 1:
         raise ValueError("questions_per_image must be >= 1")
+    if text_tokens_per_question < 0:
+        raise ValueError("text_tokens_per_question must be >= 0")
 
     ref_tokens = estimate_visual_tokens(*ref_wh)
     image_tokens = estimate_visual_tokens(*image_wh)
@@ -99,6 +109,19 @@ def estimate_packing_plan(
         num_images * (questions_per_image - 1) * image_tokens
     )
     mode = "concurrent_state_shared" if concurrent_wins else "single_call_instructions"
+    if mode == "concurrent_state_shared":
+        per_req_tokens = (
+            ref_tokens + image_tokens + questions_per_image * text_tokens_per_question
+        )
+    else:
+        per_req_tokens = (
+            single_vis + num_images * questions_per_image * text_tokens_per_question
+        )
+    per_q_tokens = ref_tokens + image_tokens + text_tokens_per_question
+    within_default = (
+        per_req_tokens <= DEFAULT_PER_REQUEST_CONTEXT_TOKENS
+        and per_q_tokens <= DEFAULT_PER_QUESTION_CONTEXT_TOKENS
+    )
     return PackingEstimate(
         num_images=num_images,
         questions_per_image=questions_per_image,
@@ -107,6 +130,9 @@ def estimate_packing_plan(
         single_call_visual_tokens=single_vis,
         concurrent_visual_tokens=concurrent_vis,
         recommended_mode=mode,
+        per_request_tokens=per_req_tokens,
+        per_question_tokens=per_q_tokens,
+        within_default_context=within_default,
         single_call_cost_usd=single_vis * INPUT_USD_PER_MILLION / 1_000_000,
         concurrent_cost_usd=concurrent_vis * INPUT_USD_PER_MILLION / 1_000_000,
     )
@@ -229,6 +255,7 @@ class ProjectiveDesign:
             "pair_min_d": pair_min_d,
             "single_vs_pair_min_d": single_vs_pair_min_d,
             "single_errors_corrected": (d_min - 1) // 2,
+            "absent_noul_errors_corrected": (d_zero - 1) // 2,
             "pair_errors_corrected": (pair_min_d - 1) // 2,
             "disjunct_order": disjunct_order,
         }
@@ -373,6 +400,7 @@ def build_ecoc_requests(
     mode: str = "full",
     ref_wh: tuple[int, int] = (280, 280),
     image_bytes: dict[str, int] | None = None,
+    allow_long_context: bool = False,
 ) -> tuple[list[dict[str, Any]], PackingEstimate]:
     """Build OpenAPI-compliant Jev 1.14 requests obeying the Shared-State Packing Law.
 
@@ -400,6 +428,18 @@ def build_ecoc_requests(
         ref_wh=ref_wh,
         image_wh=design.pool_wh,
     )
+    if not allow_long_context and not plan.within_default_context:
+        raise ValueError(
+            f"Estimated per-request context ({plan.per_request_tokens} tok) or "
+            f"per-question context ({plan.per_question_tokens} tok) exceeds Jev default "
+            f"{DEFAULT_PER_REQUEST_CONTEXT_TOKENS}/{DEFAULT_PER_QUESTION_CONTEXT_TOKENS} "
+            "limits without TypeSafe-Danger-Zone-Long-Context."
+        )
+    if plan.per_request_tokens > LONG_CONTEXT_TOKENS:
+        raise ValueError(
+            f"Estimated per-request context ({plan.per_request_tokens} tok) exceeds "
+            f"Jev {LONG_CONTEXT_TOKENS} long-context cap."
+        )
 
     ref_tag = "<img:ref>"
     if plan.recommended_mode == "single_call_instructions":

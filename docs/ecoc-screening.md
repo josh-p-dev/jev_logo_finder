@@ -24,15 +24,17 @@ For $T$ pool images (cost $V_p$ visual tokens each) compared against one referen
 
 $$(T - 1)\,V_{\text{ref}} < T(Q - 1)\,V_p$$
 
-- **$Q = 1$ (`noul_only`):** 1 single call (`PG(2,2)` = `5,632` visual tokens; `PG(2,3)` = `13,568` visual tokens).
-- **$Q \ge 2$ (`core` / `full`):** $T$ concurrent calls (`PG(2,2)` = `7,168` visual tokens; `PG(2,3)` = `16,640` visual tokens), saving >2× visual tokens and unlocking the 4-level `score` rubric at **0 extra visual tokens** and free output tokens.
+- **$Q = 1$ (`noul_only`):** 1 single call (`PG(2,2)` = `5,632` visual tokens; `PG(2,3)` = `13,568` visual tokens — both well inside Jev's default `64k` per-request / `32k` per-question context caps).
+- **$Q \ge 2$ (`core` / `full`):** $T$ concurrent calls (`PG(2,2)` = `7,168` visual tokens; `PG(2,3)` = `16,640` visual tokens across 13 calls, `~1,520` tokens per request), saving >2× visual tokens and unlocking the 4-level `score` rubric at **0 extra visual tokens** and free output tokens. `build_ecoc_requests()` enforces the `64k`/`32k` default context bounds unless `allow_long_context=True` is explicitly set.
 
 ## 2. Cyclic Projective-Plane Screening (`PG(2,2)` & `PG(2,3)`)
 
-| Design | Difference Set | Items / Pools | Pool Size & Geometry | Weight / Overlap | Slot Balance | $d_{\min}$ / $d_0$ | Single-Target Errs | `pair_min_d` | Dual-Target Errs |
+| Design | Difference Set | Items / Pools | Pool Size & Geometry | Weight / Overlap | Slot Balance | $d_{\min}$ / $d_0$ | Single-Target Errs (`d_min` / `d_0` noul-only) | `pair_min_d` | Dual-Target Errs |
 |---|---|---:|---|---|---|---:|---:|---:|---:|
-| `PG(2,2)` Fano-7 | `{0, 1, 3} mod 7` | 7 / 7 | 3 (`840x280` strip) | `w=3`, `lambda=1` | 100% cyclic Youden | `4` / `3` | 1 | `2` | 0 (exact 0-err) |
-| `PG(2,3)` Singer-13 | `{0, 1, 3, 9} mod 13` | 13 / 13 | 4 (`560x560` 2×2) | `w=4`, `lambda=1` | 100% cyclic Youden | `6` / `4` | 2 | `4` | 1 |
+| `PG(2,2)` Fano-7 | `{0, 1, 3} mod 7` | 7 / 7 | 3 (`840x280` strip) | `w=3`, `lambda=1` | 100% cyclic Youden | `4` / `3` | 1 / 1 | `2` | 0 (exact 0-err) |
+| `PG(2,3)` Singer-13 | `{0, 1, 3, 9} mod 13` | 13 / 13 | 4 (`560x560` 2×2) | `w=4`, `lambda=1` | 100% cyclic Youden | `6` / `4` | 2 / 1* | `4` | 1 |
+
+*\*`PG(2,3)` has pairwise target distance `d_min = 6` (2-error separation between targets) and distance `d_0 = 4` from the all-zero absent codeword (so symmetric 2-of-4 `noul` false negatives tie the absent codeword under pure `noul` alone, and require companion `choice` log-Bayes-factor evidence on the 2 surviving positive pools to break the tie cleanly).*
 
 `decode_ecoc()` combines Noisy-OR pool `noul` log-likelihood with an unbiased uniform-null `choice` log-Bayes-factor (`log(m * q)`), **strictly gated by companion `noul > presence_threshold` and `min_positive_pools >= 2`** so forced `choice` on negative pools can never manufacture a false positive.
 

@@ -72,6 +72,7 @@ class ProjectiveDesignTests(unittest.TestCase):
         self.assertEqual(m22["pair_min_d"], 2)
         self.assertEqual(m22["single_vs_pair_min_d"], 2)
         self.assertEqual(m22["single_errors_corrected"], 1)
+        self.assertEqual(m22["absent_noul_errors_corrected"], 1)
         self.assertEqual(m22["pair_errors_corrected"], 0)
         self.assertEqual(m22["disjunct_order"], 2)
         self.assertEqual(ecoc.PG22.pool_wh, (840, 280))
@@ -90,6 +91,7 @@ class ProjectiveDesignTests(unittest.TestCase):
         self.assertEqual(m23["pair_min_d"], 4)
         self.assertEqual(m23["single_vs_pair_min_d"], 3)
         self.assertEqual(m23["single_errors_corrected"], 2)
+        self.assertEqual(m23["absent_noul_errors_corrected"], 1)
         self.assertEqual(m23["pair_errors_corrected"], 1)
         self.assertEqual(m23["disjunct_order"], 3)
         self.assertEqual(ecoc.PG23.pool_wh, (560, 560))
@@ -146,6 +148,29 @@ class PackingAndOpenAPITests(unittest.TestCase):
         q4_singer = ecoc.estimate_packing_plan(13, 4, image_wh=ecoc.PG23.pool_wh)
         self.assertEqual(q4_singer.recommended_mode, "concurrent_state_shared")
         self.assertEqual(q4_singer.concurrent_visual_tokens, 16640)
+        self.assertTrue(q4_singer.within_default_context)
+        self.assertLess(
+            q4_singer.per_request_tokens, ecoc.DEFAULT_PER_REQUEST_CONTEXT_TOKENS
+        )
+
+        # Single-call Singer-13 noul_only stays safely under the 64k default context cap.
+        q1_singer = ecoc.estimate_packing_plan(13, 1, image_wh=ecoc.PG23.pool_wh)
+        self.assertEqual(q1_singer.recommended_mode, "single_call_instructions")
+        self.assertTrue(q1_singer.within_default_context)
+        self.assertLess(
+            q1_singer.per_request_tokens, ecoc.DEFAULT_PER_REQUEST_CONTEXT_TOKENS
+        )
+
+        # Excessive single-call fan-out (> 64k default per_request_context) is flagged and rejected.
+        over_64k = ecoc.estimate_packing_plan(13, 1, image_wh=(1400, 1400))
+        self.assertFalse(over_64k.within_default_context)
+        large_singer = ecoc.make_design("PG(2,3)", tile_side=700)
+        with self.assertRaises(ValueError):
+            ecoc.build_ecoc_requests(large_singer, mode="noul_only")
+        reqs_long, _ = ecoc.build_ecoc_requests(
+            large_singer, mode="noul_only", allow_long_context=True
+        )
+        self.assertEqual(len(reqs_long), 1)
 
         with self.assertRaises(ValueError):
             ecoc.estimate_visual_tokens(148, 148)
@@ -256,6 +281,20 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(res_single.status, "found")
         self.assertEqual(res_single.decoded_ids, (target,))
         self.assertEqual(res_single.corrected_errors, 2)
+
+        # Explicit d_0 = 4 vs d_min = 6 distinction: with symmetric 2-of-4 false negatives
+        # (p=0.08 vs p=0.92), pure noul alone ties the absent codeword (L(target) == L(absent)),
+        # while companion choice on the 2 surviving positive pools breaks the tie cleanly.
+        noul_only_two_err = [
+            ecoc.PoolObservation(o.pool_idx, o.noul) for o in obs_single
+        ]
+        res_two_err_noul = ecoc.decode_ecoc(ecoc.PG23, noul_only_two_err, max_targets=1)
+        self.assertAlmostEqual(
+            res_two_err_noul.noul_scores[(target,)],
+            res_two_err_noul.noul_scores[()],
+            places=6,
+        )
+        self.assertGreater(res_single.margin_over_absent, 2.0)
 
         # Dual targets (0, 5) on PG(2,3) with 1 corrupted pool -> exact recovery.
         targets = (0, 5)
