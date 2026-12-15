@@ -877,46 +877,151 @@ select:focus { border-color: var(--cyan); }
   }
   .pill { white-space: normal; }
 }
+
+/* === '07 SCENE × GLITCHED UNIFIED CHROME OVERRIDES === */
+:root { --lime: #ccff00; --pink: #ff1e8a; --cyan: #00f0ff; }
+code, .code-chip {
+  font-family: var(--font-mono) !important;
+  color: var(--cyan) !important;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  font-weight: 700;
+}
+.topbar-wrap {
+  position: relative; z-index: 50;
+  background: rgba(8, 10, 18, 0.96);
+  border-bottom: 1px solid var(--border);
+}
+.topbar-wrap::after {
+  content: ""; display: block; height: 2px;
+  background: linear-gradient(90deg, var(--cyan) 0%, var(--pink) 46%, #ffe600 76%, var(--lime) 100%);
+}
+.site-topbar {
+  max-width: 1360px; margin: 0 auto; padding: 8px 20px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
+}
+.brand-tag {
+  display: inline-flex; align-items: center; gap: 8px;
+  font: 800 12px/1.2 var(--font-mono); letter-spacing: 0.05em; color: #ffffff;
+}
+.brand-sq {
+  display: inline-grid; place-items: center; width: 18px; height: 18px;
+  background: var(--pink); border: 1px solid #ffffff; color: #05060a; font-size: 11px; font-weight: 900;
+}
+.brand-tag .ver {
+  color: var(--lime); border: 1px solid rgba(204, 255, 0, 0.48); background: rgba(204, 255, 0, 0.11);
+  padding: 2px 6px; font-size: 11px; white-space: nowrap;
+}
+.suite-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.suite-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 5px 10px; border: 1px solid var(--border-hi); background: var(--bg-elev);
+  color: #e4ecff; text-decoration: none; font: 700 11.5px/1.2 var(--font-mono); white-space: nowrap;
+  border-radius: 0; transition: border-color .12s, background .12s, color .12s;
+}
+.suite-pill:hover { border-color: var(--cyan); color: #ffffff; text-decoration: none; background: #10172b; }
+.suite-pill.active {
+  border-color: #ffffff; background: var(--pink); color: #ffffff;
+  box-shadow: 2px 2px 0 var(--cyan);
+}
+.suite-pill.cta { border-color: var(--lime); background: rgba(204, 255, 0, 0.11); color: var(--lime); }
+.suite-pill.cta:hover { background: var(--lime); color: #05060a; }
+
+.container { padding: 12px 20px 44px; }
+.pill { border-radius: 2px !important; font-family: var(--font-mono); padding: 2px 7px; font-size: 10.5px; }
+.btn, .tab-btn, .card, .kpi-card, .seg, .seg button, .board-frame, .two-copy-stage,
+.two-copy-box, .hero-stat-chip, .hero-equation, .callout, .cand-card, .metric-mini {
+  border-radius: 2px !important;
+}
+.tab-bar { background: rgba(5, 6, 10, 0.94); padding: 7px 0 9px; margin-bottom: 12px; }
+.tab-btn { padding: 7px 13px; font-family: var(--font-mono); font-size: 12px; }
+.tab-btn.active {
+  background: var(--pink); border-color: #ffffff; color: #ffffff;
+  box-shadow: 2px 2px 0 var(--cyan);
+}
+.tab-btn.active .tab-kbd { background: #05060a; color: var(--lime); }
+
+.hero-window {
+  position: relative; margin: 2px 0 10px; background: var(--card);
+  border: 1px solid #ffffff; box-shadow: 5px 5px 0 rgba(255, 30, 138, 0.45);
+  overflow: hidden;
+}
+.hero-window::before, .hero-window::after {
+  content: ""; position: absolute; top: 32px; bottom: 0; width: 6px; z-index: 2; pointer-events: none;
+  background: repeating-conic-gradient(var(--pink) 0% 25%, #ffffff 0% 50%) 0 0/6px 6px;
+  opacity: 0.9;
+}
+.hero-window::before { left: 0; }
+.hero-window::after { right: 0; }
+.hero-winbar {
+  position: relative; z-index: 3;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 5px 12px; min-height: 32px;
+  background:
+    repeating-linear-gradient(-45deg, rgba(255, 30, 138, 0.28) 0 6px, rgba(12, 15, 28, 0.88) 6px 12px),
+    linear-gradient(90deg, #2a0922 0%, #0b0f1e 65%, #0a1924 100%);
+  border-bottom: 1px solid #ffffff;
+}
+.hero-winbar::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -3px; height: 2px;
+  background: linear-gradient(90deg, var(--pink) 0%, #ffe600 45%, var(--lime) 72%, var(--cyan) 100%);
+}
+.hero-wintitle {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0;
+  font: 800 11.5px/1.2 var(--font-mono); letter-spacing: 0.06em; color: #ffffff;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.hero-wintitle .dot { width: 10px; height: 10px; background: var(--pink); border: 1.5px solid #ffffff; flex: 0 0 auto; }
+.hero-wintitle .dim { color: #c9d6f4; font-weight: 600; }
+.hero-winctls { display: inline-flex; gap: 4px; flex: 0 0 auto; }
+.hero-winctls span {
+  display: inline-grid; place-items: center; width: 18px; height: 18px;
+  border: 1px solid #ffffff; background: #070912; color: #ffffff;
+  font: 800 10px/1 var(--font-mono); user-select: none;
+}
+.hero-winctls span.x { background: var(--pink); }
+
+.hero-judge-panel {
+  margin: 0 !important; padding: 11px 18px 12px !important;
+  border: 0 !important; box-shadow: none !important; background: transparent !important;
+}
+.hero-kicker-row { margin-bottom: 8px !important; padding-bottom: 6px !important; }
+.hero-pillar { padding: 9px 11px !important; gap: 6px !important; }
+.kpi-ribbon { margin: 10px 0 10px !important; gap: 8px !important; }
+.kpi-card { padding: 8px 10px !important; }
+.kpi-val { font-size: 17px !important; }
+@media (max-width: 640px) {
+  .site-topbar { padding: 8px 12px; }
+  .suite-pill { padding: 4px 8px; font-size: 11px; }
+  .hero-window::before, .hero-window::after { width: 4px; background-size: 4px 4px; }
+  .hero-judge-panel { padding: 10px 10px 12px !important; }
+}
+
 </style>
 </head>
 <body>
-<div class="container">
-
-  <!-- TOP NAVIGATION BANNER -->
-  <nav class="site-nav-banner" aria-label="Portfolio Navigation">
-    <div class="site-nav-label">
-      <span class="pulse-dot" aria-hidden="true"></span>
-      <span><strong><span class="ast">*</span>typesafe logo finder</strong> · <span class="mono">jev-1.14.0</span> System One Suite</span>
-    </div>
-    <div class="site-nav-links">
-      <a class="nav-pill nav-pill-primary" href="./nightmix.html">Interactive Walkthrough</a>
-      <a class="nav-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
-      <a class="nav-pill" href="./intent.html">Spatial --where Demo</a>
-      <a class="nav-pill" href="https://github.com/josh-p-dev/jev_logo_finder/tree/main" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
+<div class="topbar-wrap">
+  <nav class="site-topbar" aria-label="Portfolio Navigation">
+    <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver">jev-1.14.0</span></span>
+    <div class="suite-nav">
+      <a class="suite-pill active" href="./index.html" aria-current="page">Interactive Showcase</a>
+      <a class="suite-pill" href="./nightmix.html">Interactive Walkthrough</a>
+      <a class="suite-pill" href="./challenge.html">Round 1 Offline (32/48)</a>
+      <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
+      <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main) ↗</a>
     </div>
   </nav>
+</div>
 
-  <!-- TOP HEADER -->
-  <header class="topbar">
-    <div class="brand-wrap">
-      <div class="brand-row">
-        <h1><span class="ast">*</span>typesafe logo finder</h1>
-        <span class="pill pill-emerald"><span class="pulse-dot"></span> jev-1.14.0</span>
-        <span class="pill pill-cyan">Zero-CDN Offline Receipts</span>
-      </div>
-      <div class="subtitle">
-        Perceptual Rescue &amp; Zero-Hallucination Abstention: Blind Round 2 <span class="mono">26/48 &rarr; 47/48</span> (<span class="mono">0</span> FA), <span class="mono">6/8 &rarr; 0.11</span> decoy veto, <span class="mono">0.85 &rarr; 0.04</span> causal mask, and <span class="mono">361.1 ms / 955 tok / $0.000040</span> 1-call packing.
-      </div>
+<div class="container">
+  <!-- 10-SECOND COLD-JUDGE HERO PANEL IN '07 WINDOW CHROME -->
+  <div class="hero-window">
+    <div class="hero-winbar">
+      <span class="hero-wintitle"><span class="dot" aria-hidden="true"></span> finder.py <span class="dim">// SYSTEM ONE EXPLORER · jev-1.14.0 · ZERO-CDN OFFLINE RECEIPTS</span></span>
+      <span class="hero-winctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
     </div>
-    <div class="top-actions">
-      <a class="btn btn-sm btn-cyan" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" target="_blank" rel="noopener noreferrer">Download 35.5s MP4</a>
-      <a class="btn btn-sm" href="./challenge.html">Round 1 Offline (32/48)</a>
-      <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/tree/main" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
-      <a class="btn btn-sm" href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
-    </div>
-  </header>
-
-  <!-- 10-SECOND COLD-JUDGE HERO PANEL -->
   <section class="hero-judge-panel" aria-label="Why Jev System One Makes Visual Search Cooler">
     <div class="hero-kicker-row">
       <div>
@@ -1030,6 +1135,7 @@ select:focus { border-color: var(--cyan); }
       </div>
     </div>
   </section>
+  </div>
 
   <!-- VERIFIED KPI RIBBON -->
   <section class="kpi-ribbon" aria-label="Verified Key Metrics">
@@ -1793,6 +1899,7 @@ select:focus { border-color: var(--cyan); }
   <footer class="footer">
     <div>
       <strong>*typesafe logo finder</strong> &middot; <span class="mono">jev-1.14.0</span> &middot;
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a> &middot;
       <a href="https://github.com/josh-p-dev/jev_logo_finder/tree/main" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a> &middot;
       <a href="./nightmix.html">Interactive Walkthrough</a> (<a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" target="_blank" rel="noopener noreferrer">35.5s MP4</a>) &middot;
       <a href="./intent.html">Spatial --where Demo</a> &middot;

@@ -3,399 +3,570 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
-<title>48-Board Blind Exam (Round 1 Control &amp; Round 2 Jev Results) · *typesafe logo finder</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Cpath stroke='%23294aca' stroke-width='2.8' fill='none' d='M2 10V2h8m6 0h8v8m0 6v8h-8m-6 0H2v-8'/%3E%3Ccircle cx='13' cy='13' r='5' fill='%23294aca'/%3E%3C/svg%3E">
+<title>48-Board Blind Exam (Round 1 32/48 vs Jev 1.14.0 47/48) · *typesafe logo finder</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/challenge.html">
-<meta name="description" content="it find typesafe logo fast — 48-board cryptographically committed blind exam comparing Round 1 offline controls (32/48) against Round 2 Jev jev-1.14.0 rank (47/48), two-copy tie-breaking, and shared-state packing.">
+<meta name="description" content="it find typesafe logo fast — Inspect all 48 cryptographically committed Round 1 blind exam boards (32/48 offline local CV) alongside Round 2 live Jev 1.14.0 results (47/48, 0 false alarms).">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="*typesafe logo finder">
-<meta property="og:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev jev-1.14.0 47/48">
-<meta property="og:description" content="Inspect all 48 Round 1 offline baseline boards alongside Round 2 live Jev rank results (47/48, 0 FA vs 26/48 wide NCC), decoy veto (6/8 -> 0.11), and causal mask deletion (0.85 -> 0.04).">
+<meta property="og:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev 1.14.0 47/48">
+<meta property="og:description" content="Inspect all 48 Round 1 offline baseline boards alongside Round 2 live Jev 1.14.0 rank results (47/48, 0 FA vs 26/48 wide NCC), decoy veto (6/8 -> 0.11), and causal mask deletion (0.85 -> 0.04).">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/challenge.html">
 <meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev jev-1.14.0 47/48">
-<meta name="twitter:description" content="Round 1 offline control (32/48) vs Round 2 Jev jev-1.14.0 (47/48, 0 FA), decoy veto (0.11), and single-request packing.">
+<meta name="twitter:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev 1.14.0 47/48">
+<meta name="twitter:description" content="Round 1 offline control (32/48) vs Round 2 Jev 1.14.0 (47/48, 0 FA), decoy veto (0.11), and single-request shared-state packing.">
 <meta name="twitter:image" content="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg">
 <style>
-:root{--paper:#f6f6f2;--ink:#17211f;--dim:#536361;--rule:#daddd8;--card:#ffffff;--soft:#eef1ec;--blue:#294aca;--blue-bg:#eef2ff;--red:#b83f21;--red-bg:#fdf0ec;--green:#086445;--green-bg:#eaf6f0;--amber:#8a4f00;--amber-bg:#fef6e6}
-*{box-sizing:border-box}
-body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.45 system-ui,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
-main{max-width:1180px;padding:18px 28px 34px;margin:auto}
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  color-scheme:dark;
+  --bg:#05060a;
+  --panel:#090b12;
+  --panel-alt:#0d101b;
+  --chrome:#131728;
+  --line:#2b334f;
+  --white:#ffffff;
+  --text:#f2f6ff;
+  --muted:#9aa7c4;
+  --dim:#6f7d9e;
+  --pink:#ff1e8a;
+  --pink-bg:rgba(255,30,138,.14);
+  --cyan:#00f0ff;
+  --cyan-bg:rgba(0,240,255,.11);
+  --lime:#ccff00;
+  --lime-bg:rgba(204,255,0,.11);
+  --amber:#ffb800;
+  --amber-bg:rgba(255,184,0,.12);
+  --mono:'JetBrains Mono','Cascadia Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:'Space Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,Roboto,sans-serif;
+}
+html,body{margin:0;padding:0;overflow-x:hidden;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+body{
+  min-height:100svh;
+  background-color:var(--bg);
+  background-image:
+    radial-gradient(ellipse 55% 40% at 14% 0%, rgba(255,30,138,.14), transparent 62%),
+    radial-gradient(ellipse 50% 42% at 88% 8%, rgba(0,240,255,.10), transparent 60%),
+    radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px);
+  background-size:100% 100%, 100% 100%, 20px 20px;
+}
 h1,h2,h3,p{margin:0}
-a{color:var(--blue);text-decoration:none}
-a:hover{text-decoration:underline}
-a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-.mono,code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
-code{background:var(--soft);padding:1px 5px;border-radius:4px;border:1px solid var(--rule)}
+a{color:var(--cyan);text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline;color:var(--white)}
+a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--white);outline-offset:2px}
+code,.mono{font-family:var(--mono);font-size:.9em}
+code{color:var(--cyan);background:transparent;border:0;padding:0}
+.nowrap{white-space:nowrap}
 
-/* Top Bar & Portfolio Navigation */
-.bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--rule);margin-bottom:14px}
-.brand{display:flex;align-items:center;gap:9px;font-weight:760;letter-spacing:-.04em;font-size:17px}
-.badge{display:inline-flex;align-items:center;gap:6px;color:var(--green);font-size:13px;font-weight:650;white-space:nowrap}
-.badge:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
-.badge-offline{color:var(--amber)}
+/* Single Unified Top Navigation Bar */
+.topbar-wrap{
+  position:relative;z-index:3;
+  background:rgba(8,10,18,.96);
+  border-bottom:1px solid var(--line);
+}
+.topbar-wrap::after{
+  content:"";display:block;height:2px;
+  background:linear-gradient(90deg,var(--cyan) 0%,var(--pink) 46%,#ffe600 76%,var(--lime) 100%);
+}
+.topbar{
+  max-width:1260px;margin:0 auto;padding:8px 18px;
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;
+}
+.brand-tag{
+  display:inline-flex;align-items:center;gap:8px;
+  font:800 12px/1.2 var(--mono);letter-spacing:.05em;color:var(--white);
+}
+.brand-sq{
+  display:inline-grid;place-items:center;width:18px;height:18px;
+  background:var(--pink);border:1px solid var(--white);color:#05060a;font-size:11px;font-weight:900;flex:0 0 auto;
+}
+.brand-tag .ver{
+  color:var(--lime);border:1px solid rgba(204,255,0,.48);background:var(--lime-bg);
+  padding:2px 6px;font-size:11px;white-space:nowrap;
+}
+.suite-nav{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.suite-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:5px 10px;border:1px solid var(--line);background:var(--panel);
+  color:#e4ecff;text-decoration:none;font:700 11.5px/1.2 var(--mono);white-space:nowrap;
+  transition:border-color .12s,background .12s,color .12s;
+}
+.suite-pill:hover{border-color:var(--cyan);color:var(--white);text-decoration:none;background:#10172b}
+.suite-pill.active{
+  border-color:var(--white);background:var(--pink);color:var(--white);
+  box-shadow:2px 2px 0 var(--cyan);
+}
+.suite-pill.cta{border-color:var(--lime);background:var(--lime-bg);color:var(--lime)}
+.suite-pill.cta:hover{background:var(--lime);color:#05060a}
 
-.site-nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:var(--card);border:1px solid var(--rule);border-radius:12px;margin-bottom:20px}
-.site-nav-links{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
-.nav-pill{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:620;border:1px solid var(--rule);background:var(--paper);color:var(--ink);white-space:nowrap}
-.nav-pill:hover{border-color:var(--blue);background:var(--blue-bg);text-decoration:none}
-.nav-pill.active{background:var(--ink);color:#fff;border-color:var(--ink)}
-.nav-pill.cta{background:var(--blue);color:#fff;border-color:var(--blue)}
-.nav-pill.cta:hover{background:#1f3bb3;color:#fff}
-.nav-pill.film{background:var(--green-bg);color:var(--green);border-color:rgba(8,100,69,.32)}
+main{max-width:1260px;margin:0 auto;padding:12px 18px 36px}
 
-/* 10-Second Cold-Judge Hero */
-.hero{background:var(--card);border:1px solid var(--rule);border-top:3px solid #ff1e8a;border-radius:10px;padding:16px 20px;margin-bottom:14px}
-.eyebrow{font:700 11px/1.3 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#b81260;margin-bottom:5px}
-.hero-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
-.hero-copy{flex:1 1 560px}
-.hero h1{font-size:clamp(26px,3.2vw,38px);line-height:1.08;letter-spacing:-.04em;font-weight:780}
-.hero-lead{font-size:14.5px;color:var(--dim);margin-top:7px;max-width:74ch}
-.hero-score{display:grid;grid-template-columns:repeat(2,minmax(130px,1fr));gap:10px;flex:0 0 auto;min-width:290px}
-.score-chip{padding:11px 13px;border-radius:11px;border:1px solid var(--rule);background:var(--paper)}
-.score-chip.win{background:var(--green-bg);border-color:rgba(8,100,69,.32)}
-.score-chip.warn{background:var(--red-bg);border-color:rgba(184,63,33,.28)}
-.score-chip b{display:block;font-size:22px;line-height:1.15;letter-spacing:-.03em}
-.score-chip.win b{color:var(--green)}
-.score-chip.warn b{color:var(--red)}
-.score-chip span{display:block;font-size:12px;color:var(--dim);margin-top:2px}
-.hero-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
-.btn-link{display:inline-flex;align-items:center;gap:5px;padding:7px 11px;border-radius:8px;font-size:12.5px;font-weight:640;border:1px solid var(--rule);background:var(--paper);color:var(--ink);white-space:nowrap}
-.btn-link:hover{border-color:var(--blue);background:var(--blue-bg);text-decoration:none}
-.btn-link.primary{background:var(--blue);border-color:var(--blue);color:#fff}
-.btn-link.primary:hover{background:#1e3bb0}
-.btn-link.emerald{background:var(--green-bg);border-color:rgba(8,100,69,.35);color:var(--green)}
+/* Main Cascading '07 OS Window holding Header + Interactive 48-Board Viewer RIGHT ABOVE THE FOLD */
+.os-cascade{position:relative;isolation:isolate;margin-bottom:16px}
+.os-cascade::before,.os-cascade::after{content:"";position:absolute;inset:0;pointer-events:none}
+.os-cascade::before{transform:translate(8px,-7px);z-index:-2;background:#070811;border:1px solid rgba(0,240,255,.28)}
+.os-cascade::after{transform:translate(4px,-3px);z-index:-1;background:#0a0a16;border:1px solid rgba(255,30,138,.50)}
+.os-window{
+  position:relative;background:var(--panel);border:1px solid var(--white);
+  box-shadow:0 16px 40px rgba(0,0,0,.65);overflow:hidden;
+}
+.os-window::before,.os-window::after{
+  content:"";position:absolute;top:32px;bottom:0;width:8px;z-index:2;pointer-events:none;
+  background:repeating-conic-gradient(var(--pink) 0% 25%, var(--white) 0% 50%) 0 0/8px 8px;
+  opacity:.92;
+}
+.os-window::before{left:0;border-right:1px solid var(--bg)}
+.os-window::after{right:0;border-left:1px solid var(--bg)}
 
-/* Three Cool-Jev Pillars */
-.pillars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
-.pillar{background:var(--paper);border:1px solid var(--rule);border-radius:8px;padding:10px 13px;display:flex;flex-direction:column;gap:5px;min-width:0}
-.pillar-tag{font:650 11px/1.2 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--blue)}
-.pillar h2{font-size:15.5px;line-height:1.25;letter-spacing:-.02em;font-weight:720}
-.pillar p,.pillar li{font-size:13px;color:var(--dim);line-height:1.45}
-.pillar ul{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:5px}
-.pillar b{color:var(--ink)}
-.pillar-foot{margin-top:auto;padding-top:6px;font-size:12.5px;font-weight:640;display:flex;flex-wrap:wrap;gap:10px}
-.pill-tag{display:inline-block;padding:1px 6px;border-radius:5px;font:600 11px/1.4 ui-monospace,monospace;background:var(--card);border:1px solid var(--rule);color:var(--ink)}
+.win-titlebar{
+  position:relative;z-index:3;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:5px 12px;min-height:32px;
+  background:
+    repeating-linear-gradient(-45deg,rgba(255,30,138,.28) 0 6px,rgba(12,15,28,.88) 6px 12px),
+    linear-gradient(90deg,#2a0922 0%,#0b0f1e 65%,#0a1924 100%);
+  border-bottom:1px solid var(--white);
+}
+.win-titlebar::after{
+  content:"";position:absolute;left:0;right:0;bottom:-3px;height:2px;
+  background:linear-gradient(90deg,var(--pink) 0%,#ffe600 45%,var(--lime) 72%,var(--cyan) 100%);
+}
+.win-title{
+  display:inline-flex;align-items:center;gap:8px;min-width:0;
+  font:800 11.5px/1.2 var(--mono);letter-spacing:.07em;color:var(--white);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.win-dot{width:11px;height:11px;background:var(--pink);border:1.5px solid var(--white);flex:0 0 auto}
+.win-title .dim{color:#c9d6f4;font-weight:600}
+.win-ctls{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto}
+.win-ctls span{
+  display:inline-grid;place-items:center;width:18px;height:18px;
+  border:1px solid var(--white);background:#070912;color:var(--white);
+  font:800 10.5px/1 var(--mono);user-select:none;
+}
+.win-ctls span.x{background:var(--pink)}
 
-/* Round 1 vs Round 2 Scorecard & Miss Callout */
-.compare-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;margin-bottom:22px}
-.panel{background:var(--card);border:1px solid var(--rule);border-radius:14px;padding:16px 18px;min-width:0}
-.panel-hd{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
-.panel h2{font-size:16.5px;font-weight:720;letter-spacing:-.02em}
-.table-wrap{overflow-x:auto;max-width:100%;border:1px solid var(--rule);border-radius:10px}
-table{width:100%;border-collapse:collapse;font-size:12.5px}
-th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--rule);vertical-align:top}
-th{background:var(--paper);color:var(--dim);font:650 11px/1.3 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.04em}
-tr:last-child td{border-bottom:none}
-tr.row-win td{background:var(--green-bg)}
-tr.row-ablation td{background:var(--amber-bg)}
-.miss-box{margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--amber-bg);border:1px solid rgba(138,79,0,.28);font-size:13px;color:var(--ink)}
-.miss-box p{margin-top:5px;color:var(--dim)}
-.miss-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px;font-size:12.5px;font-weight:620}
+.win-body{padding:12px 22px 16px}
 
-/* Round 1 Interactive Viewer (preserved baseline layout & IDs) */
-.viewer-shell{background:var(--card);border:1px solid var(--rule);border-radius:16px;padding:20px 22px}
-.viewer-top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--rule);margin-bottom:16px}
-.row,.legend,.foot,.stats,.viewer-nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.small,small{font:500 12px/1.4 ui-monospace,monospace;color:var(--dim)}
-.viewer-head{display:flex;align-items:center;justify-content:space-between;gap:16px}
-.viewer-head h2{font-size:clamp(22px,2.7vw,32px);line-height:1.12;letter-spacing:-.04em;font-weight:730}
-.viewer-head p{font-size:14.5px;color:var(--dim);margin-top:6px;max-width:64ch}
-.stats{gap:26px}
-.stat{display:flex;flex-direction:column;gap:1px}
-.stat b{letter-spacing:-.04em;font-size:26px;font-weight:670;line-height:1.2}
-.stat span{color:var(--dim);font-size:13px}
-.viewer-nav{margin:20px 0 14px}
-button,select{background:white;color:inherit;font:inherit;font-size:14px;font-weight:610;cursor:pointer;border-radius:9px;border:1px solid var(--rule);min-height:40px;padding:6px 12px}
-button:hover,select:hover{border-color:var(--blue)}
-select{max-width:235px;min-width:150px;text-overflow:ellipsis}
-button:disabled{opacity:.45;cursor:default}
-.arrows{display:flex;gap:5px}
-.arrows button{width:42px;padding:0;display:grid;place-items:center}
+/* Razor-Tight Above-the-Fold Header + 1-Line Progress Comparison Strip */
+.exam-hero{
+  padding-bottom:11px;margin-bottom:12px;
+  border-bottom:1px solid var(--line);
+}
+.hero-top{
+  display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 16px;
+}
+.exam-hero h1{
+  font:900 clamp(20px,2.5vw,29px)/1.08 var(--sans);letter-spacing:-.03em;color:var(--white);
+  text-shadow:-1.5px 0 var(--pink), 1.5px 0 var(--cyan);
+}
+.hero-miss-link{
+  display:inline-flex;align-items:center;gap:5px;padding:4px 9px;
+  border:1px solid var(--pink);background:var(--pink-bg);color:var(--white);
+  font:700 11.5px/1.2 var(--mono);white-space:nowrap;
+}
+.hero-miss-link:hover{background:var(--pink);color:var(--white);text-decoration:none}
+
+.score-bar-strip{
+  margin-top:9px;display:grid;grid-template-columns:1fr 1fr auto;gap:10px 14px;align-items:center;
+  background:#060811;border:1px solid var(--line);padding:8px 11px;
+}
+.sbar-item{display:flex;flex-direction:column;gap:4px;min-width:0}
+.sbar-hd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font:700 11px/1.2 var(--mono)}
+.sbar-hd span{color:var(--muted)}
+.sbar-hd b.cv{color:var(--pink)}
+.sbar-hd b.jev{color:var(--lime)}
+.sbar-track{height:7px;background:#151b30;position:relative;overflow:hidden}
+.sbar-fill-cv{height:100%;width:66.67%;background:linear-gradient(90deg,#ff1e8a,#ff6b4a)}
+.sbar-fill-jev{height:100%;width:97.92%;background:linear-gradient(90deg,var(--cyan),var(--lime))}
+.sbar-meta{
+  font:700 11px/1.35 var(--mono);color:var(--muted);text-align:right;white-space:nowrap;
+  border-left:1px solid var(--line);padding-left:12px;
+}
+.sbar-meta strong{color:var(--cyan)}
+
+/* Interactive 48-Board Viewer (Starts Immediately Above the Fold!) */
+.viewer-bar{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;
+  margin-bottom:10px;
+}
+.viewer-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+button,select{
+  background:#0a0e1b;color:var(--white);font:700 12.5px/1.2 var(--mono);cursor:pointer;
+  border:1px solid var(--line);min-height:34px;padding:5px 10px;border-radius:0;
+}
+button:hover,select:hover{border-color:var(--cyan);color:var(--cyan)}
+select{max-width:225px;min-width:145px;text-overflow:ellipsis}
+button:disabled{opacity:.4;cursor:default}
+.arrows{display:inline-flex;gap:4px}
+.arrows button{width:36px;padding:0;display:grid;place-items:center}
 svg{display:block}
-.filter{font-size:14px;font-weight:510;color:var(--dim);display:flex;align-items:center;gap:6px;cursor:pointer}
-input{accent-color:var(--blue);width:17px;height:17px;margin:0}
-.grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(320px,1fr);grid-template-rows:auto 1fr;gap:18px 28px}
-figure{margin:0;grid-row:1/3;grid-column:1;align-self:start}
-.frame{position:relative;overflow:hidden;border-radius:12px;line-height:0;background:#e9ece7}
-#board{width:100%;height:auto}
+.filter{
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;
+  padding:5px 9px;border:1px solid var(--line);background:#070a14;
+  font:700 11.5px/1.2 var(--mono);color:var(--text);min-height:34px;
+}
+.filter:hover{border-color:var(--pink)}
+.filter input{accent-color:var(--pink);width:15px;height:15px;margin:0}
+
+.stats{display:flex;flex-wrap:wrap;align-items:center;gap:14px}
+.stat{display:flex;align-items:baseline;gap:6px;font-family:var(--mono)}
+.stat b{font-size:15px;font-weight:800;color:var(--white)}
+.stat span{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+#alarms{color:var(--pink)}
+#complete{color:var(--amber)}
+#hits{color:var(--cyan)}
+
+.grid{
+  display:grid;grid-template-columns:minmax(0,1.65fr) minmax(300px,1fr);
+  grid-template-rows:auto 1fr;gap:12px 18px;align-items:start;
+}
+figure{margin:0;grid-row:1/3;grid-column:1;min-width:0}
+.frame{
+  position:relative;overflow:hidden;line-height:0;
+  background:#f2f4f0;border:1px solid var(--white);box-shadow:4px 4px 0 var(--pink);
+}
+#board{width:100%;height:auto;display:block}
 #overlay{inset:0;position:absolute;width:100%;height:100%;pointer-events:none}
-figcaption{padding:12px 0 0}
-.legend{justify-content:start;gap:17px;color:var(--dim);font-size:13px}
-.legend span{display:flex;align-items:center;gap:6px}
-.swatch{width:14px;height:14px;border-radius:3px;border:2px solid var(--blue)}
-.swatch.truth{border:2px dashed #ae4617}
-#reveal{border:none;background:none;padding:3px 0;min-height:32px;color:var(--blue);font-size:13px}
-.query h3,.detail h3{font-size:16px;line-height:1.2;letter-spacing:-.02em;font-weight:680}
-.refset,.crops{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
-.refset button{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:4px;padding:7px 8px 5px;border-radius:12px}
-.refset button[aria-pressed=true]{color:var(--blue);border-color:var(--blue);box-shadow:0 0 0 2px var(--blue);background:#f2f5ff}
-.refset img{width:100%;height:auto;aspect-ratio:1;object-fit:contain;border-radius:6px}
-.refset span{font:600 13px/1.4 ui-monospace,monospace}
-.detail{border-top:1px solid var(--rule);padding-top:16px}
-#verdict{display:inline-block;font-weight:710;font-size:21px;line-height:1.2;letter-spacing:-.034em}
-.good{color:var(--green)}.error{color:var(--red)}
-#reason{font-size:14px;color:var(--dim);min-height:39px;margin:6px 0 14px}
-.crops{margin:0;gap:8px}
-.crops div{text-align:center;font-size:12px;color:var(--dim)}
-.crop{width:100%;aspect-ratio:1;border:1px solid var(--rule);border-radius:9px;background:#edefeb;display:grid;place-items:center;overflow:hidden;font-size:13px;margin-bottom:6px}
+figcaption{
+  padding:8px 2px 0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+}
+.legend{display:flex;align-items:center;gap:14px;color:var(--muted);font:700 11.5px/1.2 var(--mono)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.swatch{width:13px;height:13px;border:2px solid #294aca;background:#ffffff22}
+.swatch.truth{border:2px dashed #ff5722}
+#reveal{
+  min-height:28px;padding:3px 9px;font-size:11.5px;border-color:var(--cyan);color:var(--cyan);
+}
+#reveal:hover{background:var(--cyan);color:#05060a}
+
+.side-card{
+  background:#060811;border:1px solid var(--line);padding:10px 12px;min-width:0;
+}
+.query h3,.detail h3{
+  font:800 11.5px/1.2 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--cyan);
+}
+.refset{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.refset button{
+  min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;
+  padding:6px;background:#0b0f1c;border:1px solid var(--line);
+}
+.refset button[aria-pressed=true]{
+  border-color:var(--white);background:var(--pink-bg);
+  box-shadow:2px 2px 0 var(--cyan);color:var(--lime);
+}
+.refset img{width:100%;height:auto;aspect-ratio:1;object-fit:contain;background:#ffffff;padding:3px}
+.refset span{font:800 11.5px/1.2 var(--mono)}
+
+.detail{margin-top:0}
+#verdict{display:inline-block;font:800 18px/1.15 var(--sans);letter-spacing:-.02em;color:var(--white)}
+.good{color:var(--lime)!important}.error{color:var(--pink)!important}
+#reason{font-size:12.5px;color:var(--muted);min-height:34px;margin:4px 0 10px}
+.crops{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0}
+.crops div{text-align:center;font:700 10.5px/1.3 var(--mono);color:var(--muted)}
+.crop{
+  width:100%;aspect-ratio:1;border:1px solid var(--line);background:#f2f4f0;color:#111;
+  display:grid;place-items:center;overflow:hidden;font-size:11px;margin-bottom:4px;
+}
 .crop img,.crop canvas{display:block;width:100%;height:100%;object-fit:contain}
-.values{border-top:1px solid var(--rule);margin:14px 0 0;padding:10px 0 0;display:grid;grid-template-columns:auto 1fr;gap:6px;color:var(--dim);font-size:13px}
-dd{margin:0;text-align:right;color:var(--ink);font:500 13px/1.4 ui-monospace,monospace}
-.foot{border-top:1px solid var(--rule);padding:17px 0 0;margin-top:20px;align-items:baseline;font-size:13px;color:var(--dim);flex-wrap:wrap}
-.foot p{max-width:820px}.foot b{color:var(--ink)}
-.site-foot{margin-top:20px;padding:14px 4px 0;border-top:1px solid var(--rule);display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 18px;font-size:12.5px;color:var(--dim)}
+.values{
+  border-top:1px solid var(--line);margin:10px 0 0;padding:8px 0 0;
+  display:grid;grid-template-columns:auto 1fr;gap:4px 10px;
+  color:var(--muted);font:600 11.5px/1.35 var(--mono);
+}
+dd{margin:0;text-align:right;color:var(--white)}
+
+.viewer-foot{
+  margin-top:12px;padding-top:9px;border-top:1px solid var(--line);
+  display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 16px;
+  font-size:12px;color:var(--muted);
+}
+.viewer-foot p{max-width:86ch}
+.viewer-foot b{color:var(--white)}
+.viewer-foot small{font:700 11px/1.3 var(--mono);color:var(--cyan)}
+
+/* Lower Round 2 vs Round 1 Audited Scorecards */
+.compare-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;margin-bottom:16px}
+.panel{
+  background:var(--panel);border:1px solid var(--line);box-shadow:4px 4px 0 #000;min-width:0;
+}
+.panel-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 11px;background:var(--chrome);border-bottom:1px solid var(--line);
+}
+.panel-bar h2{font:800 11.5px/1.2 var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--cyan)}
+.panel-ctl{display:inline-flex;gap:3px;flex:0 0 auto}
+.panel-ctl b{
+  display:inline-grid;place-items:center;width:14px;height:14px;
+  border:1px solid #56638b;background:#070912;font:700 9px/1 var(--mono);color:var(--muted);
+}
+.panel-ctl b.x{background:var(--pink);border-color:var(--white);color:var(--white)}
+.panel-inner{padding:11px 13px}
+.panel-sub{display:block;font:600 11px/1.3 var(--mono);color:var(--muted);margin-bottom:8px}
+.table-wrap{overflow-x:auto;max-width:100%;border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{
+  background:#0d1222;color:var(--cyan);font:800 10px/1.25 var(--mono);
+  text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;
+}
+tr:last-child td{border-bottom:none}
+tr.row-win td{background:rgba(204,255,0,.07)}
+tr.row-win b{color:var(--lime)}
+tr.row-ablation td{background:rgba(255,184,0,.07)}
+.miss-box{
+  margin-top:10px;padding:10px 12px;background:#060811;
+  border:1px solid var(--line);border-left:3px solid var(--pink);font-size:12px;color:#d6e0f5;
+}
+.miss-box strong{color:var(--white)}
+.miss-box p{margin-top:4px;color:var(--muted)}
+.miss-links{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:7px;font:700 11.5px/1.3 var(--mono)}
+
+.site-foot{
+  margin-top:12px;padding-top:12px;border-top:1px solid var(--line);
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;
+  font:700 11.5px/1.4 var(--mono);color:var(--muted);
+}
 .site-foot-links{display:flex;flex-wrap:wrap;gap:8px 14px}
 
-@media(max-width:970px){
-  .pillars{grid-template-columns:minmax(0,1fr)}
-  .compare-grid{grid-template-columns:minmax(0,1fr)}
-  .viewer-head{display:block}.stats{margin-top:15px;justify-content:start;gap:40px}
+@media(max-width:980px){
+  .compare-grid{grid-template-columns:1fr}
+  .score-bar-strip{grid-template-columns:1fr;gap:8px}
+  .sbar-meta{border-left:0;border-top:1px solid var(--line);padding:6px 0 0;text-align:left;white-space:normal}
 }
-@media(max-width:800px){
-  main{padding:14px 14px 24px}.bar{margin-bottom:12px;padding-bottom:10px}
-  .hero{padding:16px 15px}.hero-score{min-width:0;width:100%}
-  .viewer-shell{padding:15px 14px}
-  .grid{display:flex;flex-direction:column;gap:15px}.query{order:-1}
-  .viewer-head p{font-size:14px}.stats{gap:10px;justify-content:space-between;margin-top:14px}.stat b{font-size:21px}.stat span{font-size:12px}
-  .viewer-nav{margin:15px 0 12px;border-top:1px solid var(--rule);padding-top:12px;gap:6px}
-  .viewer-nav .row{gap:6px;min-width:0}select{min-width:0;max-width:38vw;font-size:13px;padding:5px}.arrows button{width:36px}
-  .filter{font-size:13px}.query h3{font-size:14px}.refset{gap:9px;margin-top:9px}.refset button{padding:5px;display:flex;flex-direction:row;justify-content:space-evenly}
-  .refset img{width:min(15vw,76px)}.refset span{font-size:13px}
-  figcaption{padding-top:6px}.legend{gap:10px}.detail{padding-top:14px}.foot{display:block}.foot small{display:block;margin-top:12px}
-  .crops{max-width:390px;margin:auto}#reason{min-height:0}
+@media(max-width:860px){
+  .topbar{padding:8px 12px}
+  main{padding:10px 10px 28px}
+  .os-cascade::before,.os-cascade::after{display:none}
+  .os-window::before,.os-window::after{width:4px;background-size:4px 4px}
+  .win-body{padding:10px 12px 14px}
+  .grid{display:flex;flex-direction:column;gap:12px}
+  .query{order:-1}
+  .refset button{flex-direction:row;justify-content:space-evenly;padding:5px}
+  .refset img{width:min(14vw,64px)}
+  .crops{max-width:360px;margin:0 auto}
+  #reason{min-height:0}
 }
-@media(max-width:380px){.badge,.legend,.filter,#reveal{font-size:12px}.brand{font-size:14px}.arrows button{width:32px}.stat span{font-size:11px}.row{gap:6px}main{padding:10px}.legend{gap:7px}}
+@media(max-width:520px){
+  .suite-pill{padding:4px 8px;font-size:11px}
+  select{max-width:44vw;min-width:120px;font-size:11.5px}
+}
 </style>
-</head><body><main>
-<div class="bar">
-  <div class="brand">
-    <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true"><path stroke="#294aca" stroke-width="2.8" d="M2 10V2h8m6 0h8v8m0 6v8h-8m-6 0H2v-8"/><circle cx="13" cy="13" r="5" fill="#294aca"/></svg>
-    <span>*typesafe logo finder · 48-Board Blind Exam</span>
-  </div>
-  <span class="badge">jev-1.14.0 · Round 1 Viewer + Round 2 Live Receipts</span>
+</head><body>
+<div class="topbar-wrap">
+  <nav class="topbar" aria-label="Portfolio Navigation">
+    <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver nowrap">jev-1.14.0</span></span>
+    <div class="suite-nav">
+      <a class="suite-pill" href="./index.html">Interactive Showcase</a>
+      <a class="suite-pill" href="./nightmix.html">Interactive Walkthrough</a>
+      <a class="suite-pill active" href="./challenge.html" aria-current="page">Round 1 Offline (32/48)</a>
+      <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
+      <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main) ↗</a>
+    </div>
+  </nav>
 </div>
 
-<nav class="site-nav" aria-label="Portfolio Navigation">
-  <div class="site-nav-links">
-    <a class="nav-pill cta" href="./index.html">Interactive Showcase</a>
-    <a class="nav-pill" href="./nightmix.html">Interactive Walkthrough</a>
-    <a class="nav-pill active" href="./challenge.html" aria-current="page">Round 1 Offline (32/48)</a>
-    <a class="nav-pill" href="./intent.html">Spatial --where Demo</a>
-  </div>
-  <div class="site-nav-links">
-    <a class="nav-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
-    <a class="nav-pill" href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
-  </div>
-</nav>
-
-<section class="hero" aria-label="10-second blind exam overview">
-  <div class="eyebrow">Cryptographically Committed Blind Exam · jev-1.14.0</div>
-  <div class="hero-top">
-    <div class="hero-copy">
-      <h1>Classical CV stalls at 32/48. Jev jev-1.14.0 clears 47/48.</h1>
-      <p class="hero-lead">144 blind queries across zero-shortcut topological decoys (2 present + 1 absent per board). Inspect the <strong>Round 1 offline local baseline</strong> (<code>32/48</code>, <code>14/48</code> false alarms) alongside <strong>Round 2 live Jev rank</strong> (<code>47/48</code>, <code>0</code> false alarms).</p>
-    </div>
-    <div class="hero-score" aria-label="Round 1 vs Round 2 headline comparison">
-      <div class="score-chip warn">
-        <b>32 / 48</b>
-        <span>Round 1 offline CV (14/48 false alarms)</span>
-      </div>
-      <div class="score-chip win">
-        <b>47 / 48</b>
-        <span>Round 2 Jev rank (0 false alarms)</span>
-      </div>
-    </div>
-  </div>
-  <div class="hero-actions">
-    <a class="btn-link primary" href="#round1-viewer">Inspect 48 Round 1 Boards ↓</a>
-    <a class="btn-link emerald" href="./index.html">Live Traces &amp; Physics Lab</a>
-    <a class="btn-link" href="./nightmix.html">Interactive Walkthrough</a>
-    <a class="btn-link" href="#replay-miss">Replay the One Miss ↓</a>
-    <a class="btn-link" href="https://github.com/josh-p-dev/jev_logo_finder/tree/main" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
-    <a class="btn-link" href="./intent.html">Spatial --where Demo</a>
+<main>
+<div class="os-cascade">
+<div class="os-window">
+  <div class="win-titlebar">
+    <span class="win-title"><span class="win-dot" aria-hidden="true"></span> blind_exam/ <span class="dim">// 48-BOARD BLIND EXAM · ROUND 1 OFFLINE VIEWER (48e785b) vs ROUND 2 JEV 1.14.0 (e34a049)</span></span>
+    <span class="win-ctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
   </div>
 
-  <div class="pillars">
-    <article class="pillar">
-      <div class="pillar-tag">1 · Perceptual Rescue &amp; Abstention</div>
-      <h2><code>26/48 → 47/48</code> · 0 false alarms</h2>
-      <p><b>Round 2:</b> Jev cleared <b>47/48</b> (<b>+21</b> vs wide NCC, <b>+16</b> vs local top-3). <b>Decoy veto (<code>absent.json</code>):</b> 6/8 forced decoy votes overruled by <b>noul 0.11 ≤ 0.50</b> (<code>exit 2</code>). <b>Causal mask (<code>pure.json</code>):</b> hiding box drops <b>0.85 → 0.04</b>.</p>
-      <div class="pillar-foot">
-        <a href="#replay-miss">Replay the one miss (Rank-five.html) ↓</a>
+  <div class="win-body">
+    <header class="exam-hero" aria-label="Blind exam headline comparison">
+      <div class="hero-top">
+        <h1>Classical CV stalls at 32/48. Jev 1.14.0 clears 47/48 (0 false alarms).</h1>
+        <a class="hero-miss-link" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss (frozen Round 2 solver) ↗</a>
       </div>
-    </article>
+      <div class="score-bar-strip" aria-label="Round 1 offline CV vs Round 2 Jev 1.14.0 comparison">
+        <div class="sbar-item">
+          <div class="sbar-hd"><span>ROUND 1 OFFLINE CV (LOADED BELOW)</span><b class="cv">32/48 · 14/48 FA</b></div>
+          <div class="sbar-track"><div class="sbar-fill-cv"></div></div>
+        </div>
+        <div class="sbar-item">
+          <div class="sbar-hd"><span>ROUND 2 LIVE JEV --mode rank (144 QUERIES)</span><b class="jev">47/48 · 0 FA (+21 vs wide NCC)</b></div>
+          <div class="sbar-track"><div class="sbar-fill-jev"></div></div>
+        </div>
+        <div class="sbar-meta">
+          <strong>2 present + 1 absent</strong> / board<br>
+          1 req/query · ~$0.02047 total
+        </div>
+      </div>
+    </header>
 
-    <article class="pillar">
-      <div class="pillar-tag">2 · Shortlist + Shared-State Packing</div>
-      <h2>1 call · <code>361.1 ms</code> · <code>$0.000040</code></h2>
-      <p><code>--mode auto</code> pairs OpenCV Lowe-ratio shortlisting with 1-call shared-<code>state</code> verification (<b>955 tok</b>, <b>6.0×</b> fewer vs <code>hybrid</code>, <b>33.3×</b> cheaper &amp; <b>2.8×</b> faster med vs <code>pure</code>). Shared-<code>state</code> packing <b>(T−1)V<sub>ref</sub> &lt; T(Q−1)V<sub>p</sub></b> scales 12-crop <code>--mode rank</code> (<code>366.4 ms</code>, <code>3,385</code> tok; <code>1,486</code> frozen vs <code>1,479</code> main).</p>
-      <div class="pillar-foot">
-        <a href="./index.html">Open Packing Law &amp; Live Traces →</a>
+    <!-- INTERACTIVE 48-BOARD VIEWER RIGHT ABOVE THE FOLD -->
+    <section id="round1-viewer" aria-label="Round 1 48-Board Offline Local Baseline Viewer">
+      <div class="viewer-bar">
+        <div class="viewer-controls">
+          <select aria-label="Board" id="picker"></select>
+          <div class="arrows">
+            <button id="prev" aria-label="Previous board"><svg width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M11 4L5 10l6 6M5 10h12" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button id="next" aria-label="Next board"><svg width="16" height="16" viewBox="0 0 20 20" fill="none"><path d="M9 4l6 6-6 6m6-6H3" stroke="currentColor" stroke-width="2"/></svg></button>
+          </div>
+          <label class="filter"><input type="checkbox" id="errors">Failed boards only (16)</label>
+        </div>
+        <div class="stats">
+          <div class="stat"><b id="complete"></b><span>Round 1 3/3</span></div>
+          <div class="stat"><b id="hits"></b><span>Hits</span></div>
+          <div class="stat"><b id="alarms"></b><span>False alarms</span></div>
+        </div>
       </div>
-    </article>
 
-    <article class="pillar">
-      <div class="pillar-tag">3 · Honest Ablations &amp; <code>--where</code></div>
-      <h2>Zero inflated claims · offline replay</h2>
-      <p>Full-pool <code>48/48</code> stroke error is reported openly as a deliberate geometry-only ablation alongside Jev's <b>47/48</b> score. Natural-language <code>--where</code> in <code>ranking.py</code> adds single-request visual-context &amp; spatial gating.</p>
-      <div class="pillar-foot">
-        <a href="./intent.html">Spatial --where demo →</a>
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Offline HTML (frozen Round 2 solver)</a>
+      <div class="grid">
+        <figure>
+          <div class="frame"><img id="board" alt="Crowded board of symbols"><svg aria-hidden="true" id="overlay"></svg></div>
+          <figcaption>
+            <div class="legend"><span><i class="swatch"></i>Prediction</span><span id="truthlabel"><i class="swatch truth"></i>Answer</span></div>
+            <button id="reveal">Hide answer</button>
+          </figcaption>
+        </figure>
+
+        <section class="side-card query">
+          <h3>Choose a reference (2 present, 1 absent)</h3>
+          <div id="refs" class="refset"></div>
+        </section>
+
+        <section class="side-card detail" aria-live="polite">
+          <h3 id="verdict"></h3>
+          <p id="reason"></p>
+          <div class="crops">
+            <div><span class="crop" id="ref"></span>Reference</div>
+            <div><span class="crop" id="best"></span>Top local crop</div>
+            <div><span class="crop" id="actual"></span>Answer</div>
+          </div>
+          <dl class="values">
+            <dt>Similarity / cutoff</dt><dd id="similarity"></dd>
+            <dt>Predicted center</dt><dd id="xy"></dd>
+            <dt>Answer center</dt><dd id="ground"></dd>
+          </dl>
+        </section>
       </div>
-    </article>
+
+      <div class="viewer-foot">
+        <p><b>Round 1 offline local baseline (blind-exam-v1 · 0 Jev calls):</b> Every outline is compared against the reference using a fixed cutoff. A hit requires &ge; 50% IoU; a board passes only when all 3 queries succeed. Scroll below for full Round 2 Jev 1.14.0 receipts (47/48).</p>
+        <small id="commit"></small>
+      </div>
+      <noscript>Open in a browser with JavaScript enabled to explore the saved results.</noscript>
+    </section>
   </div>
-</section>
+</div>
+</div>
 
+<!-- FULL ROUND 2 vs ROUND 1 AUDITED SCORECARDS -->
 <section class="compare-grid" aria-label="Round 1 and Round 2 blind exam scorecards">
   <div class="panel">
-    <div class="panel-hd">
-      <h2>Round 2: Live Jev vs Local Controls (48 Boards · 144 Queries)</h2>
-      <span class="small">frozen Round 2 solver <code>e34a049</code> · 144 reqs · 487,440 tok · ~$0.02047</span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Method (Same 12-Crop Pool)</th>
-            <th>Orchard</th>
-            <th>Radial</th>
-            <th>Clean Boards</th>
-            <th>Hits</th>
-            <th>Rejections</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Wide, frozen correlation cutoff</td>
-            <td>10/24</td>
-            <td>16/24</td>
-            <td><b>26/48</b></td>
-            <td>76/96</td>
-            <td>45/48 (3 FA)</td>
-          </tr>
-          <tr>
-            <td>Local first-3 + stroke check</td>
-            <td>10/24</td>
-            <td>21/24</td>
-            <td><b>31/48</b></td>
-            <td>79/96</td>
-            <td>48/48 (0 FA)</td>
-          </tr>
-          <tr class="row-win">
-            <td><b>Jev (<code>--mode rank</code>) first-3 + stroke check</b></td>
-            <td>23/24</td>
-            <td>24/24</td>
-            <td><b>47/48</b></td>
-            <td>95/96</td>
-            <td>48/48 (0 FA)</td>
-          </tr>
-          <tr class="row-ablation">
-            <td>Smallest stroke error across full pool <i>(deliberate geometry-only ablation)</i></td>
-            <td>24/24</td>
-            <td>24/24</td>
-            <td><b>48/48</b></td>
-            <td>96/96</td>
-            <td>48/48 (0 FA)</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <div class="panel-bar"><h2>Round 2: Live Jev vs Local Controls (48 Boards · 144 Queries)</h2><span class="panel-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
+    <div class="panel-inner">
+      <span class="panel-sub">frozen Round 2 solver <code>e34a049</code> · 144 reqs · 487,440 tok · ~$0.02047 · zero regressions</span>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Method (Same 12-Crop Pool)</th>
+              <th>Orchard</th>
+              <th>Radial</th>
+              <th>Clean</th>
+              <th>Hits</th>
+              <th>Rejections</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Wide, frozen correlation cutoff</td>
+              <td>10/24</td>
+              <td>16/24</td>
+              <td><b>26/48</b></td>
+              <td>76/96</td>
+              <td>45/48 (3 FA)</td>
+            </tr>
+            <tr>
+              <td>Local first-3 + stroke check</td>
+              <td>10/24</td>
+              <td>21/24</td>
+              <td><b>31/48</b></td>
+              <td>79/96</td>
+              <td>48/48 (0 FA)</td>
+            </tr>
+            <tr class="row-win">
+              <td><b>Jev (<code>--mode rank</code>) first-3 + stroke</b></td>
+              <td>23/24</td>
+              <td>24/24</td>
+              <td><b>47/48</b></td>
+              <td>95/96</td>
+              <td>48/48 (0 FA)</td>
+            </tr>
+            <tr class="row-ablation">
+              <td>Smallest stroke error across full pool <i>(deliberate geometry ablation)</i></td>
+              <td>24/24</td>
+              <td>24/24</td>
+              <td><b>48/48</b></td>
+              <td>96/96</td>
+              <td>48/48 (0 FA)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
-    <div class="miss-box" id="replay-miss">
-      <strong>Replay the one miss — Orchard query line 95 (1.4 px true crop ranked #5)</strong>
-      <p>In the sole Round 2 miss, crops 1–3 each had 10 px stroke error while the true crop had <b>1.4 px</b> stroke error (<code>0.941 IoU</code>) and scored <b>0.14</b> (tied #5/#6). Rather than bypassing Jev's top-3 shortlist, the solver abstained cleanly. Open the standalone offline replay or rescore all 144 queries locally:</p>
-      <div class="miss-links">
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the one miss — Rank-five.html (frozen Round 2 solver)</a>
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">Rescore all 144 Round 2 queries — ZIP (frozen Round 2 solver)</a>
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1" target="_blank" rel="noopener noreferrer">Round 2 release e34a049 (frozen Round 2 solver)</a>
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">RESEARCH.md (main)</a>
+      <div class="miss-box" id="replay-miss">
+        <strong>The 1 Round 2 miss — Orchard query line 95 (1.4 px true crop ranked #5)</strong>
+        <p>Crops 1–3 each had 10 px stroke error while the true crop had <b>1.4 px</b> stroke error (<code>0.941 IoU</code>) and scored <b>0.14</b> (tied #5/#6), so the solver abstained cleanly (<code>exit 2</code>). Full-pool <code>48/48</code> is reported openly as a deliberate geometry-only ablation.</p>
+        <div class="miss-links">
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Rank-five.html (frozen Round 2 solver) ↗</a>
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-Query ZIP (frozen Round 2 solver) ↗</a>
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1" target="_blank" rel="noopener noreferrer">Round 2 release e34a049 (frozen Round 2 solver) ↗</a>
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">RESEARCH.md (main) ↗</a>
+        </div>
       </div>
     </div>
   </div>
 
   <div class="panel">
-    <div class="panel-hd">
-      <h2>Round 1: Offline Local Controls (Loaded Below)</h2>
-      <span class="small">frozen <code>48e785b</code> · blind-exam-v1 · 0 Jev calls</span>
-    </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Offline Control (96/96 in Pool)</th>
-            <th>Orchard / Radial</th>
-            <th>Clean Boards</th>
-            <th>Hits</th>
-            <th>False Alarms</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><b>Contour similarity (<code>local</code>, loaded below)</b><br><span class="small">cutoff 0.9631 · 1 wrong loc · 5 declined</span></td>
-            <td>24/24 · 8/24</td>
-            <td><b>32/48</b></td>
-            <td>90/96</td>
-            <td><b>14/48</b> (34/48 rej)</td>
-          </tr>
-          <tr>
-            <td>Wide correlation (<code>wide</code>, <code>screen-12</code> pool)<br><span class="small">cutoff 0.9653 · 1 wrong loc · 19 declined</span></td>
-            <td>12/24 · 17/24</td>
-            <td><b>29/48</b></td>
-            <td>76/96</td>
-            <td><b>2/48</b> (46/48 rej)</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="miss-box" style="background:var(--paper);border-color:var(--rule)">
-      <strong>Why inspect Round 1 offline?</strong>
-      <p>Both classical controls already had the true target in their candidate pool on <b>96/96</b> queries across 63 zero-hole Orchard trees and 80 one-hole Radial glyphs, yet no static correlation threshold could separate matches from near-misses. Toggle <b>Failed boards</b> below to inspect every Round 1 failure case.</p>
-      <div class="miss-links">
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" target="_blank" rel="noopener noreferrer">Round 1 Release (blind-exam-v1)</a>
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v1/Jev-Blind-Test.zip" target="_blank" rel="noopener noreferrer">Round 1 144-Query ZIP (Jev-Blind-Test.zip)</a>
-        <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">Blind Exam Protocol (main)</a>
+    <div class="panel-bar"><h2>Round 1: Offline Controls &amp; Abstention Context</h2><span class="panel-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
+    <div class="panel-inner">
+      <span class="panel-sub">frozen <code>48e785b</code> · blind-exam-v1 · 0 Jev calls · 96/96 true targets in pool</span>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Offline Control</th>
+              <th>Orchard / Radial</th>
+              <th>Clean</th>
+              <th>Hits</th>
+              <th>False Alarms</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>Contour similarity (<code>local</code>, loaded above)</b><br><span class="mono" style="color:var(--dim);font-size:10.5px">cutoff 0.9631 · 1 wrong loc · 5 declined</span></td>
+              <td>24/24 · 8/24</td>
+              <td><b>32/48</b></td>
+              <td>90/96</td>
+              <td><b style="color:var(--pink)">14/48</b> (34/48 rej)</td>
+            </tr>
+            <tr>
+              <td>Wide correlation (<code>wide</code>, <code>screen-12</code>)<br><span class="mono" style="color:var(--dim);font-size:10.5px">cutoff 0.9653 · 1 wrong loc · 19 declined</span></td>
+              <td>12/24 · 17/24</td>
+              <td><b>29/48</b></td>
+              <td>76/96</td>
+              <td><b>2/48</b> (46/48 rej)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="miss-box" style="border-left-color:var(--cyan)">
+        <strong>Why classical cutoffs stall — and how Jev 1.14.0 fixes it</strong>
+        <p>Both controls already had the target in pool on <b>96/96</b> queries across 63 zero-hole Orchard trees and 80 one-hole Radial glyphs, yet static cutoffs failed. Pairing OpenCV shortlisting with 1-call shared-<code>state</code> Jev verification yields <b>361.1 ms / 955 tok ($0.000040)</b> in <code>--mode auto</code> (<b>6.0×</b> fewer tok vs 4-grid <code>hybrid</code>, <b>33.3×</b> cheaper &amp; <b>2.8×</b> faster med vs 13-call <code>pure</code>), vetoes absent decoys (<code>6/8 → noul 0.11</code>), and confirms causal locks (<code>0.85 → 0.04</code>).</p>
+        <div class="miss-links">
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" target="_blank" rel="noopener noreferrer">Round 1 Release (blind-exam-v1) ↗</a>
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v1/Jev-Blind-Test.zip" target="_blank" rel="noopener noreferrer">Round 1 ZIP ↗</a>
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">Protocol (main) ↗</a>
+        </div>
       </div>
     </div>
   </div>
-</section>
-
-<section class="viewer-shell" id="round1-viewer" aria-label="Round 1 48-Board Offline Local Baseline Viewer">
-<div class="viewer-top">
-  <div class="brand">
-    <svg width="22" height="22" viewBox="0 0 26 26" fill="none" aria-hidden="true"><path stroke="#294aca" stroke-width="2.8" d="M2 10V2h8m6 0h8v8m0 6v8h-8m-6 0H2v-8"/><circle cx="13" cy="13" r="5" fill="#294aca"/></svg>
-    <span>Round 1 Offline Baseline Viewer (48 Boards · Local Contour Control)</span>
-  </div>
-  <span class="badge badge-offline">Round 1 Offline Control · Zero Jev calls (48e785b)</span>
-</div>
-<div class="viewer-head"><div><h2>One board, three queries</h2>
-<p>Two symbols are present. One is missing. Only the reference changes. This viewer runs the saved <strong>Round 1 offline local baseline</strong> (<code>32/48</code>) to expose the exact failure modes Jev <code>jev-1.14.0</code> resolved to <code>47/48</code> in Round 2.</p></div>
-<div class="stats">
-<div class="stat"><b id="complete"></b><span>Round 1 boards 3/3</span></div>
-<div class="stat"><b id="hits"></b><span>Targets found</span></div>
-<div class="stat"><b id="alarms"></b><span>False alarms</span></div>
-</div></div>
-<nav class="viewer-nav" aria-label="Round 1 board controls"><div class="row"><select aria-label="Board" id="picker"></select>
-<div class="arrows"><button id="prev" aria-label="Previous board"><svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M11 4L5 10l6 6M5 10h12" stroke="currentColor" stroke-width="1.8"/></svg></button>
-<button id="next" aria-label="Next board"><svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M9 4l6 6-6 6m6-6H3" stroke="currentColor" stroke-width="1.8"/></svg></button></div></div>
-<label class="filter"><input type="checkbox" id="errors">Failed boards</label></nav>
-<div class="grid">
-<figure><div class="frame"><img id="board" alt="Crowded board of symbols"><svg aria-hidden="true" id="overlay"></svg></div>
-<figcaption class="row"><div class="legend"><span><i class="swatch"></i>Prediction</span><span id="truthlabel"><i class="swatch truth"></i>Answer</span></div>
-<button id="reveal">Hide answer</button></figcaption></figure>
-<section class="query"><h3>Choose a reference</h3><div id="refs" class="refset"></div></section>
-<section class="detail" aria-live="polite">
-<h3 id="verdict"></h3><p id="reason"></p>
-<div class="crops"><div><span class="crop" id="ref"></span>Reference</div><div><span class="crop" id="best"></span>Top local crop</div><div><span class="crop" id="actual"></span>Answer</div></div>
-<dl class="values">
-<dt>Similarity / cutoff</dt><dd id="similarity"></dd>
-<dt>Predicted center</dt><dd id="xy"></dd>
-<dt>Answer center</dt><dd id="ground"></dd>
-</dl></section>
-</div>
-<div class="foot"><p><b>Round 1 local baseline only (blind-exam-v1).</b> Each outline is compared with the reference. The best crop needs to clear a cutoff fitted on earlier examples. A hit requires at least 50% intersection over union with the labeled box. Each board passes only if all three decisions are correct. Totals above cover the entire 48-board Round 1 local run; see Round 2 above for live Jev <code>jev-1.14.0</code> (<code>47/48</code>).</p><small id="commit"></small></div>
-<noscript>Open in a browser with JavaScript enabled to explore the saved results.</noscript>
 </section>
 
 <footer class="site-foot">
@@ -404,10 +575,11 @@ dd{margin:0;text-align:right;color:var(--ink);font:500 13px/1.4 ui-monospace,mon
     <a href="./index.html">Interactive Showcase</a>
     <a href="./nightmix.html">Interactive Walkthrough</a>
     <a href="./intent.html">Spatial --where Demo</a>
-    <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
+    <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
+    <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main)</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" target="_blank" rel="noopener noreferrer">35.5s MP4</a>
-    <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" target="_blank" rel="noopener noreferrer">Round 1 (blind-exam-v1)</a>
-    <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v1/Jev-Blind-Test.zip" target="_blank" rel="noopener noreferrer">Round 1 ZIP</a>
+    <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Same-pixels (frozen Round 2 solver)</a>
+    <a href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
   </div>
 </footer>
 </main>
@@ -465,7 +637,7 @@ function mark(box,answer){
   const gap=answer?9:3;
   for(const edge of [true,false]){
     const r=document.createElementNS('http://www.w3.org/2000/svg','rect');
-    const attrs={x:x-gap,y:y-gap,width:w+2*gap,height:h+2*gap,rx:4,fill:'none',stroke:edge?'white':answer?'#bb4710':'#294aca','stroke-width':edge?4.5:2.5,'vector-effect':'non-scaling-stroke'};
+    const attrs={x:x-gap,y:y-gap,width:w+2*gap,height:h+2*gap,rx:2,fill:'none',stroke:edge?'white':answer?'#ff5722':'#294aca','stroke-width':edge?4.5:2.5,'vector-effect':'non-scaling-stroke'};
     if(answer) attrs['stroke-dasharray']='6 4';
     for(const [k,v] of Object.entries(attrs))r.setAttribute(k,v);
     $('overlay').append(r);
