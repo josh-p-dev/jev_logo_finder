@@ -73,30 +73,30 @@ def context_crop(board, box, *, side=CONTEXT_SIDE, scale=CONTEXT_SCALE):
     aspect = max(1.0 / CONTEXT_MAX_ASPECT, min(CONTEXT_MAX_ASPECT, board_aspect))
     if aspect >= 1.0:
         out_h = side
-        out_w = max(side, int(round(side * aspect)))
+        out_w = max(side, round(side * aspect))
     else:
         out_w = side
-        out_h = max(side, int(round(side / aspect)))
+        out_h = max(side, round(side / aspect))
 
-    base_span = max(int(round(max(w, h) * scale)), max(w, h), 1)
+    base_span = max(round(max(w, h) * scale), max(w, h), 1)
     if aspect >= 1.0:
         target_h = base_span
-        target_w = int(round(base_span * aspect))
+        target_w = round(base_span * aspect)
     else:
         target_w = base_span
-        target_h = int(round(base_span / aspect))
+        target_h = round(base_span / aspect)
 
     if target_w <= width and target_h <= height:
         cw, ch = target_w, target_h
     else:
         shrink = min(width / max(1, target_w), height / max(1, target_h))
-        cw = max(w, min(width, int(round(target_w * shrink))))
-        ch = max(h, min(height, int(round(target_h * shrink))))
+        cw = max(w, min(width, round(target_w * shrink)))
+        ch = max(h, min(height, round(target_h * shrink)))
 
     cx = x + w / 2.0
     cy = y + h / 2.0
-    cx0 = max(0, min(width - cw, int(round(cx - cw / 2.0))))
-    cy0 = max(0, min(height - ch, int(round(cy - ch / 2.0))))
+    cx0 = max(0, min(width - cw, round(cx - cw / 2.0)))
+    cy0 = max(0, min(height - ch, round(cy - ch / 2.0)))
     patch = color[cy0 : cy0 + ch, cx0 : cx0 + cw]
 
     if abs((cw / max(1, ch)) - (out_w / out_h)) <= 0.08:
@@ -121,10 +121,10 @@ def context_crop(board, box, *, side=CONTEXT_SIDE, scale=CONTEXT_SCALE):
 
     # Achromatic black+white double-outline box avoids chromatic bias on any scene.
     pad = 4
-    bx0 = max(2, min(out_w - 3, int(round((x - cx0) * sx)) + ox - pad))
-    by0 = max(2, min(out_h - 3, int(round((y - cy0) * sy)) + oy - pad))
-    bx1 = max(bx0 + 1, min(out_w - 3, int(round((x + w - cx0) * sx)) + ox + pad))
-    by1 = max(by0 + 1, min(out_h - 3, int(round((y + h - cy0) * sy)) + oy + pad))
+    bx0 = max(2, min(out_w - 3, round((x - cx0) * sx) + ox - pad))
+    by0 = max(2, min(out_h - 3, round((y - cy0) * sy) + oy - pad))
+    bx1 = max(bx0 + 1, min(out_w - 3, round((x + w - cx0) * sx) + ox + pad))
+    by1 = max(by0 + 1, min(out_h - 3, round((y + h - cy0) * sy) + oy + pad))
     cv.rectangle(canvas, (bx0, by0), (bx1, by1), (0, 0, 0), 4, cv.LINE_AA)
     cv.rectangle(canvas, (bx0, by0), (bx1, by1), (255, 255, 255), 2, cv.LINE_AA)
     return canvas, [cx0, cy0, cw, ch]
