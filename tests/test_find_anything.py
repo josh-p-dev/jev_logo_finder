@@ -1768,6 +1768,79 @@ class FindAnythingTests(unittest.TestCase):
             self.assertEqual(data["total_count"], 2)
             self.assertEqual(data["category_counts"]["absent dragon"], 0)
 
+    def test_verify_query_premasks_nearby_sibling_in_both_show_and_hide_crops(self):
+        # Two matching targets only 10 px apart share each other's 1.75x closeup window.
+        # Pre-masking the sibling in BOTH show and hide prevents cross-talk veto!
+        board = np.full((400, 400, 3), (45, 52, 60), dtype=np.uint8)
+        sib_a = (160, 180, 32, 46)
+        sib_b = (202, 180, 32, 46)
+        _draw_striped_figure(board, sib_a)
+        _draw_striped_figure(board, sib_b)
+
+        seen_views = {}
+
+        def strict_whole_crop_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            answers = {}
+            for qid, q in questions.items():
+                tag = q["instructions"]["closeup"]
+                px = cv.imdecode(
+                    np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                )
+                seen_views[tag] = px
+                if qid.startswith(("show", "hide")):
+                    # Whole-crop detector: would fail hide if sibling wasn't pre-masked!
+                    hit = _find_red_striped_target(px) is not None
+                    answers[qid] = {"noul": 0.90 if hit else 0.05}
+                elif qid.startswith("box"):
+                    det = _find_red_striped_target(px) or _norm_box(0.3, 0.3, 0.7, 0.7)
+                    answers[qid] = {"box": det, "confidence": 0.92}
+            return {"answers": answers}
+
+        self.ask.side_effect = strict_whole_crop_jev
+        checks = pyramid.verify_query(
+            finder.Jev("mock-key"),
+            board,
+            "red-and-white striped figure",
+            [(sib_a, 2), (sib_b, 2)],
+            center_focus=True,
+        )
+        self.assertEqual(len(checks), 2)
+        self.assertTrue(checks[0]["accepted"])
+        self.assertTrue(checks[1]["accepted"])
+        self.assertAlmostEqual(checks[0]["causal_drop"], 0.85)
+        self.assertAlmostEqual(checks[1]["causal_drop"], 0.85)
+        # In img-view-0 (centered on sib_a), sib_b on the right side is pre-masked gray,
+        # while sib_a at center remains intact.
+        self.assertIsNotNone(_find_red_striped_target(seen_views["img-view-0"]))
+        self.assertIsNone(_find_red_striped_target(seen_views["img-hide-0"]))
+
+    def test_2k_spread_uses_520px_dense_screening_grid_within_jev_bounds(self):
+        board_2k = np.zeros((1595, 2560, 3), dtype=np.uint8)
+        seen_dims = []
+
+        def mock_2k_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            for img in assets.values():
+                _, w, h = jev.validate_image_bytes(img.data)
+                seen_dims.append((w, h))
+            return {"answers": {q: {"noul": 0.5} for q in questions}}
+
+        self.ask.side_effect = mock_2k_jev
+        tiles, levels = pyramid.frontier_query(
+            finder.Jev("mock-key"),
+            board_2k,
+            "toy octopus",
+            max_hot_tiles=pyramid.MAX_TILES_ALL,
+            min_screen_score=pyramid.MIN_SCREEN_SCORE_ALL,
+        )
+        self.assertEqual(len(levels), 1)
+        # 2560x1595 fits 7x4 = 28 crisp 466x491 tiles at side=520 (<= MAX_SCREEN_TILES=36).
+        self.assertEqual(len(levels[0]), 28)
+        self.assertEqual(len(tiles), pyramid.MAX_TILES_ALL)
+        self.assertEqual(len(seen_dims), 28)
+        self.assertTrue(all(280 <= min(w, h) and max(w, h) <= 1568 for w, h in seen_dims))
+
     def test_cli_exits_1_when_both_reference_and_find_are_omitted(self):
         with tempfile.TemporaryDirectory() as td:
             scene_path = Path(td) / "scene.png"
