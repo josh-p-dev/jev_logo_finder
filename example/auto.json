@@ -1,0 +1,86 @@
+{
+  "mode": "hybrid",
+  "decision": "clear_pair",
+  "proposals": 1486,
+  "candidates": [
+    {
+      "correlation": 0.9801651239395142,
+      "box_xywh": [
+        1176,
+        599,
+        21,
+        30
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0
+    },
+    {
+      "correlation": 0.8531873822212219,
+      "box_xywh": [
+        336,
+        851,
+        22,
+        26
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0
+    }
+  ],
+  "screen": [
+    {
+      "correlation": 0.9801651239395142,
+      "box_xywh": [
+        1176,
+        599,
+        21,
+        30
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.78
+    },
+    {
+      "correlation": 0.8531873822212219,
+      "box_xywh": [
+        336,
+        851,
+        22,
+        26
+      ],
+      "source": "contour",
+      "turns_ccw": 0,
+      "layer": 0,
+      "score": 0.02
+    }
+  ],
+  "local_ms": 38.9,
+  "status": "found",
+  "presence": 0.78,
+  "box_xywh": [
+    1176,
+    599,
+    21,
+    30
+  ],
+  "model": "jev-1.14.0",
+  "metrics": {
+    "requests": 1,
+    "retries": 0,
+    "upload_bytes": 46855,
+    "input_tokens": 955,
+    "waves": 1
+  },
+  "requested_mode": "auto",
+  "size_wh": [
+    1671,
+    941
+  ],
+  "search_ms": 361.1,
+  "center_xy": [
+    1186,
+    614
+  ]
+}
