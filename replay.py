@@ -46,12 +46,29 @@ def evidence(result):
         "center_xy",
         "presence",
         "causal_drop",
+        "find_all",
+        "match_count",
         "votes",
         "individual_presence",
     )
     data = {k: result.get(k) for k in fields}
     if result.get("mode") == "find" and result.get("find_query"):
         data["find_query"] = str(result["find_query"])
+    data["matches"] = [
+        {
+            k: row.get(k)
+            for k in (
+                "box_xywh",
+                "center_xy",
+                "score",
+                "hidden",
+                "causal_drop",
+                "overlap",
+                "support",
+            )
+        }
+        for row in (result.get("matches") or [])
+    ]
     first = result.get("fallback_from") or result
     data["fallback"] = first is not result
     for key in ("local_ms", "proposals", "votes", "individual_presence"):
@@ -235,9 +252,11 @@ if(!data.screen.length || calls.length) stage('Finalists',data.candidates,'The s
 stage('Regions',data.regions,'Tile shading follows Jev’s presence score. The smaller frame shows the predicted symbol.');
 stage('Close-ups',data.checks,'Each close-up records a second look. The smaller frame shows the refined location.');
 const uncertain = !final, proposal = data.status==='proposal';
-stages.push({title:'Result', rows:final?[winner||{box_xywh:final}]:[], note:ranked&&data.screen.length?rankNote:uncertain?
+const multiMatches = Array.isArray(data.matches) && data.matches.length > 0;
+stages.push({title:'Result', rows:multiMatches?data.matches:final?[winner||{box_xywh:final}]:[], note:ranked&&data.screen.length?rankNote:uncertain?
     (data.checks.some(c=>c.accepted)?'Several distinct locations passed verification. The search requires a unique match.':
     'The search returned no location. Earlier stages show the available evidence.'):
+    multiMatches&&data.matches.length>1?'All '+data.matches.length+' matches passed causal deletion verification. Select any numbered match to inspect its show -> hide proof.':
     proposal?'Local proposal only. No Jev decision was requested.':
     calls.length&&!data.fallback?'Box and Choice votes are mapped back to the original board.':
     'The outline shows the returned location in the original image.'});
@@ -311,7 +330,7 @@ function shape(tag,attrs) {
     el.setAttribute('vector-effect','non-scaling-stroke');
     svg.appendChild(el);
 }
-function mark(box,selected,score) {
+function mark(box,selected,score,badge) {
     const [x,y,width,height]=box, rect={x,y,width,height};
     const mint='#79efbf';
     const ink=selected?mint:'#fff9e5';
@@ -323,6 +342,19 @@ function mark(box,selected,score) {
         const circle={cx:x+width/2,cy:y+height/2,r,fill:'none'};
         shape('circle',{...circle,stroke:'#020808','stroke-width':6});
         shape('circle',{...circle,stroke:mint,'stroke-width':3});
+    }
+    if(badge) {
+        const fs=Math.max(12,Math.round(Math.min(W,H)*0.018));
+        const ty=y-4>fs?y-4:Math.min(H-4,y+fs+2);
+        const t=document.createElementNS(svg.namespaceURI,'text');
+        t.setAttribute('x',Math.max(2,x)); t.setAttribute('y',ty);
+        t.setAttribute('fill',ink); t.setAttribute('stroke','#030605');
+        t.setAttribute('stroke-width',Math.max(2,Math.round(fs*0.22)));
+        t.setAttribute('paint-order','stroke');
+        t.setAttribute('font-family','ui-monospace,Consolas,monospace');
+        t.setAttribute('font-size',fs); t.setAttribute('font-weight','700');
+        t.textContent=badge;
+        svg.appendChild(t);
     }
 }
 function inspect(box,title,location) {
@@ -348,16 +380,18 @@ function select(i) {
     $('hide').hidden=true;
     $('stage').textContent=title+(rows.length>1?' / '+(i+1)+' of '+rows.length:'');
     $('explain').textContent=note;
-    for(const [j,row] of rows.entries()) if(j!==i) mark(row.box_xywh,false,row.score);
+    const numbered = last && multiMatches && rows.length > 1;
+    for(const [j,row] of rows.entries()) if(j!==i) mark(row.box_xywh,false,row.score,numbered?'#'+(j+1):null);
     const row=rows[i], area=row?.box_xywh, focus=row?.proposal||area;
     if(row?.proposal) mark(area,false,row.score);
-    if(focus) mark(focus,true);
-    inspect(focus,focus?'Source crop':'Full board',last?data.center_xy:null);
+    if(focus) mark(focus,true,null,numbered?'#'+(i+1):null);
+    inspect(focus,focus?(numbered?'Match #'+(i+1):'Source crop'):'Full board',last?(row?.center_xy||data.center_xy):null);
     if(!step) {
         if(data.proposals!=null) receipt('Local proposals',fmt(data.proposals));
         if(data.local_ms!=null) receipt('Local search',fmt(data.local_ms)+' ms');
     }
-    const check=last?chosen:row;
+    const matchCheck = last && multiMatches && row ? data.checks.find(c=>c.accepted && String(c.estimate||c.proposal)===String(row.box_xywh)) : null;
+    const check=last?(matchCheck||chosen):row;
     const hasMask=check?.coarse && check.hidden!=null;
     if(hasMask) comparison(check,last);
     else if(row?.rank!=null) {
@@ -365,7 +399,11 @@ function select(i) {
         receipt('Similarity (Noul)',fmt(row.score));
         if(row.eligible_score!=null) receipt('Location eligibility',fmt(row.eligible_score));
         receipt('Stroke mismatch',fmt(row.stroke_distance)+' px · max '+fmt(data.max_distance));
-    } else if(row?.score!=null) receipt('Presence',fmt(row.score));
+    } else if(row?.score!=null) {
+        receipt('Presence',fmt(row.score));
+        if(row.hidden!=null) receipt('Hidden',fmt(row.hidden));
+        if(row.causal_drop!=null) receipt('Causal drop (show - hide)',fmt(row.causal_drop));
+    }
     if(row?.correlation!=null) {
         receipt('Correlation',fmt(row.correlation));
         if(data.votes && title==='Finalists') receipt(data.fallback?'Pre-zoom votes':'Grid votes',data.votes[i]);
@@ -373,13 +411,13 @@ function select(i) {
     if(last) {
         if(data.decision) receipt('Decision',({
             verified_rank:'Verified match',no_verified_match:'No verified match',ambiguous_rank:'Verified crops tied',
-            causal_verified:'Causal deletion verified',causal_veto:'Causal deletion vetoed',
-            overlap_veto:'Geometric overlap vetoed',
+            causal_verified:'Causal deletion verified',causal_verified_all:'All matches causally verified',
+            causal_veto:'Causal deletion vetoed',overlap_veto:'Geometric overlap vetoed',
             no_coarse_match:'No coarse tile match',ambiguous_match:'Multiple distinct targets',
             clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'
         })[data.decision]||data.decision);
-        if(data.causal_drop!=null && !hasMask) receipt('Causal drop (show - hide)',fmt(data.causal_drop));
-        if(!ranked && !hasMask && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
+        if(data.causal_drop!=null && !hasMask && !(row && row.causal_drop!=null)) receipt('Causal drop (show - hide)',fmt(data.causal_drop));
+        if(!ranked && !hasMask && !(row && row.score!=null) && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
         if(data.fallback) receipt('Decision stage','Tile search');
     }
     if((last&&!data.fallback)||(title==='Finalists'&&data.fallback)) {
@@ -400,7 +438,7 @@ function show(index) {
     highlight($('steps'),step);
     $('strip').replaceChildren();
     const rows=stages[step].rows;
-    if(step!==stages.length-1) rows.forEach((r,i)=>{
+    if(step!==stages.length-1 || rows.length>1) rows.forEach((r,i)=>{
         const b=element('button',$('strip')), preview=element('canvas',b);
         preview.width=preview.height=104;
         draw(preview,r.proposal||r.box_xywh);
@@ -443,9 +481,15 @@ function start() {
     }
     $('model').textContent=data.model||data.mode;
     $('dimensions').textContent=size(W,H);
-    $('headline').textContent=uncertain?'No confirmed match':proposal?'Proposal at ':'Found at ';
-    if(final) element('span',$('headline'),pair(...(data.center_xy||center(final))));
+    if(data.find_all && multiMatches) {
+        $('headline').textContent='Found ';
+        element('span',$('headline'),data.matches.length+(data.matches.length===1?' match':' matches'));
+    } else {
+        $('headline').textContent=uncertain?'No confirmed match':proposal?'Proposal at ':'Found at ';
+        if(final) element('span',$('headline'),pair(...(data.center_xy||center(final))));
+    }
     const m=data.metrics;
+    if(data.find_all && data.match_count!=null) stat('Matches',fmt(data.match_count));
     if(data.search_ms!=null) stat('Search time',fmt(data.search_ms)+' ms');
     if(m.requests!=null) stat('Requests',fmt(m.requests));
     if(m.input_tokens!=null) stat('Input tokens',fmt(m.input_tokens));

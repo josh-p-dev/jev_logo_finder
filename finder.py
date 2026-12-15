@@ -305,10 +305,20 @@ def validate_options(
     offline,
     where=None,
     find_query=None,
+    find_all=False,
+    max_matches=24,
     has_reference=True,
     any_angle=False,
     compress="none",
 ):
+    if (
+        not isinstance(max_matches, int)
+        or isinstance(max_matches, bool)
+        or not 1 <= max_matches <= 64
+    ):
+        raise ValueError("--max-matches must be an integer between 1 and 64")
+    if find_all and find_query is None:
+        raise ValueError("--all requires --find '<target description>'")
     if find_query is not None:
         if (
             not isinstance(find_query, str)
@@ -373,6 +383,9 @@ def find(
     screen=None,
     where=None,
     find_query=None,
+    find_all=False,
+    max_matches=24,
+    on_event=None,
     quarter_turns=False,
     any_angle=False,
     compress="none",
@@ -384,6 +397,8 @@ def find(
         offline=not key,
         where=where,
         find_query=find_query,
+        find_all=find_all,
+        max_matches=max_matches,
         has_reference=reference is not None,
         any_angle=any_angle,
         compress=compress,
@@ -393,7 +408,14 @@ def find(
     client = Jev(key, compress=compress) if key else None
     try:
         if effective_mode == "find":
-            result = pyramid.search_query(client, board, find_query.strip())
+            result = pyramid.search_query(
+                client,
+                board,
+                find_query.strip(),
+                find_all=find_all,
+                max_matches=max_matches,
+                on_event=on_event,
+            )
         elif effective_mode == "pure":
             result = pyramid.search(client, board, reference)
         else:
@@ -436,9 +458,28 @@ def find(
     return result
 
 
-def find_anything(board, query, key, *, compress="none"):
+def find_anything(
+    board,
+    query,
+    key,
+    *,
+    compress="none",
+    find_all=False,
+    max_matches=24,
+    on_event=None,
+):
     """Reference-free plain-English visual search (no target image required)."""
-    return find(board, None, key, mode="find", find_query=query, compress=compress)
+    return find(
+        board,
+        None,
+        key,
+        mode="find",
+        find_query=query,
+        find_all=find_all,
+        max_matches=max_matches,
+        on_event=on_event,
+        compress=compress,
+    )
 
 
 def read_key(path):
@@ -483,11 +524,45 @@ def save_result(out, board, result, *, html=None):
     w, h = result["box_xywh"][2:]
     cx, cy = result["center_xy"]
     marked = board.copy()
+    matches = result.get("matches")
+    if isinstance(matches, list) and len(matches) > 1:
+        bh, bw = marked.shape[:2]
+        for idx, match in enumerate(matches, start=1):
+            mx, my, mw, mh = match["box_xywh"]
+            x1, y1 = min(bw - 1, mx + mw), min(bh - 1, my + mh)
+            cv.rectangle(marked, (mx, my), (x1, y1), (0, 0, 0), 5, cv.LINE_AA)
+            cv.rectangle(marked, (mx, my), (x1, y1), (0, 255, 210), 2, cv.LINE_AA)
+            label = f"#{idx}"
+            (tw, th), baseline = cv.getTextSize(
+                label, cv.FONT_HERSHEY_SIMPLEX, 0.55, 2
+            )
+            lx = max(2, min(bw - tw - 10, mx))
+            ly = my - 4 if my - th - baseline - 8 >= 0 else min(bh - 4, my + th + 6)
+            cv.rectangle(
+                marked,
+                (lx - 2, max(0, ly - th - 4)),
+                (min(bw - 1, lx + tw + 6), min(bh - 1, ly + baseline + 2)),
+                (14, 18, 19),
+                -1,
+            )
+            cv.putText(
+                marked,
+                label,
+                (lx + 2, ly - 1),
+                cv.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (191, 239, 121),
+                2,
+                cv.LINE_AA,
+            )
+    else:
+        radius = max(1, int(np.hypot(w, h) * 0.7))
+        for color, thickness in [((0, 0, 0), 6), ((0, 255, 210), 3)]:
+            cv.circle(marked, (cx, cy), radius, color, thickness, cv.LINE_AA)
     radius = max(1, int(np.hypot(w, h) * 0.7))
-    for color, thickness in [((0, 0, 0), 6), ((0, 255, 210), 3)]:
-        cv.circle(marked, (cx, cy), radius, color, thickness, cv.LINE_AA)
     zoom = board[max(0, cy - radius) : cy + radius, max(0, cx - radius) : cx + radius]
-    zoom = cv.resize(zoom, None, fx=8, fy=8, interpolation=cv.INTER_NEAREST)
+    scale = 8 if max(zoom.shape[:2]) <= 96 else max(1, min(8, 768 // max(1, max(zoom.shape[:2]))))
+    zoom = cv.resize(zoom, None, fx=scale, fy=scale, interpolation=cv.INTER_NEAREST)
     for name, image in [("marked.jpg", marked), ("crop.png", zoom)]:
         if not cv.imwrite(str(out / name), image):
             raise OSError(f"Couldn't save {name}")
@@ -510,6 +585,21 @@ def build_parser():
             "Reference-free plain-English target description (no target image required), "
             "e.g. 'Waldo in a red-and-white striped shirt'"
         ),
+    )
+    parser.add_argument(
+        "--all",
+        dest="find_all",
+        action="store_true",
+        help=(
+            "Find ALL matching instances using multi-instance detection and masked "
+            "Inhibition-of-Return (requires --find)"
+        ),
+    )
+    parser.add_argument(
+        "--max-matches",
+        type=int,
+        default=24,
+        help="Maximum verified matches to return with --find --all (1 to 64; default 24)",
     )
     parser.add_argument(
         "--mode",
@@ -575,6 +665,8 @@ def main(argv=None):
             offline=args.offline,
             where=args.where,
             find_query=args.find_query,
+            find_all=args.find_all,
+            max_matches=args.max_matches,
             has_reference=args.reference is not None,
             any_angle=args.any_angle,
             compress=args.compress,
@@ -592,6 +684,8 @@ def main(argv=None):
             screen=args.screen,
             where=args.where,
             find_query=args.find_query,
+            find_all=args.find_all,
+            max_matches=args.max_matches,
             compress=args.compress,
         )
         html = None

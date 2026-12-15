@@ -34,6 +34,34 @@ def _find_red_striped_target(pixels_bgr):
     return _norm_box(x / pw, y / ph, (x + w) / pw, (y + h) / ph)
 
 
+def _find_all_red_striped_targets(pixels_bgr):
+    """Return exact normalized boxes for every red-and-white striped figure."""
+    b, g, r = cv.split(pixels_bgr)
+    red_mask = ((r > 190) & (g < 80) & (b < 80)).astype(np.uint8)
+    ph, pw = pixels_bgr.shape[:2]
+    # Join stripes within one figure, then bound the exact un-dilated red pixels per group.
+    ky = max(15, round(ph * 0.04))
+    joined = cv.dilate(red_mask, np.ones((ky, 5), np.uint8), iterations=1)
+    num, labels = cv.connectedComponents(joined, connectivity=8)
+    boxes = []
+    for i in range(1, num):
+        nz = cv.findNonZero(((labels == i) & (red_mask > 0)).astype(np.uint8))
+        if nz is None:
+            continue
+        x, y, w, h = cv.boundingRect(nz)
+        if w >= 6 and h >= 6:
+            boxes.append((int(x), int(y), int(w), int(h)))
+    boxes.sort(key=lambda t: (t[1], t[0]))
+    return [_norm_box(x / pw, y / ph, (x + w) / pw, (y + h) / ph) for x, y, w, h in boxes]
+
+
+def _draw_striped_figure(canvas, box):
+    tx, ty, tw, th = box
+    canvas[ty : ty + th, tx : tx + tw] = (245, 245, 245)
+    for dy in range(0, th, 6):
+        canvas[ty + dy : ty + min(th, dy + 3), tx : tx + tw] = (25, 25, 235)
+
+
 class FindAnythingTests(unittest.TestCase):
     def setUp(self):
         # Crowded 1000x760 synthetic scene with colorful background clutter + tiny Waldo figure.
@@ -907,6 +935,437 @@ class FindAnythingTests(unittest.TestCase):
         self.assertLessEqual(len(levels[-1]), pyramid.MAX_SCREEN_TILES)
         self.assertTrue(1 <= len(tiles) <= pyramid.MAX_TILES)
         self.assertEqual(seen_max_sides[:4], [1024, 1024, 1024, 1024])
+
+    def test_find_all_masked_ior_uncovers_multiple_targets_in_same_tile_and_emits_events(
+        self,
+    ):
+        # Single 280x280 tile containing 3 separate red-striped figures -> IOR must uncover all 3.
+        scene = np.full((280, 280, 3), (45, 52, 60), dtype=np.uint8)
+        gt_boxes = [
+            [24, 28, 26, 36],
+            [126, 34, 26, 36],
+            [208, 178, 26, 36],
+        ]
+        for box in gt_boxes:
+            _draw_striped_figure(scene, box)
+
+        seen_center_focus = False
+
+        def mock_ior_jev(state, questions, assets):
+            nonlocal seen_center_focus
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                self.assertIn("multi", questions)
+                pixels = cv.imdecode(
+                    np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+                )
+                found = _find_all_red_striped_targets(pixels)
+                if len(found) >= 2:
+                    multi = "several"
+                elif len(found) == 1:
+                    multi = "one"
+                else:
+                    multi = "none"
+                return {
+                    "answers": {
+                        "present": {"noul": 0.91 if found else 0.05},
+                        "locate": {
+                            "box": found[0] if found else _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.9 if found else 0.1,
+                        },
+                        "multi": {"choice": multi},
+                    }
+                }
+            answers = {}
+            for qid, q in questions.items():
+                if qid.startswith("present"):
+                    tag = q["instructions"]["crop"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    found = _find_all_red_striped_targets(pixels)
+                    answers[qid] = {"noul": 0.90 if found else 0.05}
+                elif qid.startswith("box"):
+                    inst = q["instructions"]
+                    tag = inst.get("crop") or inst.get("closeup")
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    h, w = pixels.shape[:2]
+                    # Bound the centered figure in the zoomed crop/closeup.
+                    sub = pixels[h // 5 : 4 * h // 5, w // 5 : 4 * w // 5]
+                    inner = _find_red_striped_target(sub)
+                    if inner is not None:
+                        best = _norm_box(
+                            0.2 + 0.6 * inner["left"],
+                            0.2 + 0.6 * inner["top"],
+                            0.2 + 0.6 * inner["right"],
+                            0.2 + 0.6 * inner["bottom"],
+                        )
+                    else:
+                        best = _norm_box(0.4, 0.4, 0.6, 0.6)
+                    answers[qid] = {"box": best, "confidence": 0.92}
+                elif qid.startswith(("show", "hide")):
+                    if "center of `closeup`" in q["instructions"]["question"]:
+                        seen_center_focus = True
+                    tag = q["instructions"]["closeup"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    h, w = pixels.shape[:2]
+                    center_patch = pixels[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
+                    hit = _find_red_striped_target(center_patch) is not None
+                    answers[qid] = {"noul": 0.92 if hit else 0.05}
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_ior_jev
+        events = []
+        result = finder.find_anything(
+            scene,
+            "red-and-white striped figure",
+            "mock-key",
+            find_all=True,
+            max_matches=10,
+            on_event=events.append,
+        )
+        self.assertTrue(seen_center_focus)
+        self.assertTrue(result["find_all"])
+        self.assertEqual(result["status"], "found")
+        self.assertEqual(result["decision"], "causal_verified_all")
+        self.assertEqual(result["match_count"], 3)
+        self.assertEqual(len(result["matches"]), 3)
+        self.assertEqual(result["box_xywh"], result["matches"][0]["box_xywh"])
+        for gt in gt_boxes:
+            best_iou = max(pyramid.iou(m["box_xywh"], gt) for m in result["matches"])
+            self.assertGreaterEqual(best_iou, 0.65)
+
+        # Verify event stream order, IOR masks, and JSON serializability.
+        json.dumps(events)
+        types = [e["type"] for e in events]
+        self.assertEqual(types[0], "init")
+        self.assertEqual(events[0]["mode"], "find_all")
+        self.assertIn("locate_tile", types)
+        self.assertIn("ior_mask", types)
+        self.assertIn("refine_candidate", types)
+        self.assertIn("causal_check", types)
+        self.assertEqual(types[-1], "complete")
+        self.assertEqual(events[-1]["match_count"], 3)
+        ior_events = [e for e in events if e["type"] == "ior_mask"]
+        self.assertGreaterEqual(len(ior_events), 2)
+        self.assertEqual(len(ior_events[0]["masked_boxes"]), 1)
+        self.assertEqual(len(ior_events[1]["masked_boxes"]), 2)
+
+        findings = []
+        hygiene._validate_run_dict(result, "example/find_all.json", findings)
+        self.assertEqual(findings, [])
+
+    def test_find_all_causal_deletion_vetoes_decoys_while_keeping_real_matches(self):
+        # Two real targets + one decoy whose Noul refuses to drop under masking.
+        scene = np.full((280, 280, 3), (45, 52, 60), dtype=np.uint8)
+        real_boxes = [[24, 30, 24, 34], [206, 180, 24, 34]]
+        decoy_box = [120, 90, 26, 36]
+        for box in real_boxes:
+            _draw_striped_figure(scene, box)
+        # Bright blue marker stands in for a deceptive lookalike decoy.
+        dx, dy, dw, dh = decoy_box
+        scene[dy : dy + dh, dx : dx + dw] = (235, 60, 20)
+
+        def _detect_any(pixels):
+            boxes = _find_all_red_striped_targets(pixels)
+            b, _g, r = cv.split(pixels)
+            blue_mask = ((b > 190) & (r < 60)).astype(np.uint8)
+            nz = cv.findNonZero(blue_mask)
+            if nz is not None:
+                x, y, w, h = cv.boundingRect(nz)
+                if w >= 6 and h >= 6:
+                    ph, pw = pixels.shape[:2]
+                    boxes.append(_norm_box(x / pw, y / ph, (x + w) / pw, (y + h) / ph))
+            return boxes
+
+        def mock_decoy_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                pixels = cv.imdecode(
+                    np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+                )
+                found = _detect_any(pixels)
+                return {
+                    "answers": {
+                        "present": {"noul": 0.88 if found else 0.05},
+                        "locate": {
+                            "box": found[0] if found else _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.9 if found else 0.1,
+                        },
+                        "multi": {
+                            "choice": "several"
+                            if len(found) >= 2
+                            else ("one" if len(found) == 1 else "none")
+                        },
+                    }
+                }
+            answers = {}
+            for qid, q in questions.items():
+                if qid.startswith("present"):
+                    answers[qid] = {"noul": 0.86}
+                elif qid.startswith("box"):
+                    inst = q["instructions"]
+                    tag = inst.get("crop") or inst.get("closeup")
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    h, w = pixels.shape[:2]
+                    sub = pixels[h // 5 : 4 * h // 5, w // 5 : 4 * w // 5]
+                    inner = _find_red_striped_target(sub)
+                    if inner is not None:
+                        best = _norm_box(
+                            0.2 + 0.6 * inner["left"],
+                            0.2 + 0.6 * inner["top"],
+                            0.2 + 0.6 * inner["right"],
+                            0.2 + 0.6 * inner["bottom"],
+                        )
+                    else:
+                        found = _detect_any(pixels)
+                        best = found[0] if found else _norm_box(0.35, 0.35, 0.65, 0.65)
+                    answers[qid] = {
+                        "box": best,
+                        "confidence": 0.9,
+                    }
+                elif qid.startswith("show"):
+                    tag = q["instructions"]["closeup"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    answers[qid] = {"noul": 0.90 if _find_red_striped_target(pixels) else 0.78}
+                elif qid.startswith("hide"):
+                    idx = qid[len("hide") :]
+                    show_tag = questions[f"show{idx}"]["instructions"]["closeup"]
+                    show_px = cv.imdecode(
+                        np.frombuffer(assets[show_tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    # Real red targets drop cleanly to 0.05; blue decoy stays high at 0.74 (veto!).
+                    answers[qid] = {"noul": 0.05 if _find_red_striped_target(show_px) else 0.74}
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_decoy_jev
+        result = finder.find_anything(scene, "striped target", "mock-key", find_all=True)
+        self.assertEqual(result["status"], "found")
+        self.assertEqual(result["decision"], "causal_verified_all")
+        self.assertEqual(result["match_count"], 2)
+        self.assertTrue(any(not c["accepted"] for c in result["checks"]))
+        for m in result["matches"]:
+            self.assertLess(pyramid.iou(m["box_xywh"], decoy_box), 0.1)
+
+    def test_find_all_absent_target_exits_2_with_zero_matches(self):
+        ior_called = False
+
+        def absent_all_jev(state, questions, assets):
+            nonlocal ior_called
+            self._validate_wire_contract(state, questions, assets)
+            if "ignoring any solid gray" in questions.get("locate", {}).get(
+                "instructions", ""
+            ):
+                ior_called = True
+            return {
+                "answers": {
+                    "present": {"noul": 0.05},
+                    "locate": {
+                        "box": _norm_box(0.2, 0.2, 0.4, 0.4),
+                        "confidence": 0.1,
+                    },
+                    "multi": {"choice": "none"},
+                }
+            }
+
+        self.ask.side_effect = absent_all_jev
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            scene_path = root / "scene.png"
+            key_path = root / "key.txt"
+            json_path = root / "absent_all.json"
+            cv.imwrite(str(scene_path), self.scene[:320, :320])
+            key_path.write_text("mock-key\n", encoding="utf-8")
+
+            with patch("builtins.print"), self.assertRaises(SystemExit) as ctx:
+                finder.main(
+                    [
+                        str(scene_path),
+                        "--find",
+                        "vikings under umbrellas with red hair and one hand visible",
+                        "--all",
+                        "--key-file",
+                        str(key_path),
+                        "--out",
+                        str(root / "out"),
+                        "--json",
+                        str(json_path),
+                    ]
+                )
+            self.assertEqual(ctx.exception.code, 2)
+            result = json.loads(json_path.read_text(encoding="utf-8"))
+            self.assertFalse(ior_called)
+            self.assertTrue(result["find_all"])
+            self.assertEqual(result["status"], "uncertain")
+            self.assertEqual(result["decision"], "no_coarse_match")
+            self.assertIsNone(result["box_xywh"])
+            self.assertEqual(result["matches"], [])
+            self.assertEqual(result["match_count"], 0)
+
+    def test_find_all_validation_rejects_all_without_find_and_bad_max_matches(self):
+        for kwargs in (
+            {"reference": self.scene[:40, :40], "find_all": True},
+            {
+                "reference": None,
+                "find_query": "umbrellas",
+                "find_all": True,
+                "max_matches": 0,
+            },
+            {
+                "reference": None,
+                "find_query": "umbrellas",
+                "find_all": True,
+                "max_matches": 65,
+            },
+            {
+                "reference": None,
+                "find_query": "umbrellas",
+                "find_all": True,
+                "max_matches": True,
+            },
+        ):
+            call = {"key": "mock-key", **kwargs}
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                finder.find(self.scene[:120, :120], **call)
+
+        with tempfile.TemporaryDirectory() as td:
+            scene_path = Path(td) / "scene.png"
+            ref_path = Path(td) / "ref.png"
+            cv.imwrite(str(scene_path), self.scene[:120, :120])
+            cv.imwrite(str(ref_path), self.scene[:40, :40])
+            with patch("sys.stderr"), self.assertRaises(SystemExit) as ctx:
+                finder.main([str(scene_path), str(ref_path), "--all", "--offline"])
+            self.assertEqual(ctx.exception.code, 1)
+        self.ask.assert_not_called()
+
+    def test_on_event_callback_exception_is_isolated_and_4k_emits_screen_tile(self):
+        board_4k = np.zeros((2160, 3840, 3), dtype=np.uint8)
+        self.ask.side_effect = lambda s, q, a: {
+            "answers": {qid: {"noul": 0.04} for qid in q}
+        }
+
+        def exploding_listener(_ev):
+            raise RuntimeError("broken stream consumer")
+
+        # Broken callback must never crash search.
+        res = finder.find_anything(
+            board_4k, "ghost target", "mock-key", on_event=exploding_listener
+        )
+        self.assertEqual(res["decision"], "no_coarse_match")
+
+        # Healthy listener receives monotonic screen_tile events covering all 32 4K tiles.
+        events = []
+        res2 = finder.find_anything(
+            board_4k, "ghost target", "mock-key", on_event=events.append
+        )
+        self.assertEqual(res2["decision"], "no_coarse_match")
+        screen_evs = [e for e in events if e["type"] == "screen_tile"]
+        self.assertEqual(len(screen_evs), 32)
+        self.assertEqual(sorted(e["done"] for e in screen_evs), list(range(1, 33)))
+        self.assertTrue(all(e["total"] == 32 for e in screen_evs))
+        self.assertEqual(events[0]["type"], "init")
+        self.assertEqual(events[-1]["type"], "complete")
+
+    def test_find_all_save_result_draws_numbered_boxes_and_replay_renders_all_matches(
+        self,
+    ):
+        matches = [
+            {
+                "box_xywh": [120, 100, 60, 50],
+                "center_xy": [150, 125],
+                "score": 0.93,
+                "hidden": 0.05,
+                "causal_drop": 0.88,
+                "overlap": 0.72,
+                "support": 2,
+            },
+            {
+                "box_xywh": [420, 260, 70, 55],
+                "center_xy": [455, 287],
+                "score": 0.89,
+                "hidden": 0.07,
+                "causal_drop": 0.82,
+                "overlap": 0.65,
+                "support": 2,
+            },
+            {
+                "box_xywh": [740, 480, 64, 48],
+                "center_xy": [772, 504],
+                "score": 0.84,
+                "hidden": 0.08,
+                "causal_drop": 0.76,
+                "overlap": 0.58,
+                "support": 1,
+            },
+        ]
+        report = {
+            "mode": "find",
+            "requested_mode": "find",
+            "find_query": "striped market canopies",
+            "find_all": True,
+            "status": "found",
+            "decision": "causal_verified_all",
+            "size_wh": [1000, 760],
+            "box_xywh": matches[0]["box_xywh"],
+            "center_xy": matches[0]["center_xy"],
+            "matches": matches,
+            "match_count": 3,
+            "presence": 0.93,
+            "causal_drop": 0.88,
+            "regions": [],
+            "checks": [
+                {
+                    "box_xywh": [90, 70, 120, 120],
+                    "coarse": m["box_xywh"],
+                    "proposal": m["box_xywh"],
+                    "estimate": m["box_xywh"],
+                    "score": m["score"],
+                    "hidden": m["hidden"],
+                    "causal_drop": m["causal_drop"],
+                    "overlap": m["overlap"],
+                    "accepted": True,
+                }
+                for m in matches
+            ],
+            "metrics": {"requests": 18, "input_tokens": 31000, "waves": 3},
+            "model": "jev-1.14.0",
+            "search_ms": 1120.5,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            scene_path = root / "scene.png"
+            out_dir = root / "out"
+            cv.imwrite(str(scene_path), self.scene)
+            html = replay.render(scene_path, None, report)
+            finder.save_result(out_dir, self.scene, report, html=html)
+
+            marked = cv.imread(str(out_dir / "marked.jpg"))
+            crop_img = cv.imread(str(out_dir / "crop.png"))
+            self.assertIsNotNone(marked)
+            self.assertIsNotNone(crop_img)
+            self.assertLessEqual(max(crop_img.shape[:2]), 768)
+            # Verify every match region was visibly annotated on marked.jpg.
+            diff = np.abs(marked.astype(int) - self.scene.astype(int)).max(axis=2)
+            for m in matches:
+                mx, my, mw, mh = m["box_xywh"]
+                patch_diff = diff[max(0, my - 6) : my + mh + 6, max(0, mx - 6) : mx + mw + 6]
+                self.assertGreater(int(patch_diff.max()), 60)
+
+            self.assertIn("default-src 'none'", html)
+            self.assertEqual(html.count("</script>"), 1)
+            self.assertIn("causal_verified_all:'All matches causally verified'", html)
+            data, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
+            self.assertTrue(data["find_all"])
+            self.assertEqual(data["match_count"], 3)
+            self.assertEqual(len(data["matches"]), 3)
 
     def test_cli_exits_1_when_both_reference_and_find_are_omitted(self):
         with tempfile.TemporaryDirectory() as td:
