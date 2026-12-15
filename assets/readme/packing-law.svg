@@ -124,7 +124,7 @@
       <path d="M1142,29 L1148,35 M1148,29 L1142,35" stroke="#FFFFFF" stroke-width="1"/>
     </g>
 
-    <!-- PRIMARY NFO RECEIPT WINDOW -->
+    <!-- PRIMARY RECEIPT WINDOW -->
     <g>
       <rect x="28" y="22" width="1128" height="212" fill="#070810" stroke="#C8D6F0" stroke-width="1.3"/>
       <rect x="30" y="24" width="1124" height="208" fill="none" stroke="#1E263D" stroke-width="1"/>
@@ -137,9 +137,7 @@
 
       <rect x="37" y="27.5" width="13" height="13" fill="#00F0FF" stroke="#FFFFFF" stroke-width="0.8"/>
       <rect x="41" y="31.5" width="5" height="5" fill="#070810"/>
-      <text x="58" y="38" class="mono" font-size="10.6" font-weight="700" fill="#FFFFFF" letter-spacing="0.8">PACKING_LAW.NFO</text>
-      <text x="196" y="38" class="mono" font-size="10.2" fill="#7DF9FF" font-weight="700">POST /v1/systemone</text>
-      <text x="336" y="38" class="mono" font-size="10.0" fill="#D5DFF2">// JEV-1.14.0 SHARED-STATE</text>
+      <text x="58" y="38" class="mono" font-size="10.2" font-weight="700" fill="#FFFFFF" letter-spacing="0.5">jev.py // shared-state packing <tspan fill="#7DF9FF">· POST /v1/systemone</tspan><tspan font-size="9.8" font-weight="500" fill="#D5DFF2"> · JEV-1.14.0</tspan></text>
 
       <!-- Output Tokens $0.00 Pill right inside titlebar -->
       <rect x="900" y="26" width="184" height="16" fill="#0D1E0B" stroke="#CCFF00" stroke-width="1"/>
@@ -250,7 +248,7 @@
       </g>
 
       <!-- ================================================================= -->
-      <!-- RIGHT: VERIFIED NFO RECEIPT PANELS                                -->
+      <!-- RIGHT: VERIFIED RECEIPT PANELS                                    -->
       <!-- ================================================================= -->
       <g>
         <!-- Receipt 1: auto mode -->
@@ -275,7 +273,7 @@
       </g>
 
       <!-- ================================================================= -->
-      <!-- FOOTER NFO STATUS BAR (BREAK-EVEN LAW)                            -->
+      <!-- FOOTER STATUS BAR (BREAK-EVEN LAW)                                -->
       <!-- ================================================================= -->
       <g>
         <rect x="42" y="195" width="1100" height="27" fill="#0B1022" stroke="#364675" stroke-width="1"/>

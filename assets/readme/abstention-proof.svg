@@ -113,8 +113,7 @@
 
 <rect x="37" y="25.5" width="13" height="13" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.8"/>
 <rect x="41" y="29.5" width="5" height="5" fill="#070810"/>
-<text x="58" y="36" class="mono" font-size="10.4" font-weight="700" fill="#FFFFFF" letter-spacing="0.7">PERCEPTUAL_PROOFS.EXE</text>
-<text x="228" y="36" class="mono" font-size="9.8" fill="#E8D8F5">// 3 RECORDED JEV-1.14.0 RECEIPTS · ZERO HALLUCINATION</text>
+<text x="58" y="36" class="mono" font-size="10.2" font-weight="700" fill="#FFFFFF" letter-spacing="0.5">finder.py // perceptual proofs <tspan font-size="9.6" font-weight="500" fill="#E8D8F5" letter-spacing="0.2">· 3 RECORDED JEV-1.14.0 RECEIPTS · ZERO HALLUCINATION</tspan></text>
 
 <rect x="896" y="24" width="192" height="16" fill="#0D1E0B" stroke="#CCFF00" stroke-width="1"/>
 <circle class="live" cx="908" cy="32" r="2.8" fill="#CCFF00" filter="url(#ap-glow)"/>
@@ -173,7 +172,7 @@
 <rect x="426" y="81" width="336" height="21" fill="#090408" stroke="#4D192B" stroke-width="0.9"/>
 <text x="434" y="94.5" class="mono" font-size="9.0" fill="#F4C8D8">TARGET ERASED · <tspan fill="#FFFFFF" font-weight="700">1,485 proposals</tspan> · 4× 2×2 grids</text>
 
-<text x="426" y="120" class="mono" font-size="9.4" font-weight="700" fill="#FFB347">FORCED box+choice VOTES <tspan fill="#A88A94" font-weight="500">[1, 6, 1, 0]</tspan></text>
+<text x="426" y="120" class="mono" font-size="9.2" font-weight="700" fill="#FFB347">FORCED box+choice VOTES <tspan fill="#A88A94" font-weight="500">[1, 6, 1, 0]</tspan></text>
 <text x="762" y="120" class="mono" font-size="10.4" font-weight="700" fill="#FFB347" text-anchor="end">6/8 DECOY</text>
 <rect x="426" y="126" width="260" height="12" fill="#1D0E16"/>
 <rect x="426" y="126" width="195.0" height="12" fill="url(#ap-bar-decoy)"/>
