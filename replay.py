@@ -7,8 +7,13 @@ import json
 from pathlib import Path
 
 import cv2 as cv
+import numpy as np
 
 from imaging import read_image
+
+
+def _blank_png():
+    return b64(cv.imencode(".png", np.zeros((1, 1, 3), dtype=np.uint8))[1])
 
 
 def b64(data):
@@ -40,10 +45,13 @@ def evidence(result):
         "box_xywh",
         "center_xy",
         "presence",
+        "causal_drop",
         "votes",
         "individual_presence",
     )
     data = {k: result.get(k) for k in fields}
+    if result.get("mode") == "find" and result.get("find_query"):
+        data["find_query"] = str(result["find_query"])
     first = result.get("fallback_from") or result
     data["fallback"] = first is not result
     for key in ("local_ms", "proposals", "votes", "individual_presence"):
@@ -118,12 +126,13 @@ def render(board, reference, report):
     )
     code = "'use strict';\nconst data=" + payload + ";\n" + SCRIPT
     hashes = [b64(hashlib.sha256(s.encode()).digest()) for s in (STYLE, code)]
+    ref_b64 = picture(reference)[0] if reference is not None else _blank_png()
     return (
         PAGE.replace("%CSS_HASH%", hashes[0])
         .replace("%JS_HASH%", hashes[1])
         .replace("%CSS%", STYLE)
         .replace("%SOURCE%", source)
-        .replace("%REF%", picture(reference)[0])
+        .replace("%REF%", ref_b64)
         .replace("%JS%", code)
     )
 
@@ -185,6 +194,8 @@ section{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,26%,400px);
 .caption{border-top:1px solid var(--line);background:#161c1d}
 aside{padding:18px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 16px}
 figure{margin:0}figure>*:first-child{display:block;aspect-ratio:1;width:100%;object-fit:contain;background:#050808;border-radius:5px}
+.query-card{display:flex!important;align-items:center;justify-content:center;padding:12px;text-align:center;
+font:600 13px/1.4 var(--mono);color:var(--mint);border:1px solid var(--line);word-break:break-word}
 figcaption{font-size:13px;margin-top:6px}#detail,.receipt{font:14px var(--mono)}
 #explain{font-size:14px;line-height:1.5;margin:10px 0 0}.receipt{border-top:1px solid var(--line);padding-top:10px;margin-top:10px;font-size:12px}
 #strip{display:flex;gap:10px;overflow-x:auto;margin-top:14px;padding-bottom:6px}
@@ -359,8 +370,11 @@ function select(i) {
     if(last) {
         if(data.decision) receipt('Decision',({
             verified_rank:'Verified match',no_verified_match:'No verified match',ambiguous_rank:'Verified crops tied',
+            causal_verified:'Causal deletion verified',causal_veto:'Causal deletion vetoed',
+            no_coarse_match:'No coarse tile match',ambiguous_match:'Multiple distinct targets',
             clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'
         })[data.decision]||data.decision);
+        if(data.causal_drop!=null) receipt('Causal drop (show - hide)',fmt(data.causal_drop));
         if(!ranked && !hasMask && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
         if(data.fallback) receipt('Decision stage','Tile search');
     }
@@ -415,6 +429,14 @@ svg.onclick=e=>{
     inspect(crop,'Point inspection',[x,y]);
 };
 function start() {
+    if(data.find_query) {
+        const refImg=$('ref'), fig=refImg.parentElement;
+        const card=document.createElement('div');
+        card.className='query-card';
+        card.textContent='"'+data.find_query+'"';
+        refImg.replaceWith(card);
+        fig.querySelector('figcaption').textContent='Target query';
+    }
     $('model').textContent=data.model||data.mode;
     $('dimensions').textContent=size(W,H);
     $('headline').textContent=uncertain?'No confirmed match':proposal?'Proposal at ':'Found at ';
@@ -455,14 +477,14 @@ if __name__ == "__main__":
     args = cli.parse_args()
     if args.output.suffix.lower() != ".html":
         cli.error("Output must be an .html file")
-    if args.output.resolve() in (
-        p.resolve() for p in (args.board, args.reference, args.report)
-    ):
+    ref_arg = None if str(args.reference) == "-" else args.reference
+    inputs = [p for p in (args.board, ref_arg, args.report) if p is not None]
+    if args.output.resolve() in (p.resolve() for p in inputs):
         cli.error("Refusing to overwrite an input")
     try:
         result = json.loads(args.report.read_text(encoding="utf-8"))
         args.output.write_text(
-            render(args.board, args.reference, result), encoding="utf-8", newline="\n"
+            render(args.board, ref_arg, result), encoding="utf-8", newline="\n"
         )
     except (ValueError, KeyError, OSError, TypeError) as exc:
         cli.error(str(exc))
