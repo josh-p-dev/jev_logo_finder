@@ -1,0 +1,25 @@
+{
+  "sources": {
+    "finder.py": "ac4e1da0c7c5c16410890013c4bfccfd80ef065c7b0f037c5b31ce959737c090",
+    "imaging.py": "730d27450a609b43e9a686b80bee7e21de0bc1976705f32727b0c551b4f0718a",
+    "jev.py": "37a565869e89821ba0d34be7237831e885081d33d7c20c3b7fc4778f5d555c2b",
+    "pyramid.py": "af9fa1078275a7a01f0d9798e52b07baf536d448e8c881bdb62e8bc5db2ef599",
+    "windows.py": "61e7eb98d3bf2b9aa05db386ff67a0697097b4eecb5e466ae82be6aa5e1354f4"
+  },
+  "methods": {
+    "local": {
+      "threshold": 0.9631105065345764,
+      "dev_hits": 8,
+      "dev_rejections": 10,
+      "dev_present": 18,
+      "dev_absent": 10
+    },
+    "wide": {
+      "threshold": 0.9653371274471283,
+      "dev_hits": 15,
+      "dev_rejections": 10,
+      "dev_present": 18,
+      "dev_absent": 10
+    }
+  }
+}

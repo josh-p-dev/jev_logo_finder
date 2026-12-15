@@ -1,0 +1,9 @@
+# Preserve the 8 cryptographically committed files in protocol.sha256
+# bit-for-bit verbatim against Release blind-exam-v1 (commit 48e785b).
+# Only the specific stylistic/protocol rules flagged by ruff 0.17 on the
+# 4 frozen scripts are suppressed; mutable scripts remain fully checked.
+[lint.per-file-ignores]
+"control.py" = ["I001", "C401", "RUF007", "C408"]
+"deal.py" = ["I001", "C408"]
+"predict.py" = ["I001", "C408", "BLE001"]
+"score.py" = ["I001", "C408"]
