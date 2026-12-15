@@ -1,4 +1,4 @@
-# Jev logo finder
+# *typesafe logo finder
 
 Find one reference symbol in a crowd of tiny icons. OpenCV narrows the search. Jev makes the final call in four differently arranged views, with no access to the original coordinates or similarity scores.
 
