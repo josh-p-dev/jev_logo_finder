@@ -230,11 +230,33 @@ class InstallerTests(unittest.TestCase):
         )
         self.assertTrue(hatch_wheel.get("bypass-selection"))
         wheel_inc = set(hatch_wheel.get("include", []))
-        for required_glob in ("/*.py", "/tui/**", "/assets/**", "/example/**"):
+        for required_glob in (
+            "/*.py",
+            "/tui/**",
+            "/assets/**",
+            "/example/**",
+            "/blind_exam/*-summary.json",
+        ):
             self.assertIn(required_glob, wheel_inc)
         wheel_exc = set(hatch_wheel.get("exclude", []))
-        for secret_glob in ("/.local", "/.venv", "/.env*", "/typesafeAPI_key.txt"):
+        for secret_glob in (
+            "/.local",
+            "/.venv",
+            "/.env*",
+            "/typesafeAPI_key.txt",
+            "/assets/readme/**",
+        ):
             self.assertIn(secret_glob, wheel_exc)
+
+        hatch_sdist = (
+            data.get("tool", {})
+            .get("hatch", {})
+            .get("build", {})
+            .get("targets", {})
+            .get("sdist", {})
+        )
+        self.assertIn("/blind_exam/*-summary.json", set(hatch_sdist.get("include", [])))
+        self.assertIn("/assets/readme/**", set(hatch_sdist.get("exclude", [])))
 
     def test_powershell_installer_parses_with_zero_errors(self) -> None:
         self.assertTrue(PS1_PATH.is_file(), "install-and-run.ps1 must exist")
@@ -251,6 +273,7 @@ class InstallerTests(unittest.TestCase):
             "Invoke-WebRequest",
             "UseBasicParsing",
             "Tls12",
+            "$ProgressPreference = 'SilentlyContinue'",
             "requirements.txt",
             ".venv",
             "launch.py",

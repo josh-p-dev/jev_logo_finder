@@ -105,7 +105,13 @@ function Invoke-SafeDownload {
     if ($PSVersionTable.ContainsKey('PSEdition') -and $PSVersionTable.PSEdition -eq 'Desktop') {
         $params['UseBasicParsing'] = $true
     }
-    Invoke-WebRequest @params
+    $prevProgress = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest @params
+    } finally {
+        $ProgressPreference = $prevProgress
+    }
 }
 
 function Install-RepoBundle {
