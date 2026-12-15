@@ -58,7 +58,9 @@ $$(T - 1)\,V_{\text{ref}} < T(Q - 1)\,V_p$$
 - **`--mode auto` (2-crop clear-pair probe):** `2` crops → **`1` Jev request**, **`361.1 ms`** single ([`example/auto.json`](example/auto.json)) / **`391.5 ms`** 4-trial median ([`example/trials.json`](example/trials.json)), **`955` input tokens** (`$0.000040`), **`4/4` exact** (`[1176, 599, 21, 30]`, `noul = 0.78` vs `0.02`).
 - **`--mode rank` (12-crop pool + stroke check):** `1,486` proposals *(frozen Round 2 solver)* → `12` crops → **`1` Jev request**, **`366.4 ms`** ([`example/rank.json`](example/rank.json)), **`3,385` input tokens** (`$0.000142`), Rank `#1` (`noul = 0.77` vs `0.06`), stroke error **`2.20 px`** (limit `4.0 px`).
 
-![The puzzle, target and matching crop from the separate two-crop auto search](example/auto.jpg)
+<p align="center">
+  <img src="assets/readme/target-loupe.png" alt="Recorded 1-request jev-1.14.0 rank localization on the 1671x941 puzzle: target locked at [1176, 599, 21, 30] with 0.77 Noul and 2.20 px stroke error in 366.4 ms" width="100%">
+</p>
 
 ### 3. Zero-Key Offline Verification & Explore
 
