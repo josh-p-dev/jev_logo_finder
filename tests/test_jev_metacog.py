@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -361,60 +362,188 @@ class OpenAPIAndWireTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             jm.validate_systemone_response(bad_type, qs)
 
-    def test_live_transport_retries_429_honors_retry_after_and_blocks_redirects(self) -> None:
+        # Missing or empty model, missing ScoreAnswer legend, non-maximal choice, mismatched score.
+        bad_no_model = json.loads(json.dumps(valid))
+        del bad_no_model["model"]
+        with self.assertRaises(ValueError):
+            jm.validate_systemone_response(bad_no_model, qs)
+
+        bad_blank_model = json.loads(json.dumps(valid))
+        bad_blank_model["model"] = "   "
+        with self.assertRaises(ValueError):
+            jm.validate_systemone_response(bad_blank_model, qs)
+
+        bad_no_legend = json.loads(json.dumps(valid))
+        del bad_no_legend["answers"]["s"]["legend"]
+        with self.assertRaises(ValueError):
+            jm.validate_systemone_response(bad_no_legend, qs)
+
+        bad_choice_nonmax = json.loads(json.dumps(valid))
+        bad_choice_nonmax["answers"]["c"]["choice"] = "b"
+        with self.assertRaises(ValueError):
+            jm.validate_systemone_response(bad_choice_nonmax, qs)
+
+        bad_score_mismatch = json.loads(json.dumps(valid))
+        bad_score_mismatch["answers"]["s"]["score"] = 0.0
+        with self.assertRaises(ValueError):
+            jm.validate_systemone_response(bad_score_mismatch, qs)
+
+        # TypeError for non-mapping top-level response / answer / box / region / state / answers.
+        with self.assertRaises(TypeError):
+            jm.validate_systemone_response(["not-a-dict"], qs)
+        bad_ans_obj = json.loads(json.dumps(valid))
+        bad_ans_obj["answers"]["p"] = "not-a-dict"
+        with self.assertRaises(TypeError):
+            jm.validate_systemone_response(bad_ans_obj, qs)
+        with self.assertRaises(TypeError):
+            jm.prepare_request(state=12345, questions={"q": {"type": "noul"}})
+        with self.assertRaises(TypeError):
+            jm.unmap_box("not-a-box", (0.0, 0.0, 1.0, 1.0), {"left": 0, "top": 0, "right": 1, "bottom": 1})  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            jm.unmap_box(
+                {"left": 0.1, "top": 0.1, "right": 0.5, "bottom": 0.5},
+                (0.0, 0.0, 1.0, 1.0),
+                "not-a-region",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(TypeError):
+            jm.plan_search_strategy(
+                "not-a-dict",  # type: ignore[arg-type]
+                jm.BoardTelemetry((300, 300), (100, 100), 1, 20.0, 0.9, 0.1, 0.8, 0.9, 0.0),
+            )
+
+    def test_prepare_request_openapi_model_entry_types_and_iterative_depth_1500(self) -> None:
+        # Reject empty or non-string model.
+        with self.assertRaises(ValueError):
+            jm.prepare_request(state="ok", questions={"q": {"type": "noul"}}, model="")
+        with self.assertRaises(TypeError):
+            jm.prepare_request(state="ok", questions={"q": {"type": "noul"}}, model=123)  # type: ignore[arg-type]
+
+        # Reject invalid EntryType scalars in instructions and criteria.
+        with self.assertRaises(TypeError):
+            jm.prepare_request(
+                state="ok", questions={"q": {"type": "noul", "instructions": 12345}}
+            )
+        with self.assertRaises(TypeError):
+            jm.prepare_request(
+                state="ok",
+                questions={"q": {"type": "score", "criteria": [1, 2]}},
+            )
+        with self.assertRaises(TypeError):
+            jm.prepare_request(
+                state="ok",
+                questions={"q": {"type": "choice", "criteria": {"a": 123}}},
+            )
+        with self.assertRaises(TypeError):
+            jm.prepare_request(
+                state="ok",
+                questions={"q": {"type": "noul", "criteria": {"true": 123}}},
+            )
+
+        # Depth-1500 nested state must raise ValueError cleanly (never RecursionError!).
+        deep: Any = "leaf"
+        for _ in range(1500):
+            deep = {"nested": deep}
+        with self.assertRaises(ValueError):
+            jm.prepare_request(
+                state=deep,
+                questions={"q": {"type": "noul", "instructions": "Check."}},
+            )
+
+    def test_live_transport_retries_429_pools_session_rejects_wire_nan_and_key_precedence(
+        self,
+    ) -> None:
         req = jm.prepare_request(
             state={"note": "offline transport check"},
             questions={"q": {"type": "noul", "instructions": "Check `note`."}},
         )
 
         class _FakeResp:
-            def __init__(self, status: int, body: dict[str, Any], headers: dict[str, str] | None = None):
+            def __init__(self, status: int, raw_json: str, headers: dict[str, str] | None = None):
                 self.status_code = status
-                self._body = body
+                self._raw = raw_json
                 self.headers = headers or {}
 
-            def json(self) -> dict[str, Any]:
-                return self._body
+            def json(self, **kwargs: Any) -> dict[str, Any]:
+                return json.loads(self._raw, **kwargs)
 
-        ok_body = {
-            "model": jm.MODEL,
-            "answers": {"q": {"type": "noul", "noul": 0.85}},
-            "usage": {"input_tokens": 120, "output_tokens": 8},
-        }
+        ok_raw = json.dumps(
+            {
+                "model": jm.MODEL,
+                "answers": {"q": {"type": "noul", "noul": 0.85}},
+                "usage": {"input_tokens": 120, "output_tokens": 8},
+            }
+        )
         calls: list[dict[str, Any]] = []
 
-        def fake_send(_self: Any, prepared: Any, **kwargs: Any) -> _FakeResp:
-            calls.append({"allow_redirects": kwargs.get("allow_redirects"), "headers": dict(prepared.headers)})
+        def fake_send(session_self: Any, prepared: Any, **kwargs: Any) -> _FakeResp:
+            calls.append(
+                {
+                    "session_id": id(session_self),
+                    "allow_redirects": kwargs.get("allow_redirects"),
+                    "headers": dict(prepared.headers),
+                }
+            )
             if len(calls) == 1:
-                return _FakeResp(429, {}, {"Retry-After": "0.25"})
-            return _FakeResp(200, ok_body)
+                return _FakeResp(429, "{}", {"Retry-After": "0.25"})
+            return _FakeResp(200, ok_raw)
 
-        transport = jm.LiveJevTransport("dummy_placeholder_key_for_unit_test")
         sleeps: list[float] = []
         with (
+            jm.LiveJevTransport("dummy_placeholder_key_for_unit_test") as transport,
             mock.patch.object(requests.Session, "send", fake_send),
             mock.patch.object(jm.time, "sleep", side_effect=sleeps.append),
         ):
-            data = transport(req)
-        self.assertEqual(data["answers"]["q"]["noul"], 0.85)
+            data1 = transport(req)
+            data2 = transport(req)
+        self.assertEqual(data1["answers"]["q"]["noul"], 0.85)
+        self.assertEqual(data2["answers"]["q"]["noul"], 0.85)
         self.assertEqual(sleeps, [0.25])
-        self.assertEqual(transport.requests_sent, 2)
+        self.assertEqual(transport.requests_sent, 3)
         self.assertEqual(transport.retries, 1)
-        self.assertEqual(transport.input_tokens, 120)
+        self.assertEqual(transport.input_tokens, 240)
         self.assertTrue(all(c["allow_redirects"] is False for c in calls))
+        # Pooled session reused across retries and sequential calls.
+        self.assertEqual(len({c["session_id"] for c in calls}), 1)
+
+        # Wire-level NaN constant in JSON body must be rejected via parse_constant.
+        nan_raw = (
+            '{"model":"jev-1.14.0","extra":NaN,'
+            '"answers":{"q":{"type":"noul","noul":0.5}},"usage":{"input_tokens":10,"output_tokens":1}}'
+        )
+        with (
+            jm.LiveJevTransport("dummy_placeholder_key_for_unit_test") as nan_transport,
+            mock.patch.object(
+                requests.Session, "send", lambda *_a, **_k: _FakeResp(200, nan_raw)
+            ),
+            self.assertRaises(ValueError),
+        ):
+            nan_transport(req)
 
         # Excessive Retry-After (>15s) aborts without ignoring server backoff.
-        def fake_send_long(_self: Any, _prepared: Any, **_kwargs: Any) -> _FakeResp:
-            return _FakeResp(429, {}, {"Retry-After": "60"})
-
         sleeps_long: list[float] = []
         with (
-            mock.patch.object(requests.Session, "send", fake_send_long),
+            jm.LiveJevTransport("dummy_placeholder_key_for_unit_test") as long_transport,
+            mock.patch.object(
+                requests.Session,
+                "send",
+                lambda *_a, **_k: _FakeResp(429, "{}", {"Retry-After": "60"}),
+            ),
             mock.patch.object(jm.time, "sleep", side_effect=sleeps_long.append),
             self.assertRaises(requests.HTTPError),
         ):
-            jm.LiveJevTransport("dummy_placeholder_key_for_unit_test")(req)
+            long_transport(req)
         self.assertEqual(sleeps_long, [])
+
+        # Explicit --key-file takes precedence over TYPESAFE_API_KEY; env key strips BOM.
+        with tempfile.TemporaryDirectory() as tmp:
+            explicit_path = Path(tmp) / "explicit_key.txt"
+            explicit_path.write_text("\ufeffexplicit_placeholder_key\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "\ufeffenv_placeholder_key"}):
+                self.assertEqual(jm.read_api_key(None), "env_placeholder_key")
+                self.assertEqual(jm.read_api_key(explicit_path), "explicit_placeholder_key")
+        parser = jm.build_cli_parser()
+        parsed_args = parser.parse_args(["curate", str(REF_FIXTURE)])
+        self.assertIsNone(parsed_args.key_file)
 
 
 class GeometryAndMathTests(unittest.TestCase):
@@ -486,10 +615,13 @@ class ModuleARoutingTests(unittest.TestCase):
         tel = jm.extract_board_telemetry(BOARD_FIXTURE, REF_FIXTURE)
         self.assertEqual(tel.board_wh, (1671, 941))
         self.assertEqual(tel.ref_wh, (148, 148))
-        self.assertGreater(tel.proposals, 10)
-        self.assertGreater(tel.top_corr, 0.5)
+        self.assertGreater(tel.proposals, 1000)
+        # Regression: real logo [1176, 599, 21, 30] must not be dropped by a small-box cap.
+        self.assertGreaterEqual(tel.top_corr, 0.95)
+        self.assertGreaterEqual(tel.corr_margin, 0.10)
         buckets = tel.semantic_summary()
         self.assertIn(buckets["proposal_density"], ("moderate", "dense", "very_dense"))
+        self.assertEqual(buckets["correlation_separation"], "clear")
         json.dumps(tel.to_state_dict(), allow_nan=False)
 
         # Flat blank board yields zero proposals cleanly.
@@ -647,7 +779,7 @@ class ModuleARoutingTests(unittest.TestCase):
         self.assertNotEqual(plan_conflict.strategy, "early_abstain_verify")
         self.assertTrue(plan_conflict.escalated_for_uncertainty)
 
-        # Tiny-board safety: extreme_scale_or_tiny NEVER early-abstains from overview alone.
+        # Tiny-board and heavy-clutter safety: neither early-abstains from overview alone.
         plan_tiny = jm.plan_search_strategy(
             _make_route_answers(
                 target_present=0.10,
@@ -663,6 +795,22 @@ class ModuleARoutingTests(unittest.TestCase):
             clean_tel,
         )
         self.assertEqual(plan_tiny.strategy, "pure_jev_fovea")
+
+        plan_clutter = jm.plan_search_strategy(
+            _make_route_answers(
+                target_present=0.10,
+                scene_probs={
+                    "clean_isolated_icons": 0.04,
+                    "dense_or_touching": 0.05,
+                    "noisy_gradient_or_cluttered": 0.87,
+                    "extreme_scale_or_tiny": 0.04,
+                },
+                mult_probs={"none": 0.90, "one": 0.06, "several": 0.04},
+                diff_probs=(0.10, 0.70, 0.15, 0.05),
+            ),
+            clean_tel,
+        )
+        self.assertEqual(plan_clutter.strategy, "pure_jev_fovea")
 
     def test_route_search_with_injected_mock_transport(self) -> None:
         seen: list[jm.PreparedRequest] = []
@@ -850,6 +998,39 @@ class ModuleBSemanticSearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             jm.build_semantic_query(query="   ", reference_image=None)
 
+    def test_semantic_preserves_max_tile_side_1200_and_logs_observed_model(self) -> None:
+        big_board = np.full((1200, 1200, 3), 230, dtype=np.uint8)
+        query_obj = jm.build_semantic_query(query="hexagonal prism")
+        seen: list[jm.PreparedRequest] = []
+
+        def custom_model_oracle(req: jm.PreparedRequest) -> dict[str, Any]:
+            seen.append(req)
+            _assert_prepared_request_contract(req)
+            return {
+                "model": "jev-1.14.0-observed",
+                "answers": {
+                    "present": {"type": "noul", "noul": 0.08},
+                    "locate": {
+                        "type": "box",
+                        "box": {"left": 0.2, "top": 0.2, "right": 0.4, "bottom": 0.4},
+                        "confidence": 0.5,
+                    },
+                    "match_quality": _make_score_answer(
+                        (0.85, 0.10, 0.03, 0.02), jm.SEMANTIC_MATCH_RUBRIC
+                    ),
+                },
+                "usage": {"input_tokens": 5000, "output_tokens": 20},
+            }
+
+        res = jm.semantic_search(
+            big_board, query_obj, transport=custom_model_oracle, max_tile_side=1200
+        )
+        self.assertEqual(len(seen), 1)
+        tile_img = seen[0].images["<img:tile_00>"]
+        self.assertEqual((tile_img.width, tile_img.height), (1200, 1200))
+        self.assertEqual(res["model"], "jev-1.14.0-observed")
+        self.assertEqual(res["models_seen"], ["jev-1.14.0-observed"])
+
 
 class ModuleCCuratorTests(unittest.TestCase):
     def test_procedural_decoys_determinism_packing_and_auto_chunking(self) -> None:
@@ -900,6 +1081,26 @@ class ModuleCCuratorTests(unittest.TestCase):
             for uses in ch.request.uses_by_ref.values():
                 self.assertEqual(uses, 1)
 
+        # Regression: candidate_id="ref" and "reference" must NEVER clobber reference tag.
+        reserved_like = [
+            jm.DecoyCandidate("ref", "ext", "External ref", False, tiny_img, 0.1),
+            jm.DecoyCandidate("reference", "ext", "External reference", False, tiny_img, 0.2),
+        ]
+        iso_batches = jm.build_curate_requests(tiny_img, reserved_like)
+        self.assertEqual(len(iso_batches), 1)
+        iso_req = iso_batches[0].request
+        _assert_prepared_request_contract(iso_req)
+        self.assertEqual(
+            set(iso_req.images.keys()),
+            {"<img:reference>", "<img:cand:ref>", "<img:cand:reference>"},
+        )
+        for uses in iso_req.uses_by_ref.values():
+            self.assertEqual(uses, 1)
+        # Generalized criteria.false must not enumerate procedural mutation jargon.
+        ident_false = iso_req.body["questions"]["is_identical__ref"]["criteria"]["false"]
+        self.assertNotIn("chamfer", ident_false)
+        self.assertNotIn("shear", ident_false)
+
     def test_curate_rejects_duplicates_flags_bimodal_and_ranks_hard_negatives(self) -> None:
         cands = jm.generate_decoy_candidates(REF_FIXTURE, seed=20261215)
         by_id = {c.candidate_id: c for c in cands}
@@ -941,12 +1142,14 @@ class ModuleCCuratorTests(unittest.TestCase):
                     sim, jm.DECOY_SIMILARITY_RUBRIC
                 )
             return {
-                "model": jm.MODEL,
+                "model": "jev-1.14.0-curate-observed",
                 "answers": answers,
                 "usage": {"input_tokens": 5800, "output_tokens": 180},
             }
 
         res = jm.curate_hard_negatives(REF_FIXTURE, cands, transport=curate_oracle, top_k=4)
+        self.assertEqual(res["model"], "jev-1.14.0-curate-observed")
+        self.assertEqual(res["models_seen"], ["jev-1.14.0-curate-observed"])
         cur = res["curation"]
         rej_types = {d["mutation_type"] for d in cur["rejected_duplicates"]}
         amb_types = {d["mutation_type"] for d in cur["ambiguous"]}

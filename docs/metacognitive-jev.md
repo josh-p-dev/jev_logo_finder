@@ -87,7 +87,7 @@ Estimates use TypeSafe's published `jev-1.14.0` pricing (**`$0.042 / 1M` input t
 
 | Candidates | Chunks (`<= 32k` per-Q / `<= 64k` per-Req) | Naive Instructions Visual Tokens | Shared-State Visual Tokens | Visual Tokens Saved | Est. Total Tokens | Est. Cost (USD) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 9 (default procedural suite) | 1 | 4,864 | 2,560 | **2,304 (47.4%)** | 5,793 | `$0.000243` |
+| 9 (default procedural suite) | 1 | 4,864 | 2,560 | **2,304 (47.4%)** | 5,846 | `$0.000246` |
 | 40 | 1 | 20,736 | 10,496 | **10,240 (49.4%)** | ~24,500 | `$0.001029` |
 | 120 (auto-chunked) | 2 | 61,696 | 31,232 | **30,464 (49.4%)** | ~73,500 | `$0.003087` |
 
@@ -143,7 +143,7 @@ python jev_metacog.py curate assets/typesafeLogo.png --candidates-dir ./decoy_po
 
 Following TypeSafe's [anti-benchmaxxing and jaggedness discipline](jev/jaggedness-and-craft.md):
 
-1. **Overview visibility limit (Module A):** A tiny icon (`< 16 px`) on a high-resolution board can become illegible in an `896 px` overview. `plan_search_strategy` explicitly blocks `early_abstain_verify` whenever `scene_regime == "extreme_scale_or_tiny"` or `icon_scale_bucket == "tiny"`, escalating to `pure_jev_fovea` instead. Still, moderate-scale icons hidden behind heavy clutter can fool overview presence estimates.
+1. **Overview visibility limit (Module A):** A tiny icon (`< 16 px`) or a symbol buried in dense background clutter can become illegible in an `896 px` overview. `plan_search_strategy` explicitly blocks `early_abstain_verify` whenever `scene_regime` is `"extreme_scale_or_tiny"` or `"noisy_gradient_or_cluttered"`, or `icon_scale_bucket == "tiny"`, escalating to `pure_jev_fovea` instead. Still, moderate-scale icons obscured by subtle local camouflage can fool overview presence estimates.
 2. **Correlated errors across order permutations:** Reversing `choice` option order inside Module A catches pure positional bias and triggers `escalated_for_uncertainty`, but the same model reading the same image can still make correlated visual errors across both views.
 3. **Pure text semantic ambiguity (Module B):** `text_only` search succeeds when the textual description uniquely specifies visible geometry. Underspecified prose (e.g., `"a geometric icon"`) will legitimately produce low `match_quality` MAD confidence or multiple competing tiles; use `hybrid` mode whenever a reference image exists.
 4. **Shared-state attention dilution (Module C):** Putting dozens of candidates in one `state` saves ~50% visual tokens, yet very large candidate packs can still suffer context rot even below `32k` tokens. Inspect `ambiguous` (MAD `< 0.50`) rates on real batches and reduce chunk size if spread increases.

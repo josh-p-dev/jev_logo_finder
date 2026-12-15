@@ -371,7 +371,7 @@ def prepare_image(
 
 def _validate_box_dict(box: Mapping[str, Any], name: str = "box") -> tuple[float, float, float, float]:
     if not isinstance(box, Mapping):
-        raise ValueError(f"{name} must be a mapping")
+        raise TypeError(f"{name} must be a mapping")
     for key in ("left", "top", "right", "bottom"):
         if key not in box:
             raise ValueError(f"{name} missing required key {key!r}")
@@ -408,7 +408,7 @@ def unmap_box(
         raise ValueError(f"Invalid normalized content frame: {frame!r}")
 
     if not isinstance(region, Mapping):
-        raise ValueError("region must be a mapping")
+        raise TypeError("region must be a mapping")
     for key in ("left", "top", "right", "bottom"):
         if key not in region:
             raise ValueError(f"region missing required key {key!r}")
@@ -482,16 +482,43 @@ def box_iou_xywh(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> 
     return float(inter / union) if union > 0 else 0.0
 
 
-def _json_depth(obj: Any, current: int = 0) -> int:
-    if isinstance(obj, dict):
-        if not obj:
-            return current + 1
-        return max(_json_depth(v, current + 1) for v in obj.values())
-    if isinstance(obj, (list, tuple)):
-        if not obj:
-            return current + 1
-        return max(_json_depth(v, current + 1) for v in obj)
-    return current
+def _json_depth(obj: Any, *, max_depth: int = MAX_JSON_DEPTH) -> int:
+    """Iteratively compute JSON container nesting depth, short-circuiting past `max_depth`."""
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    deepest = 0
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            next_depth = depth + 1
+            if next_depth > deepest:
+                deepest = next_depth
+                if deepest > max_depth:
+                    return deepest
+            for val in node.values():
+                if isinstance(val, (dict, list, tuple)):
+                    stack.append((val, next_depth))
+        elif isinstance(node, (list, tuple)):
+            next_depth = depth + 1
+            if next_depth > deepest:
+                deepest = next_depth
+                if deepest > max_depth:
+                    return deepest
+            for item in node:
+                if isinstance(item, (dict, list, tuple)):
+                    stack.append((item, next_depth))
+    return deepest
+
+
+def _validate_entry_type(value: Any, name: str, *, allow_null: bool = True) -> None:
+    """Enforce OpenAPI `EntryType` (`string | object | array`, optional `null`)."""
+    if value is None:
+        if not allow_null:
+            raise ValueError(f"{name} cannot be null")
+        return
+    if not isinstance(value, (str, dict, list)):
+        raise TypeError(
+            f"{name} must be a string, object, or array (got {type(value).__name__})"
+        )
 
 
 def _iter_visible_strings(obj: Any) -> list[str]:
@@ -563,8 +590,12 @@ def prepare_request(
     allow_long_context: bool = False,
 ) -> PreparedRequest:
     """Assemble and strictly validate a Jev 1.14 System One request before sending."""
+    if not isinstance(model, str):
+        raise TypeError("model must be a string")
+    if not model.strip():
+        raise ValueError("model must be a non-empty string")
     if not isinstance(state, (str, dict, list)):
-        raise ValueError("state must be a string, JSON object, or JSON array")
+        raise TypeError("state must be a string, JSON object, or JSON array")
     if not isinstance(questions, dict) or not questions:
         raise ValueError("questions must be a non-empty dict")
 
@@ -574,6 +605,8 @@ def prepare_request(
             raise ValueError(f"Invalid question name: {q_name!r}")
         if not isinstance(q, dict) or "type" not in q:
             raise ValueError(f"Question {q_name!r} must be a dict with a 'type'")
+        if "instructions" in q:
+            _validate_entry_type(q["instructions"], f"{q_name}.instructions", allow_null=True)
         kind = q["type"]
         if kind not in ("noul", "choice", "score", "box"):
             raise ValueError(f"Unsupported question type {kind!r} on {q_name!r}")
@@ -585,16 +618,22 @@ def prepare_request(
             crit = q.get("criteria")
             if not isinstance(crit, dict) or not 1 <= len(crit) <= 255:
                 raise ValueError(f"Choice question {q_name!r} requires 1..255 criteria keys")
+            for opt_k, opt_v in crit.items():
+                if not isinstance(opt_k, str) or not opt_k:
+                    raise ValueError(f"Invalid choice option key on {q_name!r}: {opt_k!r}")
+                _validate_entry_type(opt_v, f"{q_name}.criteria[{opt_k!r}]", allow_null=True)
         elif kind == "score":
             crit = q.get("criteria")
             if not isinstance(crit, list) or not 1 <= len(crit) <= 10:
                 raise ValueError(f"Score question {q_name!r} requires 1..10 criteria levels")
-            if any(item is None for item in crit):
-                raise ValueError(f"Score question {q_name!r} criteria levels cannot be null")
+            for idx, item in enumerate(crit):
+                _validate_entry_type(item, f"{q_name}.criteria[{idx}]", allow_null=False)
         elif kind == "noul" and q.get("criteria") is not None:
             crit = q["criteria"]
             if not isinstance(crit, dict) or not set(crit.keys()).issubset({"true", "false"}):
                 raise ValueError(f"Noul question {q_name!r} criteria keys must be true/false")
+            for branch_k, branch_v in crit.items():
+                _validate_entry_type(branch_v, f"{q_name}.criteria[{branch_k!r}]", allow_null=True)
 
     img_map = dict(images or {})
     if has_box and not img_map:
@@ -869,7 +908,10 @@ def validate_systemone_response(
 ) -> dict[str, Any]:
     """Strictly validate a Jev `/v1/systemone` response; never coerce errors."""
     if not isinstance(response, Mapping):
-        raise ValueError("Jev response must be a JSON object")
+        raise TypeError("Jev response must be a JSON object")
+    model_val = response.get("model")
+    if not isinstance(model_val, str) or not model_val.strip():
+        raise ValueError("Jev response missing non-empty string 'model'")
     if "answers" not in response or not isinstance(response["answers"], Mapping):
         raise ValueError("Jev response missing 'answers' object")
     answers = response["answers"]
@@ -879,7 +921,7 @@ def validate_systemone_response(
             raise ValueError(f"Jev response missing answer for question {q_name!r}")
         ans = answers[q_name]
         if not isinstance(ans, Mapping):
-            raise ValueError(f"Answer for {q_name!r} must be an object")
+            raise TypeError(f"Answer for {q_name!r} must be an object")
         expected_type = q["type"]
         if ans.get("type") != expected_type:
             raise ValueError(
@@ -903,7 +945,13 @@ def validate_systemone_response(
                 raise ValueError(
                     f"Choice probabilities keys mismatch for {q_name!r}"
                 )
-            summarize_choice_probs(probs)
+            summary = summarize_choice_probs(probs)
+            reported_p = summary.probabilities[choice_val]
+            if reported_p + 1e-6 < summary.p_max:
+                raise ValueError(
+                    f"Choice {choice_val!r} (p={reported_p:.6f}) is not maximal for {q_name!r} "
+                    f"(max is {summary.choice!r} with p={summary.p_max:.6f})"
+                )
         elif expected_type == "score":
             levels = q["criteria"]
             n_levels = len(levels)
@@ -922,9 +970,19 @@ def validate_systemone_response(
                 raise ValueError(
                     f"Score answer {q_name!r} has {len(probs_map)} levels, expected {n_levels}"
                 )
-            if "legend" in ans and not isinstance(ans["legend"], Mapping):
-                raise ValueError(f"Score answer {q_name!r} 'legend' must be an object")
-            _extract_score_probs(probs_map)
+            legend = ans.get("legend")
+            expected_keys = {str(i) for i in range(n_levels)}
+            if not isinstance(legend, Mapping) or set(legend.keys()) != expected_keys:
+                raise ValueError(
+                    f"Score answer {q_name!r} requires 'legend' with keys 0..{n_levels - 1}"
+                )
+            norm_probs = _extract_score_probs(probs_map)
+            exp_sc = sum(i * p for i, p in enumerate(norm_probs))
+            if abs(sc - exp_sc) > 0.05:
+                raise ValueError(
+                    f"Score answer {q_name!r} reported score={sc:.4f} disagrees with "
+                    f"expected score={exp_sc:.4f} from probabilities"
+                )
         elif expected_type == "box":
             if "box" not in ans:
                 raise ValueError(f"Box answer {q_name!r} missing 'box'")
@@ -937,7 +995,7 @@ def validate_systemone_response(
     usage = response.get("usage")
     if usage is not None:
         if not isinstance(usage, Mapping):
-            raise ValueError("Jev response 'usage' must be an object")
+            raise TypeError("Jev response 'usage' must be an object")
         for tok_field in ("input_tokens", "output_tokens"):
             if tok_field in usage and usage[tok_field] is not None:
                 _require_non_neg_int(usage[tok_field], f"usage.{tok_field}")
@@ -948,24 +1006,42 @@ def validate_systemone_response(
 Transport = Callable[[PreparedRequest], dict[str, Any]]
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant in Jev response: {token!r}")
+
+
 def read_api_key(key_file: Path | None = None) -> str:
-    """Read TypeSafe API key from env or file ONLY when explicitly invoked for live calls."""
-    env_key = os.getenv("TYPESAFE_API_KEY", "").strip()
+    """Read TypeSafe API key ONLY when explicitly invoked for live calls.
+
+    When `key_file` is explicitly provided, read that file directly (taking precedence
+    over `TYPESAFE_API_KEY`). Otherwise check `TYPESAFE_API_KEY` (stripping BOM and
+    whitespace), falling back to `typesafeAPI_key.txt`.
+    """
+    if key_file is not None:
+        path = Path(key_file)
+        if not path.is_file():
+            raise ValueError(f"Specified TypeSafe API key file not found: {path}")
+        key = path.read_text(encoding="utf-8-sig").strip()
+        if not key:
+            raise ValueError(f"Empty TypeSafe API key file: {path}")
+        return key
+
+    env_key = os.getenv("TYPESAFE_API_KEY", "").lstrip("\ufeff").strip()
     if env_key:
         return env_key
-    path = key_file or Path("typesafeAPI_key.txt")
-    if not path.is_file():
+    default_path = Path("typesafeAPI_key.txt")
+    if not default_path.is_file():
         raise ValueError(
             "Missing TypeSafe API key: set TYPESAFE_API_KEY or pass --key-file (or use --dry-run)."
         )
-    key = path.read_text(encoding="utf-8-sig").strip()
+    key = default_path.read_text(encoding="utf-8-sig").strip()
     if not key:
         raise ValueError("Empty TypeSafe API key file.")
     return key
 
 
 class LiveJevTransport:
-    """Live HTTP transport for `POST /v1/systemone` with retry on 429/529 only."""
+    """Live HTTP transport for `POST /v1/systemone` with pooled session and retry on 429/529."""
 
     def __init__(
         self,
@@ -987,11 +1063,21 @@ class LiveJevTransport:
         self._endpoint = endpoint
         self._timeout = timeout
         self._max_retries = _require_pos_int(max_retries, "max_retries")
+        self._session = requests.Session()
         self.requests_sent = 0
         self.retries = 0
         self.upload_bytes = 0
         self.input_tokens = 0
         self.output_tokens = 0
+
+    def close(self) -> None:
+        self._session.close()
+
+    def __enter__(self) -> LiveJevTransport:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     def __call__(self, req: PreparedRequest) -> dict[str, Any]:
         headers = {**req.headers, "Authorization": f"Bearer {self._api_key}"}
@@ -1017,34 +1103,33 @@ class LiveJevTransport:
             raise ValueError(f"Prepared HTTP body ({body_len} B) exceeds 32 MiB Jev limit")
 
         resp: requests.Response | None = None
-        with requests.Session() as session:
-            for attempt in range(self._max_retries):
-                self.requests_sent += 1
-                self.upload_bytes += body_len
-                if attempt > 0:
-                    self.retries += 1
-                resp = session.send(prepared, allow_redirects=False, timeout=self._timeout)
-                if resp.status_code not in (429, 529) or attempt == self._max_retries - 1:
+        for attempt in range(self._max_retries):
+            self.requests_sent += 1
+            self.upload_bytes += body_len
+            if attempt > 0:
+                self.retries += 1
+            resp = self._session.send(prepared, allow_redirects=False, timeout=self._timeout)
+            if resp.status_code not in (429, 529) or attempt == self._max_retries - 1:
+                break
+            raw_retry = resp.headers.get("Retry-After", "").strip()
+            if raw_retry:
+                if not (raw_retry.isascii() and raw_retry.replace(".", "", 1).isdigit()):
                     break
-                raw_retry = resp.headers.get("Retry-After", "").strip()
-                if raw_retry:
-                    if not (raw_retry.isascii() and raw_retry.replace(".", "", 1).isdigit()):
-                        break
-                    delay = float(raw_retry)
-                    if not math.isfinite(delay) or delay < 0.0 or delay > 15.0:
-                        break
-                else:
-                    delay = 0.5 * (2**attempt)
-                time.sleep(delay)
+                delay = float(raw_retry)
+                if not math.isfinite(delay) or delay < 0.0 or delay > 15.0:
+                    break
+            else:
+                delay = 0.5 * (2**attempt)
+            time.sleep(delay)
 
         assert resp is not None
         if resp.status_code != 200:
             raise requests.HTTPError(f"Jev API returned HTTP {resp.status_code}")
 
         try:
-            data = resp.json()
-        except ValueError:
-            raise ValueError("Malformed JSON in Jev API response") from None
+            data = resp.json(parse_constant=_reject_json_constant)
+        except ValueError as exc:
+            raise ValueError(f"Malformed or non-standard JSON in Jev API response: {exc}") from None
 
         validated = validate_systemone_response(data, req.body["questions"])
         usage = validated.get("usage") or {}
@@ -1242,8 +1327,17 @@ def extract_board_telemetry(
             merged_count += 1
     merge_ratio = merged_count / len(boxes)
 
-    # Cap descriptor batch for very noisy images while preserving largest/medium proposals.
-    scored_boxes = boxes if len(boxes) <= 512 else sorted(boxes, key=lambda b: b[2] * b[3], reverse=True)[:512]
+    # Score up to 4096 proposals directly; if an extreme noisy board exceeds 4096,
+    # retain proposals closest in log-area to median icon scale rather than giant blobs.
+    max_scored_boxes = 4096
+    scored_boxes = (
+        boxes
+        if len(boxes) <= max_scored_boxes
+        else sorted(
+            boxes,
+            key=lambda b: abs(math.log(max(1.0, float(b[2] * b[3])) / median_area)),
+        )[:max_scored_boxes]
+    )
     patches = [ink[y : y + h, x : x + w] for x, y, w, h in scored_boxes]
     templates = [np.rot90(ref_crop, k) for k in range(4)]
     descs = np.stack([_fit_gray_descriptor(p) for p in patches + templates])
@@ -1517,7 +1611,7 @@ def plan_search_strategy(
 ) -> SearchPlan:
     """Deterministically map calibrated Module A posteriors to an exact `SearchPlan`."""
     if not isinstance(answers, Mapping):
-        raise ValueError("answers must be a mapping")
+        raise TypeError("answers must be a mapping")
     min_mad = _require_probability(min_mad_conf, "min_mad_conf")
     min_sep = _require_finite_number(min_choice_sep, "min_choice_sep")
     if min_sep < 1.0:
@@ -1597,8 +1691,9 @@ def plan_search_strategy(
         trace.append(f"rotation search enabled (needs_rotation={p_rotation:.3f} >= 0.45)")
 
     buckets = telemetry.semantic_summary()
-    tiny_overview_risk = (
-        regime.choice == "extreme_scale_or_tiny" or buckets["icon_scale_bucket"] == "tiny"
+    overview_blind_risk = (
+        regime.choice in ("extreme_scale_or_tiny", "noisy_gradient_or_cluttered")
+        or buckets["icon_scale_bucket"] == "tiny"
     )
 
     # Strategy decision tree (strictly companion-noul gated, uncertainty escalates upward).
@@ -1607,7 +1702,7 @@ def plan_search_strategy(
         and mult.choice == "none"
         and mult.p_max >= 0.70
         and not escalated
-        and not tiny_overview_risk
+        and not overview_blind_risk
         and diff_score < 2.2
     ):
         strategy = "early_abstain_verify"
@@ -2036,7 +2131,13 @@ def semantic_search(
 
     wave1_prepared: list[tuple[tuple[int, int, int, int], PreparedRequest, PreparedImage]] = []
     for idx, region in enumerate(tiles):
-        req, prep_img = build_wave1_tile_request(board_bgr, region, semantic_query, tile_idx=idx)
+        req, prep_img = build_wave1_tile_request(
+            board_bgr,
+            region,
+            semantic_query,
+            tile_idx=idx,
+            tile_max_side=max_tile_side,
+        )
         wave1_prepared.append((region, req, prep_img))
 
     if dry_run or transport is None:
@@ -2066,6 +2167,7 @@ def semantic_search(
 
     wave1_records: list[dict[str, Any]] = []
     survivors: list[dict[str, Any]] = []
+    models_seen: list[str] = []
     total_actual_tokens = 0
     all_have_usage = True
     total_est_tokens = 0
@@ -2074,6 +2176,9 @@ def semantic_search(
     for idx, (region, req, prep_img) in enumerate(wave1_prepared):
         raw_resp = transport(req)
         validated = validate_systemone_response(raw_resp, req.body["questions"])
+        obs_model = validated["model"]
+        if obs_model not in models_seen:
+            models_seen.append(obs_model)
         total_calls += 1
         total_est_tokens += req.estimated_per_request_tokens
         usage_tok = (validated.get("usage") or {}).get("input_tokens")
@@ -2112,7 +2217,8 @@ def semantic_search(
             "module": "semantic",
             "mode": "executed",
             "query_mode": semantic_query.mode,
-            "model": MODEL,
+            "model": models_seen[-1] if models_seen else MODEL,
+            "models_seen": models_seen,
             "board_wh": [bw, bh],
             "status": "absent",
             "box_xywh": None,
@@ -2151,6 +2257,9 @@ def semantic_search(
         )
         raw_resp = transport(req)
         validated = validate_systemone_response(raw_resp, req.body["questions"])
+        obs_model = validated["model"]
+        if obs_model not in models_seen:
+            models_seen.append(obs_model)
         total_calls += 1
         total_est_tokens += req.estimated_per_request_tokens
         usage_tok = (validated.get("usage") or {}).get("input_tokens")
@@ -2219,7 +2328,8 @@ def semantic_search(
         "module": "semantic",
         "mode": "executed",
         "query_mode": semantic_query.mode,
-        "model": MODEL,
+        "model": models_seen[-1] if models_seen else MODEL,
+        "models_seen": models_seen,
         "board_wh": [bw, bh],
         "status": status,
         "box_xywh": final_box,
@@ -2560,8 +2670,8 @@ def build_curate_requests(
                 "and internal stroke layout as `reference`."
             ),
             "false": (
-                f"`candidates.{sample_id}` differs from `reference` via a mirror flip, "
-                "filled hole, broken stroke, added bar, occlusion, chamfer, or shear."
+                f"`candidates.{sample_id}` differs structurally from `reference` in "
+                "silhouette, orientation, chirality, internal stroke layout, hole count, or occlusion."
             ),
         },
     }
@@ -2614,11 +2724,11 @@ def build_curate_requests(
     if cur_batch:
         batches.append(cur_batch)
 
-    ref_tag = "<img:ref>"
+    ref_tag = "<img:reference>"
     out: list[CurateBatchRequest] = []
     for chunk_idx, batch in enumerate(batches):
         images: dict[str, PreparedImage] = {ref_tag: ref_img}
-        part_names: dict[str, str] = {ref_tag: "part_ref"}
+        part_names: dict[str, str] = {ref_tag: "part_reference"}
         cand_state: dict[str, str] = {}
         questions: dict[str, dict[str, Any]] = {}
         cand_ids: list[str] = []
@@ -2626,9 +2736,9 @@ def build_curate_requests(
         for cand, c_img in batch:
             cid = cand.candidate_id
             cand_ids.append(cid)
-            ctag = f"<img:{cid}>"
+            ctag = f"<img:cand:{cid}>"
             images[ctag] = c_img
-            part_names[ctag] = f"part_{cid}"
+            part_names[ctag] = f"part_cand_{cid}"
             cand_state[cid] = ctag
 
             questions[f"is_identical__{cid}"] = {
@@ -2642,8 +2752,9 @@ def build_curate_requests(
                         "and internal stroke layout as `reference`."
                     ),
                     "false": (
-                        f"`candidates.{cid}` differs from `reference` via a mirror flip, "
-                        "filled hole, broken stroke, added bar, occlusion, chamfer, or shear."
+                        f"`candidates.{cid}` differs structurally from `reference` in "
+                        "silhouette, orientation, chirality, internal stroke layout, "
+                        "hole count, or occlusion."
                     ),
                 },
             }
@@ -2927,11 +3038,15 @@ def curate_hard_negatives(
         }
 
     merged_answers: dict[str, Any] = {}
+    models_seen: list[str] = []
     total_actual_tokens = 0
     all_have_usage = True
     for batch in batches:
         raw_resp = transport(batch.request)
         validated = validate_systemone_response(raw_resp, batch.request.body["questions"])
+        obs_model = validated["model"]
+        if obs_model not in models_seen:
+            models_seen.append(obs_model)
         merged_answers.update(validated["answers"])
         usage_tok = (validated.get("usage") or {}).get("input_tokens")
         if usage_tok is not None:
@@ -2953,7 +3068,8 @@ def curate_hard_negatives(
     return {
         "module": "curate",
         "mode": "executed",
-        "model": MODEL,
+        "model": models_seen[-1] if models_seen else MODEL,
+        "models_seen": models_seen,
         "candidate_count": len(cand_list),
         "chunks": len(batches),
         "batch_summaries": [b.request.summary() for b in batches],
@@ -2983,8 +3099,11 @@ def _add_execution_flags(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument(
         "--key-file",
         type=Path,
-        default=Path("typesafeAPI_key.txt"),
-        help="Path to TypeSafe API key file (only read when --live is set).",
+        default=None,
+        help=(
+            "Explicit path to TypeSafe API key file (overrides TYPESAFE_API_KEY; "
+            "only read when --live is set)."
+        ),
     )
     subparser.add_argument(
         "--json-out",
@@ -3083,13 +3202,16 @@ def main(argv: Sequence[str] | None = None, *, transport: Transport | None = Non
     parser = build_cli_parser()
     args = parser.parse_args(argv)
 
+    owned_transport: LiveJevTransport | None = None
     try:
         is_dry_run = not args.live
         active_transport: Transport | None = None
         if args.live:
-            active_transport = transport if transport is not None else LiveJevTransport(
-                read_api_key(args.key_file)
-            )
+            if transport is not None:
+                active_transport = transport
+            else:
+                owned_transport = LiveJevTransport(read_api_key(args.key_file))
+                active_transport = owned_transport
         elif transport is not None and not args.dry_run:
             active_transport = transport
             is_dry_run = False
@@ -3141,9 +3263,12 @@ def main(argv: Sequence[str] | None = None, *, transport: Transport | None = Non
             args.json_out.write_text(serialized, encoding="utf-8")
         print(serialized, end="")
         return 0
-    except (ValueError, OSError, requests.RequestException) as exc:
+    except (ValueError, TypeError, OSError, requests.RequestException) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    finally:
+        if owned_transport is not None:
+            owned_transport.close()
 
 
 if __name__ == "__main__":
