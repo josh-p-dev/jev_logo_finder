@@ -8,8 +8,10 @@ import json
 import logging
 import socketserver
 import struct
+import sys
 import tempfile
 import threading
+import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -299,6 +301,14 @@ class JevTransportHardeningTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             jev.validate_image_bytes(jpg.data[:-20])
 
+        # Non-8-bit (e.g. 12-bit SOF1) JPEG rejected.
+        sof_idx = jpg.data.index(b"\xff\xc0")
+        jpg_12bit = bytearray(jpg.data)
+        jpg_12bit[sof_idx + 1] = 0xC1
+        jpg_12bit[sof_idx + 4] = 12  # sample precision != 8
+        with self.assertRaisesRegex(ValueError, "12-bit"):
+            jev.validate_image_bytes(bytes(jpg_12bit))
+
     def test_ast_asset_counting_and_nesting_depth_boundary(self):
         # Asset reference appearing ONLY as an object key must NOT count as used.
         with self.assertRaisesRegex(ValueError, "Unused Jev image"):
@@ -435,6 +445,16 @@ class JevTransportHardeningTests(unittest.TestCase):
             with self.subTest(answer=bad), self.assertRaises(ValueError):
                 jev.validate_answers({"fid": bad}, q)
 
+        # String, bytes, and empty score criteria are rejected (never treated as valid sequence).
+        for bad_crit in ("abc", b"abc", [], ["x"] * 11, 42):
+            with self.subTest(criteria=bad_crit), self.assertRaisesRegex(
+                ValueError, "score criteria"
+            ):
+                jev.validate_answers(
+                    {"fid": {"type": "score", "score": 2.0}},
+                    {"fid": {"type": "score", "criteria": bad_crit}},
+                )
+
         # Non-mapping usage (even falsy list []) is rejected cleanly.
         with jev.Jev("offline-key") as client, patch("requests.Session.send") as send:
             send.return_value = Mock(
@@ -492,6 +512,61 @@ class JevTransportHardeningTests(unittest.TestCase):
                 self.assertNotIn("echo", str(ctx.exception))
                 self.assertFalse(send.call_args.kwargs["allow_redirects"])
 
+    def test_response_is_closed_on_success_http_error_retry_exhaustion_and_malformed_json(
+        self,
+    ):
+        # 1. HTTP 200 success closes response.
+        ok_resp = Mock(
+            status_code=200,
+            headers={},
+            **{
+                "json.return_value": {
+                    "answers": {"match": {"noul": 0.8}},
+                    "usage": {"input_tokens": 10},
+                }
+            },
+        )
+        with jev.Jev("offline-key") as client, patch(
+            "requests.Session.send", return_value=ok_resp
+        ):
+            client.ask(self.state, self.questions, self.images)
+        ok_resp.close.assert_called_once()
+
+        # 2. HTTP 500 error closes response.
+        err_resp = Mock(status_code=500, headers={})
+        with (
+            jev.Jev("offline-key", max_retries=0) as client,
+            patch("requests.Session.send", return_value=err_resp),
+            self.assertRaises(requests.HTTPError),
+        ):
+            client.ask(self.state, self.questions, self.images)
+        err_resp.close.assert_called_once()
+
+        # 3. Retry exhaustion closes both intermediate and final 429 responses.
+        r1 = Mock(status_code=429, headers={"Retry-After": "0"})
+        r2 = Mock(status_code=429, headers={"Retry-After": "0"})
+        with (
+            jev.Jev("offline-key", max_retries=1) as client,
+            patch("requests.Session.send", side_effect=[r1, r2]),
+            patch("jev.time.sleep"),
+            self.assertRaises(requests.HTTPError),
+        ):
+            client.ask(self.state, self.questions, self.images)
+        r1.close.assert_called_once()
+        r2.close.assert_called_once()
+
+        # 4. Malformed response closes response.
+        bad_resp = Mock(
+            status_code=200, headers={}, **{"json.return_value": {"answers": {}}}
+        )
+        with (
+            jev.Jev("offline-key") as client,
+            patch("requests.Session.send", return_value=bad_resp),
+            self.assertRaises(ValueError),
+        ):
+            client.ask(self.state, self.questions, self.images)
+        bad_resp.close.assert_called_once()
+
     def test_optional_sdk_adapter_factory(self):
         with jev.make_client("offline-key", backend="requests") as client:
             self.assertIsInstance(client, jev.Jev)
@@ -499,6 +574,41 @@ class JevTransportHardeningTests(unittest.TestCase):
             jev.make_client("offline-key", backend="sdk")
         with self.assertRaises(ValueError):
             jev.make_client("offline-key", backend="unknown")
+
+        # Verify TypeSafeSDKAdapter timeout 2-tuple parity and idempotent close guard.
+        fake_client = Mock()
+        fake_client.system_one.return_value = {
+            "answers": {"match": {"type": "noul", "noul": 0.9}},
+            "usage": {"input_tokens": 50, "output_tokens": 4},
+        }
+        def _fake_image(raw):
+            return raw
+
+        def _fake_retry(**kw):
+            return kw
+
+        fake_sdk = types.ModuleType("typesafe_sdk")
+        fake_sdk.Image = _fake_image  # type: ignore[attr-defined]
+        fake_sdk.RetryPolicy = _fake_retry  # type: ignore[attr-defined]
+        captured_kwargs: dict = {}
+
+        def _fake_ctor(**kw):
+            captured_kwargs.update(kw)
+            return fake_client
+
+        fake_sdk.TypeSafeClient = _fake_ctor  # type: ignore[attr-defined]
+        with patch.dict(sys.modules, {"typesafe_sdk": fake_sdk}):
+            adapter = jev.make_client(
+                "offline-key", backend="sdk", timeout=(4.0, 15.0)
+            )
+            self.assertEqual(captured_kwargs["timeout"], 15.0)
+            res = adapter.ask(self.state, self.questions, self.images)
+            self.assertAlmostEqual(res["answers"]["match"]["noul"], 0.9)
+            adapter.close()
+            adapter.close()
+            fake_client.close.assert_called_once()
+            with self.assertRaisesRegex(RuntimeError, "closed"):
+                adapter.ask(self.state, self.questions, self.images)
 
 
 class FastCVAndFinderTests(unittest.TestCase):
@@ -562,6 +672,74 @@ class FastCVAndFinderTests(unittest.TestCase):
         for _, _, cands, _ in results:
             self.assertGreaterEqual(len(cands), 1)
             self.assertGreater(fast_cv._iou(cands[0][1], (400, 300, 64, 64)), 0.5)
+
+    def test_zero_angle_deg_does_not_fall_through_to_turns_ccw(self):
+        rect_patch = np.zeros((20, 30), np.uint8)
+        rect_patch[2:18, 2:6] = 255
+        rect_patch[2:6, 2:26] = 255
+
+        # Explicit angle_deg=0.0 must stay upright even when turns_ccw != 0.
+        upright = fast_cv.canonicalize_patch(rect_patch, 0.0, turns_ccw=1)
+        self.assertEqual(upright.shape, (20, 30))
+        np.testing.assert_array_equal(upright, rect_patch)
+
+        # Default angle_deg=None still falls back to turns_ccw.
+        turned = fast_cv.canonicalize_patch(rect_patch, turns_ccw=1)
+        self.assertEqual(turned.shape, (30, 20))
+
+        # make_tiles with angle_deg=0.0 ignores stale turns_ccw=1.
+        tile_zero = fast_cv.make_tiles(
+            [rect_patch],
+            [{"box_xywh": (0, 0, 30, 20), "angle_deg": 0.0, "turns_ccw": 1}],
+        )[0]
+        tile_ref = fast_cv.make_tiles(
+            [rect_patch],
+            [{"box_xywh": (0, 0, 30, 20), "angle_deg": 0.0, "turns_ccw": 0}],
+        )[0]
+        np.testing.assert_array_equal(tile_zero, tile_ref)
+
+        # also_top_contour promotion recomputes turns_ccw from contour's angle_deg
+        # even when the winning coarse window matched a non-zero quarter-turn.
+        board = np.zeros((100, 100, 3), np.uint8)
+        board[30:50, 30:60] = cv.cvtColor(rect_patch, cv.COLOR_GRAY2BGR)
+        ink, _ = fast_cv.foreground(board)
+        win_calls = {"n": 0}
+
+        def _fake_windows(_plane, _tpl, limit=4):
+            idx = win_calls["n"]
+            win_calls["n"] += 1
+            # Angle index 3 corresponds to 90 deg (turns_ccw=1).
+            return [(0.95 if idx == 3 else 0.4, (30, 30, 30, 20))]
+
+        with patch.object(fast_cv, "windows", side_effect=_fake_windows):
+            _, items = fast_cv.proposals(
+                board,
+                ink,
+                rect_patch,
+                [(0.99, (30, 30, 30, 20), 0.0)],
+                limit=6,
+                any_angle=True,
+            )
+        self.assertTrue(items[0].get("also_top_contour"))
+        self.assertEqual(items[0]["angle_deg"], 0.0)
+        self.assertEqual(items[0]["turns_ccw"], 0)
+
+    def test_wide_thin_images_do_not_crash_parallel_strips(self):
+        # Wide thin images exceed _PARALLEL_FG_PIXELS (200k) with h < 8.
+        thin_fg = np.zeros((6, 40_000, 3), np.uint8)
+        thin_fg[:, 100:120] = (255, 255, 255)
+        ink, mask = fast_cv.foreground(thin_fg)
+        self.assertEqual(ink.shape, (6, 40_000))
+        self.assertEqual(mask.shape, (6, 40_000))
+
+        # Two distinct inks on a 3x70,000 strip enter ink_layers projection path.
+        thin_multi = np.zeros((3, 70_000, 3), np.uint8)
+        thin_multi[:, 1000:15000] = (240, 40, 20)
+        thin_multi[:, 30000:45000] = (20, 230, 60)
+        layers = list(fast_cv.ink_layers(thin_multi))
+        self.assertGreaterEqual(len(layers), 2)
+        for plane in layers:
+            self.assertEqual(plane.shape, (3, 70_000))
 
     def test_fast_cv_windows_inset_frame_and_exterior_speck(self):
         ref = np.zeros((11, 7), np.uint8)

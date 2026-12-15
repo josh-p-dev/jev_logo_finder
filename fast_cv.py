@@ -238,7 +238,7 @@ def _foreground_internal(
     lr = np.clip(np.abs(_ARANGE256 - bg[2]) - noise_i, 0, 255).astype(np.uint8)
     thresh = max(0, round((noise + cut) / 2) - noise_i)
 
-    if not use_pool or h * w < _PARALLEL_FG_PIXELS:
+    if not use_pool or h < 8 or h * w < _PARALLEL_FG_PIXELS:
         b, g, r = cv.split(image)
         cv.LUT(b, lb, dst=b)
         cv.LUT(g, lg, dst=g)
@@ -268,6 +268,8 @@ def _foreground_internal(
 
     def _strip(idx: int) -> None:
         y0, y1 = cuts[idx], cuts[idx + 1]
+        if y1 <= y0:
+            return
         b, g, r = cv.split(image[y0:y1])
         cv.LUT(b, lb, dst=b)
         cv.LUT(g, lg, dst=g)
@@ -358,12 +360,14 @@ def rotate_tight(
 
 def canonicalize_patch(
     patch: np.ndarray,
-    angle_deg: float = 0.0,
+    angle_deg: float | None = None,
     *,
     turns_ccw: int = 0,
 ) -> np.ndarray:
     """De-rotate a detected candidate crop back to canonical upright orientation."""
-    a = (float(angle_deg) if angle_deg else 90.0 * int(turns_ccw)) % 360.0
+    a = (
+        float(angle_deg) if angle_deg is not None else 90.0 * int(turns_ccw)
+    ) % 360.0
     if abs(a) < 1e-3 or abs(a - 360.0) < 1e-3:
         return patch
     return rotate_tight(patch, -a)
@@ -1031,8 +1035,9 @@ def make_tiles(layers: list[np.ndarray], items: list[dict]) -> list[np.ndarray]:
     out: list[np.ndarray] = []
     for c in items:
         patch = crop(layers[c.get("layer", 0)], c["box_xywh"])
-        if c.get("angle_deg"):
-            patch = canonicalize_patch(patch, float(c["angle_deg"]))
+        angle = c.get("angle_deg")
+        if angle is not None:
+            patch = canonicalize_patch(patch, float(angle))
         elif c.get("turns_ccw", 0):
             patch = np.rot90(patch, -int(c["turns_ccw"]))
         out.append(tile(patch))
@@ -1057,7 +1062,7 @@ def ink_layers(image: np.ndarray):
     whiten = vectors[:, keep] / np.sqrt(values[keep])
     residual = sample @ whiten
     h, w = image.shape[:2]
-    use_strips = (h * w) >= _PARALLEL_FG_PIXELS
+    use_strips = h >= 8 and (h * w) >= _PARALLEL_FG_PIXELS
     cuts = np.linspace(0, h, 5, dtype=int) if use_strips else None
 
     for _ in range(residual.shape[1]):
@@ -1074,6 +1079,8 @@ def ink_layers(image: np.ndarray):
 
             def _proj(idx: int, mat=transform, out=plane) -> None:
                 y0, y1 = int(cuts[idx]), int(cuts[idx + 1])
+                if y1 <= y0:
+                    return
                 out[y0:y1] = cv.transform(image[y0:y1], mat)
 
             list(_get_pool().map(_proj, range(4)))
@@ -1281,9 +1288,9 @@ def proposals(
             "layer": 0,
         }
         if aa:
-            updated["angle_deg"] = (
-                ang0 if ang0 is not None else items[0].get("angle_deg", 0.0)
-            )
+            eff_ang = ang0 if ang0 is not None else items[0].get("angle_deg", 0.0)
+            updated["angle_deg"] = eff_ang
+            updated["turns_ccw"] = round(eff_ang / 90.0) % 4
         items[0] = updated
 
     cand_angles: list[float] = [0.0] * len(norm_cands)

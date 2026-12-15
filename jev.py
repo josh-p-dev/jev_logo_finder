@@ -145,6 +145,10 @@ def _parse_jpeg_baseline(data: bytes) -> tuple[int, int]:
         if marker in _JPEG_SOF_BASELINE:
             if seg_len < 8:
                 raise ValueError("Truncated JPEG SOF segment")
+            if data[pos + 2] != 8:
+                raise ValueError(
+                    f"Unsupported {data[pos + 2]}-bit JPEG sample precision; expected 8-bit baseline"
+                )
             height, width = struct.unpack(">HH", data[pos + 3 : pos + 7])
             break
         if marker == 0xDA:
@@ -577,11 +581,16 @@ def validate_answers(answers, questions) -> None:
             if type(val) not in (float, int) or not math.isfinite(val):
                 raise ValueError("Invalid score value in Jev response")
             criteria = question.get("criteria")
-            max_level = (
-                (len(criteria) - 1)
-                if isinstance(criteria, Sequence) and criteria
-                else (MAX_SCORE_LEVELS - 1)
-            )
+            if criteria is None:
+                max_level = MAX_SCORE_LEVELS - 1
+            elif (
+                isinstance(criteria, Sequence)
+                and not isinstance(criteria, (str, bytes))
+                and 1 <= len(criteria) <= MAX_SCORE_LEVELS
+            ):
+                max_level = len(criteria) - 1
+            else:
+                raise ValueError("Invalid score criteria in Jev question")
             if not (0.0 <= float(val) <= float(max_level)):
                 raise ValueError("Out-of-range score in Jev response")
             if answer.get("confidence") is not None:
@@ -729,29 +738,24 @@ class Jev:
         with self._lock:
             if self._closed:
                 raise RuntimeError("Jev client is closed")
-            sess = getattr(self._local, "session", None)
+            local = self._local
+            sess = getattr(local, "session", None)
             if sess is None:
                 sess = requests.Session()
                 sess.mount("https://", self._adapter)
                 sess.mount("http://", self._adapter)
-                self._local.session = sess
+                local.session = sess
                 self._sessions.add(sess)
             return sess
 
     def close(self) -> None:
-        """Close the shared connection pool and detach all thread-local HTTP sessions."""
+        """Close the shared connection pool and release thread-local HTTP sessions."""
         with self._lock:
             self._closed = True
-            sessions = list(self._sessions)
+            self._local = threading.local()
             self._sessions.clear()
-        for sess in sessions:
-            sess.adapters.clear()
-            with contextlib.suppress(OSError, requests.RequestException):
-                sess.close()
         with contextlib.suppress(OSError, requests.RequestException):
             self._adapter.close()
-        if hasattr(self._local, "session"):
-            delattr(self._local, "session")
 
     def __enter__(self):
         return self
@@ -907,15 +911,18 @@ class Jev:
 
         if resp is None:
             raise RuntimeError("No HTTP response received")
-        if resp.status_code != 200:
-            raise requests.HTTPError(f"Jev returned HTTP {resp.status_code}")
-
         try:
-            data = resp.json()
-            validate_answers(data["answers"], questions)
-            in_tok, out_tok = _extract_usage(data)
-        except (KeyError, TypeError, AttributeError, requests.JSONDecodeError):
-            raise ValueError("Malformed Jev response") from None
+            if resp.status_code != 200:
+                raise requests.HTTPError(f"Jev returned HTTP {resp.status_code}")
+
+            try:
+                data = resp.json()
+                validate_answers(data["answers"], questions)
+                in_tok, out_tok = _extract_usage(data)
+            except (KeyError, TypeError, AttributeError, requests.JSONDecodeError):
+                raise ValueError("Malformed Jev response") from None
+        finally:
+            resp.close()
 
         with self._lock:
             self._missing_usage |= in_tok is None
@@ -940,16 +947,20 @@ class TypeSafeSDKAdapter:
         key: str,
         *,
         model: str | None = None,
-        timeout: float = 15.0,
+        timeout: float | tuple[float, float] = DEFAULT_TIMEOUT,
         max_retries: int = 2,
     ) -> None:
         _validate_api_key(key)
-        if (
-            type(timeout) not in (int, float)
-            or not math.isfinite(timeout)
-            or timeout <= 0
+        if isinstance(timeout, tuple):
+            _, sdk_timeout = _validate_timeout(timeout)
+        elif (
+            type(timeout) in (int, float) and math.isfinite(timeout) and timeout > 0
         ):
-            raise ValueError("timeout must be a finite positive number")
+            sdk_timeout = float(timeout)
+        else:
+            raise ValueError(
+                "timeout must be a finite positive number or (connect, read) 2-tuple"
+            )
         if type(max_retries) is not int or max_retries < 0:
             raise ValueError("max_retries must be a non-negative integer")
         try:
@@ -968,9 +979,10 @@ class TypeSafeSDKAdapter:
             model=eff_model,
             headers={"TypeSafe-Danger-Zone-Images": "true"},
             retry=RetryPolicy(max_retries=max_retries),
-            timeout=float(timeout),
+            timeout=sdk_timeout,
         )
         self._lock = Lock()
+        self._closed = False
         self.requests = 0
         self.retries = 0
         self.upload_bytes = 0
@@ -990,6 +1002,9 @@ class TypeSafeSDKAdapter:
         *,
         model: str | None = None,
     ) -> dict[str, Any]:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("TypeSafeSDKAdapter client is closed")
         eff_model = model or self._model or MODEL
         try:
             _, info = _prepare_multipart(state, questions, images, model=eff_model)
@@ -1058,6 +1073,10 @@ class TypeSafeSDKAdapter:
         return self.metrics(detailed=True)
 
     def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
         self._client.close()
 
     def __enter__(self):
