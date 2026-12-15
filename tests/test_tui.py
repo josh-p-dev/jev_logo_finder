@@ -316,16 +316,22 @@ class TestLauncherTui(unittest.TestCase):
             ]
             kinds = [e["type"] for e in events]
             self.assertEqual(kinds[0], "init")
+            self.assertIn("category_start", kinds)
             self.assertIn("locate_tile", kinds)
             self.assertIn("ior_mask", kinds)
             self.assertIn("refine_candidate", kinds)
             self.assertIn("causal_check", kinds)
+            self.assertIn("category_done", kinds)
             self.assertEqual(kinds[-1], "complete")
             done_ev = events[-1]
             self.assertTrue(done_ev["demo"])
             self.assertEqual(done_ev["status"], "found")
-            self.assertEqual(done_ev["match_count"], 3)
-            self.assertEqual(len(done_ev["matches"]), 3)
+            self.assertEqual(done_ev["match_count"], 5)
+            self.assertEqual(len(done_ev["matches"]), 5)
+            self.assertEqual(len(done_ev["categories"]), 3)
+            # Multi-category 0-key demo includes an explicit absent category with count == 0
+            self.assertEqual(done_ev["categories"][2]["count"], 0)
+            self.assertEqual(done_ev["category_counts"][done_ev["categories"][2]["query"]], 0)
 
             # 2. Split POST /api/search/start -> GET /api/search/events/<id> with mocked PR #46 find_all + on_event
             import finder
@@ -394,6 +400,257 @@ class TestLauncherTui(unittest.TestCase):
             self.assertEqual(launch.main(["--all"]), 1)
         finally:
             srv.stop()
+
+    def test_finding3_live_board_sync_before_start_and_stale_clear(self) -> None:
+        """Ticket #55 Finding 3: /api/live-board returns HTTP 200 immediately on Hunt #1 with zero 404 race."""
+        import base64
+        import threading
+        import urllib.error
+
+        import finder
+
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        release_worker = threading.Event()
+        try:
+            # Build a tiny valid PNG data URL
+            buf = io.BytesIO()
+            Image.new("RGB", (64, 48), (24, 160, 220)).save(buf, format="PNG")
+            png_bytes = buf.getvalue()
+            data_url = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+
+            def _blocking_find_anything(board_bgr, query, api_key, *, find_all=False, max_matches=12, on_event=None):
+                release_worker.wait(timeout=3.0)
+                return {
+                    "status": "found",
+                    "decision": "causal_verified",
+                    "box_xywh": [10, 10, 20, 20],
+                    "matches": [{"box_xywh": [10, 10, 20, 20], "score": 0.9, "hidden": 0.05, "causal_drop": 0.85}],
+                    "metrics": {"requests": 2, "input_tokens": 1800},
+                    "search_ms": 120.0,
+                }
+
+            with mock.patch.object(finder, "find_anything", new=_blocking_find_anything):
+                start_req = urllib.request.Request(
+                    url + "api/search/start",
+                    data=json.dumps(
+                        {
+                            "demo": False,
+                            "mode": "find",
+                            "query": "blue tile",
+                            "board_data_url": data_url,
+                            "use_sample": False,
+                            "api_key": "placeholder-key-finding3",
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(start_req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    started = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(started["ok"])
+                    self.assertIn("board_url", started)
+                    job1_id = started["job_id"]
+
+                # BEFORE worker finishes (still blocked!), /api/live-board MUST ALREADY return HTTP 200!
+                with urllib.request.urlopen(url.rstrip("/") + started["board_url"], timeout=3) as b_resp:
+                    self.assertEqual(b_resp.status, 200)
+                    self.assertEqual(b_resp.headers.get("Content-Type"), "image/png")
+                    self.assertEqual(b_resp.read(), png_bytes)
+
+                with urllib.request.urlopen(url + "api/live-board", timeout=3) as latest_resp:
+                    self.assertEqual(latest_resp.status, 200)
+                    self.assertEqual(latest_resp.read(), png_bytes)
+
+                release_worker.set()
+                with urllib.request.urlopen(url.rstrip("/") + started["stream_url"], timeout=5) as sse_resp:
+                    sse_resp.read()
+
+            # Starting a use_sample=True hunt clears stale latest _live_board_bytes (zero bleed!)
+            sample_req = urllib.request.Request(
+                url + "api/search/start",
+                data=json.dumps({"demo": True, "mode": "find_all", "use_sample": True, "fast": True}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(sample_req, timeout=5) as resp:
+                started2 = json.loads(resp.read().decode("utf-8"))
+                self.assertNotIn("board_url", started2)
+
+            with self.assertRaises(urllib.error.HTTPError) as ctx_err:
+                urllib.request.urlopen(url + "api/live-board", timeout=3)
+            self.assertEqual(ctx_err.exception.code, 404)
+
+            # Job-scoped ?job=<job1_id> remains cleanly retrievable!
+            with urllib.request.urlopen(url + f"api/live-board?job={job1_id}", timeout=3) as j1_resp:
+                self.assertEqual(j1_resp.status, 200)
+                self.assertEqual(j1_resp.read(), png_bytes)
+        finally:
+            release_worker.set()
+            srv.stop()
+
+    def test_finding4_suppresses_early_complete_enriches_metrics_hidden_and_multicat(self) -> None:
+        """Ticket #55 Finding 4 + #57: ignore early internal complete, emit real metrics, hidden & categories."""
+        import finder
+
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        try:
+            # 1. Single-target mock emits early pre-metrics 'complete' AND omits hidden on matches[0]
+            def _fake_early_complete(board_bgr, query, api_key, *, find_all=False, max_matches=12, on_event=None):
+                if on_event is not None:
+                    on_event({"type": "init", "mode": "find", "query": query, "size_wh": [1671, 941]})
+                    on_event({"type": "causal_check", "wave": 3, "index": 0, "box_xywh": [120, 80, 40, 50], "score": 0.91, "hidden": 0.08, "causal_drop": 0.83, "accepted": True})
+                    # Early internal pyramid.py complete WITHOUT metrics or hidden
+                    on_event({"type": "complete", "status": "found", "matches": [{"box_xywh": [120, 80, 40, 50], "score": 0.91}]})
+                return {
+                    "status": "found",
+                    "decision": "causal_verified",
+                    "box_xywh": [120, 80, 40, 50],
+                    "matches": [{"box_xywh": [120, 80, 40, 50], "score": 0.91, "causal_drop": 0.83}],
+                    "checks": [{"estimate": [120, 80, 40, 50], "score": 0.91, "hidden": 0.08, "causal_drop": 0.83, "accepted": True}],
+                    "metrics": {"requests": 7, "input_tokens": 12450},
+                    "search_ms": 1420.5,
+                }
+
+            with mock.patch.object(finder, "find_anything", new=_fake_early_complete):
+                req = urllib.request.Request(
+                    url + "api/search/stream",
+                    data=json.dumps({"demo": False, "mode": "find", "query": "single target", "use_sample": True, "api_key": "placeholder-key-f4"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    raw = resp.read().decode("utf-8")
+
+            events = [json.loads(ln[6:]) for ln in raw.splitlines() if ln.startswith("data: ")]
+            completes = [e for e in events if e["type"] == "complete"]
+            self.assertEqual(len(completes), 1, "Internal early complete must be suppressed!")
+            done = completes[0]
+            self.assertEqual(done["metrics"]["requests"], 7)
+            self.assertEqual(done["metrics"]["input_tokens"], 12450)
+            self.assertGreater(done["metrics"]["cost_usd"], 0.0)
+            self.assertAlmostEqual(done["search_ms"], 1420.5, places=1)
+            self.assertAlmostEqual(done["matches"][0]["hidden"], 0.08, places=2)
+            self.assertEqual(done["category_counts"], {"single target": 1})
+
+            # 2. Comma-separated multi-category query routes cleanly with present + absent category counts!
+            def _fake_multicat(board_bgr, query, api_key, *, find_all=False, max_matches=12, on_event=None):
+                self.assertTrue(find_all)
+                if "," in query:
+                    return {
+                        "status": "found",
+                        "decision": "causal_verified_batch",
+                        "total_count": 2,
+                        "match_count": 2,
+                        "category_counts": {"cat alpha": 1, "cat beta": 1, "absent thing": 0},
+                        "categories": [
+                            {
+                                "index": 0,
+                                "query": "cat alpha",
+                                "status": "found",
+                                "count": 1,
+                                "matches": [{"box_xywh": [100, 120, 32, 32], "score": 0.92, "hidden": 0.05, "causal_drop": 0.87}],
+                            },
+                            {
+                                "index": 1,
+                                "query": "cat beta",
+                                "status": "found",
+                                "count": 1,
+                                "matches": [{"box_xywh": [600, 120, 32, 32], "score": 0.92, "hidden": 0.05, "causal_drop": 0.87}],
+                            },
+                            {"index": 2, "query": "absent thing", "status": "uncertain", "count": 0, "matches": []},
+                        ],
+                        "matches": [
+                            {"box_xywh": [100, 120, 32, 32], "score": 0.92, "hidden": 0.05, "causal_drop": 0.87, "category": "cat alpha", "category_index": 0},
+                            {"box_xywh": [600, 120, 32, 32], "score": 0.92, "hidden": 0.05, "causal_drop": 0.87, "category": "cat beta", "category_index": 1},
+                        ],
+                        "metrics": {"requests": 8, "input_tokens": 10300},
+                        "search_ms": 890.0,
+                    }
+                if "absent" in query.lower():
+                    return {
+                        "status": "uncertain",
+                        "decision": "no_verified_match",
+                        "box_xywh": None,
+                        "matches": [],
+                        "metrics": {"requests": 2, "input_tokens": 2100},
+                        "search_ms": 210.0,
+                    }
+                bx = 100 if "alpha" in query.lower() else 600
+                return {
+                    "status": "found",
+                    "decision": "causal_verified_all",
+                    "box_xywh": [bx, 120, 32, 32],
+                    "matches": [{"box_xywh": [bx, 120, 32, 32], "score": 0.92, "hidden": 0.05, "causal_drop": 0.87}],
+                    "metrics": {"requests": 3, "input_tokens": 4100},
+                    "search_ms": 340.0,
+                }
+
+            with mock.patch.object(finder, "find_anything", new=_fake_multicat):
+                m_req = urllib.request.Request(
+                    url + "api/search/stream",
+                    data=json.dumps(
+                        {
+                            "demo": False,
+                            "mode": "find",
+                            "query": "cat alpha, cat beta, absent thing",
+                            "use_sample": True,
+                            "api_key": "placeholder-key-mc",
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(m_req, timeout=5) as resp:
+                    m_raw = resp.read().decode("utf-8")
+
+            m_events = [json.loads(ln[6:]) for ln in m_raw.splitlines() if ln.startswith("data: ")]
+            m_done = [e for e in m_events if e["type"] == "complete"][-1]
+            self.assertEqual(m_done["total_count"], 2)
+            self.assertEqual(m_done["category_counts"], {"cat alpha": 1, "cat beta": 1, "absent thing": 0})
+            self.assertEqual(len(m_done["categories"]), 3)
+            self.assertEqual(m_done["metrics"]["requests"], 8)
+            self.assertEqual(m_done["metrics"]["input_tokens"], 10300)
+
+            # 3. Arrangement Mode & Whip-Snap HTML/JS presence check
+            with urllib.request.urlopen(url, timeout=3) as h_resp:
+                html = h_resp.read().decode("utf-8")
+            self.assertIn("[G] ARRANGE", html)
+            self.assertIn("renderHuntArrange", html)
+            self.assertIn("triggerCameraWhip", html)
+            self.assertIn("cubicBezier", html)
+            self.assertIn("Separate multiple targets with commas", html)
+        finally:
+            srv.stop()
+
+    def test_finding5_headless_sleeps_when_max_frames_is_none(self) -> None:
+        """Ticket #55 Finding 5: headless loop without --frames must sleep instead of busy-spinning CPU."""
+        import tui.app as app_mod
+
+        app = LauncherApp(
+            AppConfig(
+                initial_scene="title",
+                renderer="console",
+                muted=True,
+                allow_youtube=False,
+                headless=True,
+                max_frames=None,
+                fps=30.0,
+            )
+        )
+        slept: list[float] = []
+
+        def _fake_sleep(dt: float) -> None:
+            slept.append(dt)
+            app.running = False
+
+        with mock.patch.object(app_mod.time, "sleep", side_effect=_fake_sleep):
+            rc = app.run()
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(slept), 1)
+        self.assertGreater(slept[0], 0.0)
 
     # -----------------------------------------------------------------------
     # 4. Real-Track Audio Engine (WAV FFT, Clean Silence When Missing, Zero Chiptune!)

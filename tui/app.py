@@ -599,7 +599,7 @@ class LauncherApp:
 
                 elapsed = time.monotonic() - now
                 loop_dt = target_dt if self.display.uses_pixel_protocol else 0.08
-                if elapsed < loop_dt and not self.config.headless:
+                if elapsed < loop_dt and (not self.config.headless or self.config.max_frames is None):
                     time.sleep(loop_dt - elapsed)
         except KeyboardInterrupt:
             pass

@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="find_query",
         type=str,
         default=None,
-        help="Reference-free Find-Anything plain-English description (no target logo image needed!).",
+        help="Reference-free Find-Anything description (supports comma-separated multi-category batches).",
     )
     parser.add_argument(
         "--all",
