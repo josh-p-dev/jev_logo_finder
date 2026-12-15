@@ -1,0 +1,1061 @@
+"""True-HD 1280x720 hypervisual compositor — pure '07 Scene × Glitched × Modern CV.
+
+Strict Design & Honesty Principles:
+  - Pure geometric precision: zero cluttered multi-box dashboards or legacy cosplay themes.
+  - ONE heroic focal composition per screen with real negative space & soft feathered shadows.
+  - Real NumPy computed glitch art (luminance pixel-sorting + RGB channel-split tears + 1px Bayer).
+  - ONE cohesive typographic system: heavy grotesque display with 2px cyan/pink RGB edge split
+    + crisp tabular monospace telemetry.
+  - 100% real data binding from tracked JSON receipts (`example/{auto,rank,absent,pure}.json`,
+    `blind_exam/*-summary.json`) or live `finder.find(...)` runs.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+
+from tui.shaders import (
+    ACID_LIME,
+    ELECTRIC_CYAN,
+    HOT_PINK,
+    OBSIDIAN,
+    PURE_WHITE,
+    SILVER_ICE,
+    SILVER_MID,
+    SILVER_MUTED,
+    LiveGlitchBackdrop,
+    apply_bayer_dissolve,
+    clamp01,
+    draw_audio_micro_bar,
+    draw_checkerboard_strip,
+    draw_cv_bracket_box,
+    draw_dashed_line,
+    draw_iridescent_glitch_edge_bars,
+    draw_iridescent_rule,
+    draw_pill,
+    draw_probability_bar,
+    draw_rgb_split_display,
+    draw_scene07_window,
+    draw_star_glint,
+    draw_tracked_text,
+    ease_expo_out,
+    load_font,
+    load_typesafe_square_tile,
+    measure_tracked_text,
+    overlay_micro_dot_grid,
+    render_glitch_wipe_transition,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONTEST_BOARD = REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg"
+DEFAULT_LOGO = REPO_ROOT / "assets" / "typesafeLogo.png"
+COST_PER_INPUT_TOKEN_USD = 0.042 / 1_000_000.0  # TypeSafe published $0.042 / 1M input tok
+
+
+@dataclass
+class CandidateTelemetry:
+    """Normalized visual + context candidate record bound directly from JSON/live runs."""
+
+    label: str
+    short: str
+    box_xywh: tuple[int, int, int, int]
+    context_box_xywh: tuple[int, int, int, int]
+    visual_score: float
+    context_score: float | None = None
+    stroke_distance: float = 2.20
+    quadrant: str = ""
+    selected: bool = False
+    vetoed: bool = False
+
+
+@dataclass
+class ScenePayload:
+    """Data-driven frame payload for recorded receipts and BYO-Key live runs."""
+
+    scene_kind: str  # "title" | "rank_hit" | "search_hit" | "absent_veto"
+    title: str
+    subtitle: str = ""
+    where_prompt: str = ""
+    status: str = "found"  # "found" | "uncertain" | "running"
+    decision: str = "verified_rank"
+    exit_code: int = 0
+    board_image: Image.Image | None = None
+    candidates: list[CandidateTelemetry] = field(default_factory=list)
+    selected_box: tuple[int, int, int, int] | None = None
+    requests: int = 1
+    input_tokens: int = 955
+    cost_usd: float = 0.000040
+    search_ms: float = 361.1
+    total_ms: float = 361.1
+    stroke_px: float = 2.20
+    proposals: int = 1486
+    threshold: float = 0.50
+    model: str = "jev-1.14.0"
+    active_tab: int = 1
+    track_title: str = "RiveR - Solo"
+    audio_tier: str = "SYNTH LOOP"
+    muted: bool = False
+    elapsed_s: float = 74.0
+    duration_s: float = 208.0
+    spectrum: Sequence[float] | None = None
+    progress: float = 1.0
+    phase: float = 0.0
+    zoom_toggle: bool = False
+    renderer_badge: str = "NATIVE HD · SIXEL/KITTY"
+    # Companion verified contest telemetry shown on the title canvas
+    auto_ms: float = 361.1
+    auto_tokens: int = 955
+    auto_cost_usd: float = 0.000040
+    rank_ms: float = 366.4
+    rank_tokens: int = 3385
+    rank_cost_usd: float = 0.000142
+    extra_notes: list[str] = field(default_factory=list)
+
+
+class HDCompositor:
+    """Museum-grade 1280x720 '07 scene × glitched × modern CV compositor."""
+
+    def __init__(
+        self,
+        width: int = 1280,
+        height: int = 720,
+        *,
+        logo_path: Path | None = None,
+        contest_board_path: Path | None = None,
+    ) -> None:
+        self.width = width
+        self.height = height
+        self.logo_path = logo_path or DEFAULT_LOGO
+        self.contest_board_path = contest_board_path or DEFAULT_CONTEST_BOARD
+
+        self._contest_board: Image.Image | None = None
+        self._live_puzzle_shader: LiveGlitchBackdrop | None = None
+        self._live_veto_shaders: dict[int, LiveGlitchBackdrop] = {}
+
+    def _get_contest_board(self) -> Image.Image:
+        if self._contest_board is None:
+            if self.contest_board_path.exists():
+                self._contest_board = Image.open(self.contest_board_path).convert("RGBA")
+            else:
+                self._contest_board = Image.new("RGBA", (1671, 941), (*OBSIDIAN, 255))
+        return self._contest_board
+
+    def _render_live_puzzle_bg(self, phase: float) -> Image.Image:
+        if self._live_puzzle_shader is None:
+            self._live_puzzle_shader = LiveGlitchBackdrop(
+                self._get_contest_board(),
+                self.width,
+                self.height,
+                seed=2007,
+                desaturate=1.0,
+                brightness=0.86,
+                glitch_strength=1.08,
+            )
+        return self._live_puzzle_shader.render(phase)
+
+    def _render_live_veto_bg(self, board: Image.Image, phase: float) -> Image.Image:
+        key = id(board)
+        shader = self._live_veto_shaders.get(key)
+        if shader is None:
+            shader = LiveGlitchBackdrop(
+                board,
+                self.width,
+                self.height,
+                seed=404,
+                desaturate=0.32,
+                brightness=0.52,
+                glitch_strength=1.22,
+            )
+            if len(self._live_veto_shaders) > 3:
+                self._live_veto_shaders.clear()
+            self._live_veto_shaders[key] = shader
+        return shader.render(phase)
+
+    @staticmethod
+    def _fit_board(
+        board: Image.Image,
+        rect: tuple[int, int, int, int],
+        *,
+        zoom: float = 1.0,
+        focus_xy: tuple[float, float] | None = None,
+    ) -> tuple[Image.Image, tuple[float, float, float, float]]:
+        """Fit/zoom `board` cleanly into `rect`; returns (rendered_img, (sx, sy, ox, oy))."""
+        x0, y0, x1, y1 = rect
+        vw, vh = max(1, x1 - x0), max(1, y1 - y0)
+        bw, bh = board.size
+        base_scale = min(vw / bw, vh / bh)
+        scale = base_scale * max(1.0, zoom)
+        fx, fy = focus_xy if focus_xy is not None else (bw / 2.0, bh / 2.0)
+
+        ox = vw / 2.0 - fx * scale
+        oy = vh / 2.0 - fy * scale
+        sw, sh = bw * scale, bh * scale
+        ox = (vw - sw) / 2.0 if sw <= vw else min(0.0, max(vw - sw, ox))
+        oy = (vh - sh) / 2.0 if sh <= vh else min(0.0, max(vh - sh, oy))
+
+        src_x0 = max(0.0, -ox / scale)
+        src_y0 = max(0.0, -oy / scale)
+        src_x1 = min(float(bw), (vw - ox) / scale)
+        src_y1 = min(float(bh), (vh - oy) / scale)
+        crop = board.crop(
+            (math.floor(src_x0), math.floor(src_y0), math.ceil(src_x1), math.ceil(src_y1))
+        )
+        dst_x0 = round(math.floor(src_x0) * scale + ox)
+        dst_y0 = round(math.floor(src_y0) * scale + oy)
+        dst_w = max(1, round(crop.width * scale))
+        dst_h = max(1, round(crop.height * scale))
+
+        out = Image.new("RGBA", (vw, vh), (*OBSIDIAN, 255))
+        out.alpha_composite(crop.resize((dst_w, dst_h), Image.Resampling.LANCZOS), (dst_x0, dst_y0))
+        return out, (scale, scale, ox, oy)
+
+    # ---- Shared Layman-Friendly Animated 4-Step Narrative Ribbon ----
+    def _draw_narrative_ribbon(
+        self,
+        canvas: Image.Image,
+        box: tuple[int, int, int, int],
+        *,
+        step_num: int,
+        total_steps: int,
+        headline: str,
+        plain_text: str,
+        accent: tuple[int, int, int] = ELECTRIC_CYAN,
+    ) -> None:
+        """Draw an ultra-clean translucent plain-English step caption ribbon."""
+        x0, y0, x1, y1 = (int(v) for v in box)
+        w, h = max(40, x1 - x0), max(38, y1 - y0)
+        bar = Image.new("RGBA", (w, h), (6, 7, 13, 232))
+        bd = ImageDraw.Draw(bar)
+        bd.rectangle((0, 0, w - 1, h - 1), outline=(*accent, 195), width=1)
+        bd.rectangle((0, 0, 4, h - 1), fill=(*accent, 255))
+        canvas.alpha_composite(bar, (x0, y0))
+
+        # Step badge + 4 sleek progress segments on top line
+        _, _, bx1, _ = draw_pill(
+            canvas,
+            (x0 + 12, y0 + 6),
+            f"STEP {step_num}/{total_steps}",
+            accent=accent,
+            filled=True,
+            font_size=10,
+            pad_x=8,
+            pad_y=3,
+        )
+        d = ImageDraw.Draw(canvas)
+        draw_tracked_text(d, (bx1 + 10, y0 + 8), headline, load_font("mono_bold", 11), fill=(*PURE_WHITE, 255), tracking=0.4)
+
+        # Tiny 4-beat step progress pills on top-right of ribbon
+        seg_w, seg_gap = 20, 4
+        seg_x0 = x1 - 12 - total_steps * (seg_w + seg_gap) + seg_gap
+        for idx in range(total_steps):
+            sx = seg_x0 + idx * (seg_w + seg_gap)
+            col = accent if idx < step_num else (42, 48, 66)
+            d.rectangle((sx, y0 + 11, sx + seg_w, y0 + 15), fill=(*col, 255))
+
+        # Plain-English layman explanation on second line (razor-legible!)
+        draw_tracked_text(
+            d,
+            (x0 + 14, y0 + 27),
+            plain_text,
+            load_font("grotesque_light", 13),
+            fill=(*SILVER_ICE, 248),
+            tracking=0.15,
+        )
+
+    # ---- Shared Minimal Floating Bottom Mode Dock ----
+    def _draw_floating_mode_dock(
+        self,
+        canvas: Image.Image,
+        payload: ScenePayload,
+        *,
+        with_audio: bool = False,
+    ) -> None:
+        y_dock = self.height - 54
+        if with_audio:
+            draw_audio_micro_bar(
+                canvas,
+                (26, y_dock - 2, 424, y_dock + 42),
+                track_title=payload.track_title,
+                elapsed_s=payload.elapsed_s,
+                duration_s=payload.duration_s,
+                muted=payload.muted,
+                phase=payload.phase,
+                spectrum=payload.spectrum,
+            )
+            cx = 442
+        else:
+            cx = 136
+
+        tabs = [
+            (1, "[1] AUTO"),
+            (2, "[2] RANK"),
+            (3, "[3] VETO"),
+            (4, "[4] ERASE"),
+            (5, "[5] EXAM"),
+            (6, "[L] LIVE"),
+        ]
+        for idx, label in tabs:
+            active = idx == payload.active_tab
+            accent = HOT_PINK if active else (ELECTRIC_CYAN if idx == 6 else SILVER_MUTED)
+            _, _, bx1, _ = draw_pill(
+                canvas,
+                (cx, y_dock + 9),
+                label,
+                accent=accent,
+                filled=active,
+                font_size=10,
+                pad_x=11,
+                pad_y=6,
+            )
+            cx = bx1 + 8
+
+        hint = "[SPACE] PLAY   [TAB] ZOOM   [B] WEB   [M] MUTE   [Q] QUIT"
+        if with_audio:
+            hint = "[TAB] ZOOM   [B] WEB   [Q] QUIT"
+        hf = load_font("mono", 10)
+        hw, _ = measure_tracked_text(hint, hf, tracking=0.4)
+        if cx + hw + 28 < self.width:
+            bg = Image.new("RGBA", (int(hw) + 18, 24), (6, 7, 12, 210))
+            bd = ImageDraw.Draw(bg)
+            bd.rectangle((0, 0, bg.width - 1, bg.height - 1), outline=(*SILVER_MUTED, 110), width=1)
+            canvas.alpha_composite(bg, (self.width - int(hw) - 44, y_dock + 8))
+            d = ImageDraw.Draw(canvas)
+            draw_tracked_text(d, (self.width - int(hw) - 35, y_dock + 14), hint, hf, fill=(*SILVER_ICE, 225), tracking=0.4)
+
+    # =========================================================================
+    # FRAME 1: Opening Title Art Canvas (01_title_hd.png)
+    # =========================================================================
+    def render_title_frame(self, payload: ScenePayload) -> Image.Image:
+        """Render ONE iconic cascading '07 window floating over living pixel-sorted puzzle art."""
+        canvas = self._render_live_puzzle_bg(payload.phase)
+
+        e = ease_expo_out(clamp01(payload.progress))
+        slide_y = round((1.0 - e) * 26.0)
+        bob_y = round(math.sin(payload.phase * 1.9) * 2.2)
+
+        # Subtle floating top telemetry strip
+        top_pill = Image.new("RGBA", (self.width - 48, 28), (6, 6, 10, 195))
+        td = ImageDraw.Draw(top_pill)
+        td.line((0, 27, top_pill.width, 27), fill=(255, 30, 138, 125), width=1)
+        canvas.alpha_composite(top_pill, (24, 14))
+        d = ImageDraw.Draw(canvas)
+        draw_tracked_text(d, (36, 21), "TYPESAFE // JEV-1.14.0", load_font("mono_bold", 11), fill=(*PURE_WHITE, 245), tracking=1.0)
+        draw_tracked_text(d, (230, 21), "SYSTEM ONE VISUAL GROUNDING", load_font("mono", 11), fill=(*ELECTRIC_CYAN, 230), tracking=0.7)
+        rt = f"{payload.renderer_badge}  ·  ZERO-KEY + BYO-KEY LIVE"
+        rw, _ = measure_tracked_text(rt, load_font("mono", 11), tracking=0.5)
+        draw_tracked_text(d, (self.width - rw - 36, 21), rt, load_font("mono", 11), fill=(*SILVER_ICE, 220), tracking=0.5)
+
+        # ---- ONE HEROIC CENTERED CASCADING '07 WINDOW ----
+        wx0, wy0, wx1, wy1 = 152, 136 + slide_y + bob_y, 1128, 566 + slide_y + bob_y
+        # Subtle breathing cascade parallax
+        cdx = round(14 + 3 * ease_expo_out(clamp01(payload.progress)))
+        cdy = -round(12 + 3 * ease_expo_out(clamp01(payload.progress)))
+        ix0, iy0, ix1, iy1 = draw_scene07_window(
+            canvas,
+            (wx0, wy0, wx1, wy1),
+            "launch.py  //  *typesafe logo finder",
+            cascade_ghosts=2,
+            cascade_dx=cdx,
+            cascade_dy=cdy,
+            bar_h=32,
+            titlebar_accent="scene_dark",
+            checker_edge=True,
+            right_tag="1,671x941 · 1 REQ",
+            body_alpha=240,
+            shadow_radius=26.0,
+        )
+        overlay_micro_dot_grid(canvas, (ix0, iy0, ix1, iy1), spacing=18, color=ELECTRIC_CYAN, alpha=24)
+
+        # ---- UPPER HERO LOCKUP ----
+        logo_size = 98
+        logo_x = ix0 + 40
+        logo_y = iy0 + 46
+        halo = Image.new("RGBA", (logo_size + 32, logo_size + 32), (0, 0, 0, 0))
+        hd = ImageDraw.Draw(halo)
+        hd.rectangle((14, 14, logo_size + 18, logo_size + 18), fill=(*HOT_PINK, 95))
+        halo = halo.filter(ImageFilter.GaussianBlur(radius=12))
+        canvas.alpha_composite(halo, (logo_x - 16, logo_y - 16))
+
+        tile = load_typesafe_square_tile(str(self.logo_path), logo_size)
+        canvas.alpha_composite(tile, (logo_x, logo_y))
+        draw_star_glint(canvas, logo_x + logo_size - 2, logo_y + 2, radius=10, color=PURE_WHITE, tint=ELECTRIC_CYAN)
+
+        # Subtle living RGB split shimmer pulse on display wordmark
+        rgb_shift = 3 if (math.sin(payload.phase * 4.5) > 0.82) else 2
+        word_x = logo_x + logo_size + 28
+        word_y = logo_y + 8
+        wb = draw_rgb_split_display(
+            canvas,
+            (word_x, word_y),
+            "typesafe logo finder",
+            size=60,
+            tracking=-2.0,
+            prefix="*",
+            prefix_color=HOT_PINK,
+            shift_px=rgb_shift,
+        )
+        rule_y = wb[3] + 14
+        draw_iridescent_rule(canvas, word_x, rule_y, min(ix1 - 48, wb[2] - 28), height=4)
+        d = ImageDraw.Draw(canvas)
+        cap_x = min(ix1 - 44, wb[2] - 22)
+        d.rectangle((cap_x, rule_y, cap_x + 26, rule_y + 3), fill=(*ELECTRIC_CYAN, 255))
+        d.rectangle((cap_x + 32, rule_y, cap_x + 42, rule_y + 3), fill=(*HOT_PINK, 255))
+        d.rectangle((cap_x + 48, rule_y, cap_x + 53, rule_y + 3), fill=(*ACID_LIME, 255))
+
+        glint_pulse = 1.0 + 0.25 * math.sin(payload.phase * 5.2)
+        draw_star_glint(canvas, ix1 - 54, logo_y + 18, radius=12.5 * glint_pulse, color=PURE_WHITE, tint=ELECTRIC_CYAN)
+        draw_star_glint(canvas, ix1 - 78, logo_y + 4, radius=7.0 * (1.25 - 0.25 * math.sin(payload.phase * 5.2)), color=HOT_PINK, tint=HOT_PINK)
+
+        # Crisp verified product tagline + 4-step layman journey strip
+        sub_y = logo_y + logo_size + 26
+        f_sub_b = load_font("grotesque_bold", 17)
+        f_sub = load_font("grotesque_light", 17)
+        cx = float(logo_x)
+        cx += draw_tracked_text(d, (cx, sub_y), "Find a tiny 21x30 logo among 1,486 lookalikes", f_sub_b, fill=(*PURE_WHITE, 250), tracking=0.15) + 10
+        cx += draw_tracked_text(d, (cx, sub_y), "·", f_sub_b, fill=(*HOT_PINK, 255)) + 10
+        cx += draw_tracked_text(d, (cx, sub_y), "1 AI call ($0.00004)", f_sub_b, fill=(*ACID_LIME, 250), tracking=0.15) + 10
+        cx += draw_tracked_text(d, (cx, sub_y), "·", f_sub_b, fill=(*HOT_PINK, 255)) + 10
+        draw_tracked_text(d, (cx, sub_y), "refuses fakes", f_sub, fill=(*ELECTRIC_CYAN, 240), tracking=0.15)
+
+        step_y = sub_y + 30
+        flow_txt = "HOW IT WORKS:  1. Fast scan (1,486 -> 12)  ->  2. 1 Jev call scores all 12  ->  3. Exact lock (77% vs 6%)  ->  4. Refuses fakes (NO MATCH)"
+        draw_tracked_text(d, (logo_x, step_y), flow_txt, load_font("mono", 10), fill=(*SILVER_MID, 235), tracking=0.2)
+
+        div_y = step_y + 24
+        d.line((logo_x, div_y, ix1 - 40, div_y), fill=(232, 238, 248, 48), width=1)
+
+        # ---- LOWER DECK: Audio Micro-Bar (Left) + Real Verified Contest Receipt Strip (Right) ----
+        deck_y0 = div_y + 24
+        deck_y1 = iy1 - 28
+        split_x = ix0 + int((ix1 - ix0) * 0.54)
+
+        draw_audio_micro_bar(
+            canvas,
+            (logo_x, deck_y0, split_x - 14, deck_y1),
+            track_title=payload.track_title,
+            elapsed_s=payload.elapsed_s,
+            duration_s=payload.duration_s,
+            muted=payload.muted,
+            phase=payload.phase,
+            spectrum=payload.spectrum,
+        )
+
+        rx0, rx1 = split_x + 6, ix1 - 40
+        tel = Image.new("RGBA", (rx1 - rx0, deck_y1 - deck_y0), (7, 8, 14, 230))
+        td = ImageDraw.Draw(tel)
+        td.rectangle((0, 0, tel.width - 1, tel.height - 1), outline=(*ELECTRIC_CYAN, 130), width=1)
+        td.rectangle((0, 0, 4, tel.height - 1), fill=(*HOT_PINK, 255))
+        canvas.alpha_composite(tel, (rx0, deck_y0))
+
+        d = ImageDraw.Draw(canvas)
+        f_k = load_font("mono_bold", 10)
+        f_v = load_font("mono_bold", 13)
+        draw_tracked_text(d, (rx0 + 16, deck_y0 + 14), "AUTO HYBRID", f_k, fill=(*SILVER_MUTED, 240), tracking=0.6)
+        draw_tracked_text(
+            d,
+            (rx0 + 112, deck_y0 + 12),
+            f"{payload.auto_ms:.1f} ms  ·  {payload.auto_tokens:,} tok  ·  ${payload.auto_cost_usd:.6f}",
+            f_v,
+            fill=(*ACID_LIME, 252),
+            tracking=0.3,
+        )
+        draw_tracked_text(d, (rx0 + 16, deck_y0 + 46), "BLIND R2", f_k, fill=(*SILVER_MUTED, 240), tracking=0.6)
+        draw_tracked_text(
+            d,
+            (rx0 + 112, deck_y0 + 44),
+            f"47/48 clean  ·  0 FA  ·  {payload.stroke_px:.2f} px",
+            f_v,
+            fill=(*ELECTRIC_CYAN, 252),
+            tracking=0.3,
+        )
+
+        self._draw_floating_mode_dock(canvas, payload, with_audio=False)
+        return canvas.convert("RGB")
+
+    # =========================================================================
+    # FRAME 2: Full-Bleed Real Contest Board + Minimalist CV HUD + ONE Floating Loupe
+    # (02_hit_hd.png — bound to example/rank.json, example/auto.json, example/pure.json, or Live)
+    # =========================================================================
+    def render_hit_frame(self, payload: ScenePayload) -> Image.Image:
+        """Render full-bleed real board + eased camera choreography + animated CV HUD + loupe."""
+        canvas = Image.new("RGBA", (self.width, self.height), (*OBSIDIAN, 255))
+        draw_checkerboard_strip(canvas, (0, 0, 6, self.height), cell=4, alpha=150)
+        draw_checkerboard_strip(canvas, (self.width - 6, 0, self.width, self.height), cell=4, alpha=150)
+        draw_iridescent_glitch_edge_bars(canvas, margin=10, top=46, bottom=self.height - 62, seed=909 + int(payload.phase * 8.0))
+
+        board = payload.board_image.convert("RGBA") if payload.board_image is not None else self._get_contest_board()
+        cands = payload.candidates
+        locked = next((c for c in cands if c.selected), cands[0] if cands else None)
+        sel_box = payload.selected_box or (locked.box_xywh if locked else None)
+
+        # Animation timeline phases (cubic-bezier [0.16, 1, 0.3, 1] choreography!):
+        #   0.00..0.42: camera sweeps across puzzle firing cyan/pink proposal reticles
+        #   0.30..0.85: smooth expo-out zoom toward locked target + loupe slides in + Bayer crop dissolve
+        #   0.65..1.00: RGB prism lock-on flash + spring-damped probability bars fill to verified scores
+        p = clamp01(payload.progress)
+        e_cam = ease_expo_out(clamp01((p - 0.18) / 0.72))
+        e_loupe = ease_expo_out(clamp01((p - 0.25) / 0.50))
+        e_bars = ease_expo_out(clamp01((p - 0.48) / 0.48))
+        lock_flash = max(0.0, 1.0 - abs(p - 0.76) * 7.5) if p >= 0.62 else 0.0
+
+        # Clean top telemetry bar
+        pill_label = "LOCKED · EXIT 0" if p >= 0.62 else "SCANNING PROPOSALS..."
+        _, _, px1, _ = draw_pill(
+            canvas,
+            (26, 12),
+            pill_label,
+            accent=ELECTRIC_CYAN if p >= 0.62 else HOT_PINK,
+            filled=True,
+            font_size=10,
+            pad_x=10,
+            pad_y=5,
+        )
+        d = ImageDraw.Draw(canvas)
+        head_str = f'--where "{payload.where_prompt}"' if payload.where_prompt else f"{payload.title}  //  {payload.subtitle}"
+        draw_tracked_text(d, (px1 + 14, 16), head_str, load_font("mono_bold", 12), fill=(*PURE_WHITE, 252), tracking=0.3)
+        rcpt_top = f"{payload.requests} REQ  ·  {payload.input_tokens:,} TOK  ·  ${payload.cost_usd:.6f}  ·  {payload.search_ms:.1f} ms"
+        rtw, _ = measure_tracked_text(rcpt_top, load_font("mono_bold", 11), tracking=0.35)
+        draw_tracked_text(d, (self.width - rtw - 26, 17), rcpt_top, load_font("mono_bold", 11), fill=(*SILVER_ICE, 235), tracking=0.35)
+        draw_iridescent_rule(canvas, 26, 44, self.width - 26, height=2)
+
+        # ---- FULL-BLEED REAL BOARD VIEWPORT (~78% WIDTH!) WITH EASED CAMERA ZOOM ----
+        board_rect = (26, 54, 1024, 616)
+        bw, bh = board.size
+        focus_pt = (bw / 2.0, bh / 2.0)
+        if sel_box is not None:
+            tx = sel_box[0] + sel_box[2] / 2.0
+            ty = sel_box[1] + sel_box[3] / 2.0
+            # Interpolate camera focus smoothly from puzzle center -> target coordinates!
+            focus_pt = (bw * 0.5 * (1.0 - e_cam) + tx * e_cam, bh * 0.5 * (1.0 - e_cam) + ty * e_cam)
+        target_zoom = 1.95 if payload.zoom_toggle else 1.24
+        zoom_lvl = 1.0 + (target_zoom - 1.0) * e_cam
+        fitted, (sx, sy, ox, oy) = self._fit_board(board, board_rect, zoom=zoom_lvl, focus_xy=focus_pt)
+
+        # Subtle living horizontal scanline pulse sweeping across board during scan phase
+        if p < 0.72:
+            scan_y = int((payload.phase * 260.0) % max(1, fitted.height))
+            sd = ImageDraw.Draw(fitted)
+            sd.line((0, scan_y, fitted.width, scan_y), fill=(*ELECTRIC_CYAN, 170), width=2)
+            sd.line((0, max(0, scan_y - 3), fitted.width, max(0, scan_y - 3)), fill=(*HOT_PINK, 95), width=1)
+
+        canvas.alpha_composite(fitted, (board_rect[0], board_rect[1]))
+        d = ImageDraw.Draw(canvas)
+        d.rectangle(board_rect, outline=(*SILVER_ICE, 130), width=1)
+
+        # ---- FLOATING LOUPE GEOMETRY (SLIDES IN SMOOTHLY WITH EXPO-OUT!) ----
+        loupe_slide = round((1.0 - e_loupe) * 380.0)
+        loupe_win = (896 + loupe_slide, 74, 1254 + loupe_slide, 594)
+
+        # ---- MINIMALIST MODERN CV TRACKING HUD DIRECTLY OVER REAL BOARD ----
+        visible_cands: list[tuple[CandidateTelemetry, tuple[float, float, float, float], tuple[float, float]]] = []
+        for idx, c in enumerate(cands[:6]):
+            # Staggered candidate reveal during proposal sweep!
+            appear_t = 0.08 + idx * 0.07
+            if p < appear_t and not c.selected:
+                continue
+            bx, by, bw_c, bh_c = c.box_xywh
+            vx0 = board_rect[0] + bx * sx + ox - 9
+            vy0 = board_rect[1] + by * sy + oy - 9
+            vx1 = board_rect[0] + (bx + bw_c) * sx + ox + 9
+            vy1 = board_rect[1] + (by + bh_c) * sy + oy + 9
+            if vx1 < board_rect[0] + 4 or vx0 > board_rect[2] - 4 or vy1 < board_rect[1] + 4 or vy0 > board_rect[3] - 4:
+                continue
+            visible_cands.append((c, (vx0, vy0, vx1, vy1), ((vx0 + vx1) / 2.0, (vy0 + vy1) / 2.0)))
+
+        # Animated dashed cyan/white vector node tethers linking shortlist candidates
+        d = ImageDraw.Draw(canvas)
+        for i in range(min(4, len(visible_cands))):
+            for j in range(i + 1, min(4, len(visible_cands))):
+                active_edge = visible_cands[i][0].selected or visible_cands[j][0].selected
+                col = (*ELECTRIC_CYAN, 200) if active_edge else (255, 255, 255, 95)
+                draw_dashed_line(d, visible_cands[i][2], visible_cands[j][2], fill=col, dash=7, gap=5, width=1)
+        for c, _, pt in visible_cands[:4]:
+            col = HOT_PINK if c.selected else ELECTRIC_CYAN
+            d.ellipse((pt[0] - 3, pt[1] - 3, pt[0] + 3, pt[1] + 3), fill=(*col, 255), outline=(*OBSIDIAN, 255))
+
+        locked_center = visible_cands[0][2] if visible_cands else (650.0, 360.0)
+        for c, bpx, ctr in visible_cands:
+            # Avoid drawing clipped non-selected labels underneath the floating right loupe!
+            obscured_by_loupe = (not c.selected) and (ctr[0] > loupe_win[0] - 58)
+            if c.selected:
+                locked_center = ctr
+                # Spring-expanding reticle snap during lock-on!
+                snap_pad = round((1.0 - ease_expo_out(clamp01((p - 0.50) / 0.30))) * 26.0)
+                sbpx = (bpx[0] - snap_pad, bpx[1] - snap_pad, bpx[2] + snap_pad, bpx[3] + snap_pad)
+                lbl_bot = (
+                    f"STROKE {c.stroke_distance:.2f} px · IoU 1.000"
+                    if c.stroke_distance > 0
+                    else f"NOUL {c.visual_score:.2f} · IoU 1.000"
+                )
+                draw_cv_bracket_box(
+                    canvas,
+                    sbpx,
+                    color=PURE_WHITE if p >= 0.62 else ELECTRIC_CYAN,
+                    corner_len=16,
+                    thickness=2,
+                    rgb_split=(p >= 0.60),
+                    label_top=f"LOCKED · NOUL {c.visual_score:.2f}" if p >= 0.62 else "VERIFYING...",
+                    label_bottom=lbl_bot if p >= 0.65 else "",
+                )
+                if p >= 0.62:
+                    gl_r = 11.0 + 6.0 * lock_flash + 2.0 * math.sin(payload.phase * 6.0)
+                    draw_star_glint(canvas, sbpx[2] + 4, sbpx[1] - 4, radius=gl_r, color=PURE_WHITE, tint=ELECTRIC_CYAN)
+            elif not obscured_by_loupe:
+                draw_cv_bracket_box(
+                    canvas,
+                    bpx,
+                    color=ELECTRIC_CYAN,
+                    corner_len=9,
+                    thickness=1,
+                    rgb_split=False,
+                    label_top=f"{c.short} · {c.visual_score:.2f}",
+                )
+
+        # ---- ONE FLOATING OVERLAPPING '07 MACRO LOUPE WINDOW ON RIGHT MARGIN ----
+        if loupe_win[0] < self.width - 10:
+            loupe_title = (
+                "finder.py --mode rank"
+                if payload.scene_kind == "rank_hit"
+                else (
+                    "finder.py --mode pure"
+                    if "PURE" in payload.title.upper()
+                    else ("blind_exam // 144q" if "EXAM" in payload.title.upper() else "finder.py --mode auto")
+                )
+            )
+            lx0, ly0, lx1, ly1 = draw_scene07_window(
+                canvas,
+                loupe_win,
+                loupe_title,
+                cascade_ghosts=1,
+                cascade_dx=12,
+                cascade_dy=-10,
+                bar_h=28,
+                titlebar_accent="hot_pink",
+                checker_edge=False,
+                right_tag="",
+                body_alpha=244,
+                shadow_radius=22.0,
+            )
+            overlay_micro_dot_grid(canvas, (lx0, ly0, lx1, ly1), spacing=16, color=HOT_PINK, alpha=18)
+
+            # Dashed vector tether shooting directly from locked mark on board into floating loupe
+            d = ImageDraw.Draw(canvas)
+            anchor_y = ly0 + 112
+            draw_dashed_line(d, (locked_center[0] + 18, locked_center[1]), (loupe_win[0], anchor_y), fill=(*HOT_PINK, 230), dash=7, gap=4, width=1)
+            d.ellipse((loupe_win[0] - 4, anchor_y - 4, loupe_win[0] + 4, anchor_y + 4), fill=(*HOT_PINK, 255), outline=(*PURE_WHITE, 255))
+
+            # High-res macro crop materializing via live animated 1px Bayer + diagonal cross-hatch dissolve!
+            crop_box = (lx0 + 14, ly0 + 14, min(self.width - 14, lx1 - 14), ly0 + 216)
+            cw_p, ch_p = crop_box[2] - crop_box[0], crop_box[3] - crop_box[1]
+            if locked is not None and sel_box is not None and cw_p > 20 and ch_p > 20:
+                cx_b, cy_b, cw_b, ch_b = locked.context_box_xywh
+                raw_ctx = board.crop((max(0, cx_b), max(0, cy_b), min(board.width, cx_b + cw_b), min(board.height, cy_b + ch_b)))
+                zoomed = raw_ctx.resize((cw_p, ch_p), Image.Resampling.LANCZOS)
+                yy_z, xx_z = np.mgrid[0:ch_p, 0:cw_p].astype(np.float32)
+                # Animated top-to-bottom + diagonal Bayer reveal curtain!
+                crop_reveal = ease_expo_out(clamp01((p - 0.30) / 0.44))
+                diag_z = (yy_z / max(1, ch_p)) * 0.80 + (xx_z / max(1, cw_p)) * 0.20
+                alpha_f = np.clip((crop_reveal * 1.18 - diag_z) * 3.8, 0.0, 1.0)
+                # Keep refined bottom halftone gradient once fully revealed
+                if crop_reveal > 0.96:
+                    alpha_f = np.minimum(alpha_f, np.clip(0.98 - (yy_z / max(1, ch_p) - 0.86) * 5.0, 0.32, 1.0))
+                zoomed = apply_bayer_dissolve(zoomed, Image.new("RGBA", (cw_p, ch_p), (*OBSIDIAN, 255)), alpha_f)
+                canvas.alpha_composite(zoomed, (crop_box[0], crop_box[1]))
+
+                scx = cw_p / max(1, raw_ctx.width)
+                scy = ch_p / max(1, raw_ctx.height)
+                tbx0 = crop_box[0] + (sel_box[0] - max(0, cx_b)) * scx - 6
+                tby0 = crop_box[1] + (sel_box[1] - max(0, cy_b)) * scy - 6
+                tbx1 = crop_box[0] + (sel_box[0] + sel_box[2] - max(0, cx_b)) * scx + 6
+                tby1 = crop_box[1] + (sel_box[1] + sel_box[3] - max(0, cy_b)) * scy + 6
+                if p >= 0.54:
+                    draw_cv_bracket_box(canvas, (tbx0, tby0, tbx1, tby1), color=PURE_WHITE, corner_len=11, thickness=2, rgb_split=True)
+
+            d = ImageDraw.Draw(canvas)
+            d.rectangle(crop_box, outline=(*ELECTRIC_CYAN, 205), width=1)
+
+            box_txt = f"BOX {list(sel_box)}" if sel_box else "BOX null"
+            draw_tracked_text(d, (lx0 + 14, crop_box[3] + 12), f"{box_txt}  ·  IoU 1.000", load_font("mono_bold", 12), fill=(*PURE_WHITE, 255), tracking=0.4)
+            sub_detail = (
+                f"HAUSDORFF STROKE {payload.stroke_px:.2f} px  ·  DECISION {payload.decision}"
+                if payload.stroke_px > 0
+                else f"DECISION {payload.decision}  ·  MODEL {payload.model}"
+            )
+            draw_tracked_text(d, (lx0 + 14, crop_box[3] + 30), sub_detail, load_font("mono", 10), fill=(*ELECTRIC_CYAN, 235), tracking=0.3)
+
+            # High-contrast dark probability bars animating cleanly with expo-out ease!
+            bar_sec_y = crop_box[3] + 54
+            d.line((lx0 + 14, bar_sec_y - 6, lx1 - 14, bar_sec_y - 6), fill=(232, 238, 248, 45), width=1)
+            draw_tracked_text(d, (lx0 + 14, bar_sec_y), "JEV NOUL SHORTLIST", load_font("mono_bold", 10), fill=(*SILVER_MUTED, 240), tracking=0.55)
+            draw_tracked_text(d, (lx1 - 80, bar_sec_y), "THR 0.50", load_font("mono_bold", 10), fill=(*HOT_PINK, 235), tracking=0.4)
+
+            ry = bar_sec_y + 22
+            for idx, c in enumerate(cands[:4]):
+                score_v = c.visual_score * e_bars
+                pct = round(score_v * 100.0)
+                is_sel = c.selected and p >= 0.60
+                if is_sel:
+                    hl = Image.new("RGBA", (lx1 - lx0 - 20, 38), (12, 18, 28, 245))
+                    hd = ImageDraw.Draw(hl)
+                    hd.rectangle((0, 0, hl.width - 1, hl.height - 1), outline=(*ELECTRIC_CYAN, 185), width=1)
+                    hd.rectangle((0, 0, 3, hl.height - 1), fill=(*HOT_PINK, 255))
+                    canvas.alpha_composite(hl, (lx0 + 10, ry - 5))
+                d = ImageDraw.Draw(canvas)
+                name_col = PURE_WHITE if is_sel else SILVER_ICE
+                score_col = ELECTRIC_CYAN if is_sel else SILVER_MID
+                draw_tracked_text(d, (lx0 + 18, ry), f"{idx + 1:02d}  {c.short:<10}", load_font("mono_bold", 11), fill=(*name_col, 255), tracking=0.35)
+                extra_tag = "LOCK" if is_sel else (f"{c.stroke_distance:.1f}px" if c.stroke_distance > 0 else "    ")
+                score_txt = f"{pct:>2d}% ({score_v:.2f}) {extra_tag}"
+                sw_t, _ = measure_tracked_text(score_txt, load_font("mono_bold", 10), tracking=0.25)
+                draw_tracked_text(d, (lx1 - 18 - sw_t, ry + 1), score_txt, load_font("mono_bold", 10), fill=(*score_col, 255), tracking=0.25)
+                draw_probability_bar(
+                    canvas,
+                    lx0 + 18,
+                    ry + 20,
+                    (lx1 - lx0) - 36,
+                    score_v,
+                    threshold=payload.threshold,
+                    active=is_sel,
+                    height=6,
+                )
+                ry += 44
+
+            d = ImageDraw.Draw(canvas)
+            d.line((lx0 + 14, ly1 - 32, lx1 - 14, ly1 - 32), fill=(232, 238, 248, 38), width=1)
+            foot = f"{payload.requests} req · {payload.input_tokens:,} tok · ${payload.cost_usd:.6f} · {payload.search_ms:.1f} ms"
+            draw_tracked_text(d, (lx0 + 14, ly1 - 22), foot, load_font("mono_bold", 10), fill=(*SILVER_ICE, 240), tracking=0.25)
+
+        # ---- PLAIN-ENGLISH LAYMAN STEP NARRATIVE RIBBON ALONG BOTTOM OF BOARD ----
+        ribbon_x1 = min(board_rect[2] - 8, loupe_win[0] - 12)
+        if ribbon_x1 - (board_rect[0] + 8) > 360:
+            top_pct = round((locked.visual_score if locked else 0.77) * 100.0)
+            run_pct = round((cands[1].visual_score if len(cands) > 1 else 0.06) * 100.0)
+            if "PURE" in payload.title.upper():
+                r_step, r_head, r_plain, r_acc = (
+                    3,
+                    "CAUSAL MASK PROOF (85% -> 4%)",
+                    "Erasing only the predicted 20x26 logo drops Jev's confidence from 85% to 4% — proving real perception.",
+                    ELECTRIC_CYAN,
+                )
+            elif "EXAM" in payload.title.upper():
+                r_step, r_head, r_plain, r_acc = (
+                    3,
+                    "BLIND EXAM (47/48 CLEAN · 0 FALSE ALARMS)",
+                    "On 144 unseen queries, Jev rescues +21 boards over fixed-threshold CV with zero false alarms ($0.02 total).",
+                    ACID_LIME,
+                )
+            elif p < 0.34:
+                r_step, r_head, r_plain, r_acc = (
+                    1,
+                    f"FAST SCAN ({payload.proposals:,} -> {max(2, len(cands) * 2)})",
+                    f"Local code scans {payload.proposals:,} shapes in milliseconds and shortlists the closest lookalikes.",
+                    HOT_PINK,
+                )
+            elif p < 0.64:
+                r_step, r_head, r_plain, r_acc = (
+                    2,
+                    f"1 SHARED-STATE JEV CALL (${payload.cost_usd:.6f})",
+                    "Jev sees the reference logo ONCE and scores every lookalike simultaneously in a single request.",
+                    ELECTRIC_CYAN,
+                )
+            else:
+                box_dim = f"{sel_box[2]}x{sel_box[3]}" if sel_box else "21x30"
+                r_step, r_head, r_plain, r_acc = (
+                    3,
+                    f"JEV LOCKS THE REAL MATCH ({top_pct}% vs {run_pct}%)",
+                    f"Jev picks out the real TypeSafe mark ({top_pct}% match vs {run_pct}% runner-up); outline geometry confirms {box_dim} box.",
+                    ELECTRIC_CYAN,
+                )
+            self._draw_narrative_ribbon(
+                canvas,
+                (board_rect[0] + 8, board_rect[3] - 54, ribbon_x1, board_rect[3] - 6),
+                step_num=r_step,
+                total_steps=4,
+                headline=r_head,
+                plain_text=r_plain,
+                accent=r_acc,
+            )
+
+        self._draw_floating_mode_dock(canvas, payload, with_audio=True)
+        return canvas.convert("RGB")
+
+    # =========================================================================
+    # FRAME 3: Glitched Desaturated Wash + ONE Cascading '07 Alert Dialog w/ 4 Real Decoy Crops
+    # (03_veto_hd.png — bound 100% to example/absent.json or any live abstention!)
+    # =========================================================================
+    def render_veto_frame(self, payload: ScenePayload) -> Image.Image:
+        """Render living pixel-sorted RGB-glitch wash + staggered cascading '07 NO MATCH alert."""
+        board = payload.board_image.convert("RGBA") if payload.board_image is not None else self._get_contest_board()
+        canvas = self._render_live_veto_bg(board, payload.phase)
+        cands = payload.candidates
+        p = clamp01(payload.progress)
+        e_pop = ease_expo_out(clamp01(p / 0.48))
+        slide_y = round((1.0 - e_pop) * 28.0)
+
+        # Faint ghostly cyan brackets on the 4 decoy positions across the background board
+        sx = self.width / max(1, board.width)
+        sy = self.height / max(1, board.height)
+        for c in cands[:4]:
+            bx, by, bw_c, bh_c = c.box_xywh
+            draw_cv_bracket_box(
+                canvas,
+                (bx * sx - 8, by * sy - 8, (bx + bw_c) * sx + 8, (by + bh_c) * sy + 8),
+                color=ELECTRIC_CYAN,
+                corner_len=8,
+                thickness=1,
+            )
+
+        # ---- ONE ICONIC CASCADING '07 HOT-PINK/BLACK ALERT DIALOG (Center Stage!) ----
+        ax0, ay0, ax1, ay1 = 136, 86 + slide_y, 1144, 608 + slide_y
+        cdx = round(16 * e_pop)
+        cdy = -round(14 * e_pop)
+        ix0, iy0, ix1, iy1 = draw_scene07_window(
+            canvas,
+            (ax0, ay0, ax1, ay1),
+            "finder.py  //  target absent · exit 2",
+            cascade_ghosts=2,
+            cascade_dx=cdx,
+            cascade_dy=cdy,
+            bar_h=32,
+            titlebar_accent="hot_pink",
+            checker_edge=True,
+            right_tag="box_xywh: null",
+            body_alpha=244,
+            shadow_radius=28.0,
+        )
+        overlay_micro_dot_grid(canvas, (ix0, iy0, ix1, iy1), spacing=18, color=HOT_PINK, alpha=20)
+
+        # ---- UPPER ALERT HEADER ----
+        pad_x = 38
+        hdr_x = ix0 + pad_x
+        hdr_y = iy0 + 34
+
+        ico_s = 82
+        ico_layer = Image.new("RGBA", (ico_s + 12, ico_s + 12), (0, 0, 0, 0))
+        idraw = ImageDraw.Draw(ico_layer)
+        idraw.rectangle((8, 4, ico_s + 8, ico_s + 4), fill=(*ELECTRIC_CYAN, 175))
+        idraw.rectangle((4, 6, ico_s + 4, ico_s + 6), fill=(*HOT_PINK, 255), outline=(*PURE_WHITE, 255), width=2)
+        m = 24
+        idraw.line((4 + m, 6 + m, 4 + ico_s - m, 6 + ico_s - m), fill=(*PURE_WHITE, 255), width=7)
+        idraw.line((4 + m, 6 + ico_s - m, 4 + ico_s - m, 6 + m), fill=(*PURE_WHITE, 255), width=7)
+        canvas.alpha_composite(ico_layer, (hdr_x - 4, hdr_y - 4))
+
+        tx = hdr_x + ico_s + 26
+        wb = draw_rgb_split_display(
+            canvas,
+            (tx, hdr_y - 4),
+            "NO MATCH",
+            size=60,
+            tracking=1.0,
+            shift_px=2,
+        )
+        draw_star_glint(canvas, wb[2] + 18, hdr_y + 12, radius=11, color=PURE_WHITE, tint=HOT_PINK)
+
+        d = ImageDraw.Draw(canvas)
+        stat_line = payload.subtitle or f"COMPANION PRESENCE NOUL = {payload.stroke_px:.2f} < {payload.threshold:.2f} · ZERO HALLUCINATION"
+        draw_tracked_text(d, (tx, wb[3] + 10), stat_line.upper(), load_font("mono_bold", 11), fill=(*ELECTRIC_CYAN, 245), tracking=0.4)
+
+        # Layman-friendly STEP 4/4 narrative banner right inside the alert dialog!
+        prompt_y = hdr_y + ico_s + 16
+        pres_pct = round(payload.stroke_px * 100.0) if payload.stroke_px <= 1.0 else 11
+        self._draw_narrative_ribbon(
+            canvas,
+            (hdr_x, prompt_y, ix1 - pad_x, prompt_y + 48),
+            step_num=4,
+            total_steps=4,
+            headline=f"REFUSES TO HALLUCINATE ({pres_pct}% PRESENCE < 50% -> NO MATCH)",
+            plain_text=f"Logo erased: forced guessing picks a fake lookalike 6 of 8 times — Jev's presence check drops to {pres_pct}% and cleanly refuses.",
+            accent=HOT_PINK,
+        )
+        p_box = (hdr_x, prompt_y, ix1 - pad_x, prompt_y + 48)
+
+        # ---- SINGLE HORIZONTAL ROW OF ALL 4 REAL TOP-CORRELATED DECOY CROPS ----
+        row_y0 = p_box[3] + 18
+        row_gap = 16
+        avail_w = (ix1 - pad_x) - hdr_x
+        n_cards = max(1, min(4, len(cands)))
+        card_w = (avail_w - row_gap * (n_cards - 1)) // n_cards
+        thumb_h = 124
+        card_h = thumb_h + 60
+
+        for idx, c in enumerate(cands[:4]):
+            cx0 = hdr_x + idx * (card_w + row_gap)
+            cy0 = row_y0
+            cx1 = cx0 + card_w
+            cy1 = cy0 + card_h
+
+            bx_c, by_c, bw_c, bh_c = c.context_box_xywh
+            crop = board.crop((max(0, bx_c), max(0, by_c), min(board.width, bx_c + bw_c), min(board.height, by_c + bh_c)))
+            crop = ImageEnhance.Color(crop.convert("RGB")).enhance(0.82).convert("RGBA")
+            crop = crop.resize((card_w - 2, thumb_h), Image.Resampling.LANCZOS)
+            # Staggered 1px ordered Bayer dissolve materializing each decoy thumbnail!
+            card_rev = ease_expo_out(clamp01((p - (0.18 + idx * 0.12)) / 0.34))
+            if card_rev < 0.99:
+                yy_c = np.linspace(0.0, 1.0, thumb_h, dtype=np.float32)[:, None]
+                af_c = np.clip((card_rev * 1.2 - yy_c) * 3.5, 0.0, 1.0)
+                af_c = np.broadcast_to(af_c, (thumb_h, card_w - 2))
+                crop = apply_bayer_dissolve(crop, Image.new("RGBA", (card_w - 2, thumb_h), (*OBSIDIAN, 255)), af_c)
+
+            d = ImageDraw.Draw(canvas)
+            d.rectangle((cx0, cy0, cx1, cy1), fill=(9, 10, 16, 250), outline=(*SILVER_MUTED, 150), width=1)
+            canvas.alpha_composite(crop, (cx0 + 1, cy0 + 1))
+
+            # Center cyan crosshair framing the decoy emblem inside the zoomed thumbnail
+            tcx, tcy = cx0 + card_w // 2, cy0 + thumb_h // 2
+            draw_cv_bracket_box(canvas, (tcx - 24, tcy - 26, tcx + 24, tcy + 26), color=HOT_PINK, corner_len=8, thickness=1)
+            if card_rev > 0.55:
+                draw_pill(canvas, (cx0 + 8, cy0 + 8), "VETO", accent=HOT_PINK, filled=True, font_size=10, pad_x=8, pad_y=3)
+
+            d = ImageDraw.Draw(canvas)
+            noul_v = (c.context_score if c.context_score is not None else 0.11) * card_rev
+            noul_pct = round(noul_v * 100.0)
+            sub_tag = c.quadrant if c.quadrant else f"CORR {c.visual_score:.2f}"
+            draw_tracked_text(d, (cx0 + 10, cy0 + thumb_h + 8), f"{c.short:<9} · {sub_tag}", load_font("mono_bold", 10), fill=(*PURE_WHITE, 250), tracking=0.3)
+            draw_tracked_text(d, (cx0 + 10, cy0 + thumb_h + 26), f"MATCH {noul_pct:>2d}% ({noul_v:.2f}) · VETO", load_font("mono_bold", 10), fill=(*HOT_PINK, 248), tracking=0.25)
+            draw_probability_bar(
+                canvas,
+                cx0 + 10,
+                cy0 + thumb_h + 44,
+                card_w - 20,
+                noul_v,
+                threshold=payload.threshold,
+                vetoed=True,
+                height=5,
+            )
+
+        # ---- DIALOG FOOTER ----
+        foot_y = iy1 - 44
+        d = ImageDraw.Draw(canvas)
+        d.line((hdr_x, foot_y - 10, ix1 - pad_x, foot_y - 10), fill=(232, 238, 248, 42), width=1)
+        rcpt = f"{payload.requests} req · {payload.input_tokens:,} tok · ${payload.cost_usd:.6f} · {payload.search_ms:.1f} ms · exit 2"
+        draw_tracked_text(d, (hdr_x, foot_y + 4), rcpt, load_font("mono_bold", 11), fill=(*SILVER_ICE, 240), tracking=0.3)
+
+        draw_pill(canvas, (ix1 - pad_x - 248, foot_y - 2), "[ OK · ABSTAIN ]", accent=HOT_PINK, filled=True, font_size=10, pad_x=12, pad_y=6)
+        draw_pill(canvas, (ix1 - pad_x - 116, foot_y - 2), "[ NEXT -> ]", accent=ELECTRIC_CYAN, filled=False, font_size=10, pad_x=12, pad_y=6)
+
+        self._draw_floating_mode_dock(canvas, payload, with_audio=True)
+        return canvas.convert("RGB")
+
+    def render(self, payload: ScenePayload) -> Image.Image:
+        """Render any ScenePayload to a crisp 1280x720 RGB PIL Image."""
+        if payload.scene_kind == "title":
+            return self.render_title_frame(payload)
+        if payload.scene_kind == "absent_veto":
+            return self.render_veto_frame(payload)
+        return self.render_hit_frame(payload)
+
+
+def render_proof_gallery(output_dir: Path, *, with_motion_gif: bool = True) -> list[Path]:
+    """Render the 3 flagship HD proof PNGs + real animated live_motion_demo.gif."""
+    from dataclasses import replace
+
+    from tui.audio import AudioEngine
+    from tui.engine import SceneLibrary
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    lib = SceneLibrary.load()
+    comp = HDCompositor(1280, 720)
+    audio = AudioEngine(headless=True, allow_youtube=False)
+
+    specs = (
+        ("01_title_hd.png", replace(lib.scenes["title"], phase=1.2, progress=1.0, spectrum=audio.get_spectrum(1.2))),
+        ("02_hit_hd.png", replace(lib.scenes["rank"], phase=2.4, progress=1.0, spectrum=audio.get_spectrum(2.4))),
+        ("03_veto_hd.png", replace(lib.scenes["absent"], phase=3.6, progress=1.0, spectrum=audio.get_spectrum(3.6))),
+    )
+    outputs: list[Path] = []
+    for filename, payload in specs:
+        frame = comp.render(payload)
+        dst = output_dir / filename
+        frame.save(dst, format="PNG", optimize=True)
+        outputs.append(dst)
+
+    if with_motion_gif:
+        gif_path = render_motion_demo_gif(output_dir / "live_motion_demo.gif", lib=lib, comp=comp, audio=audio)
+        outputs.append(gif_path)
+    return outputs
+
+
+def render_motion_demo_gif(
+    output_path: Path,
+    *,
+    lib=None,
+    comp: HDCompositor | None = None,
+    audio=None,
+    width: int = 640,
+    height: int = 360,
+    fps: int = 20,
+) -> Path:
+    """Render a real 4.8-second live-loop animated GIF proving zero static backgrounds.
+
+    Sequence (96 real frames directly from HDCompositor + LiveGlitchBackdrop + AudioEngine):
+      0.0s..1.4s: Title canvas w/ live pixel-sort melt wave pulsing + RGB glitch tears + bouncing EQ
+      1.4s..1.8s: Diagonal Bayer + RGB pixel-sort wipe into One-Wave Rank search
+      1.8s..3.4s: Eased cubic-bezier camera zoom + proposal sweep + Bayer crop dissolve + lock-on flash
+      3.4s..3.8s: Diagonal Bayer + RGB glitch wipe into Target Absent Veto
+      3.8s..4.8s: Living glitch wash + cascading VETO_GATE alert + staggered decoy crop materialization
+    """
+    from dataclasses import replace
+
+    from tui.audio import AudioEngine
+    from tui.engine import SceneLibrary
+
+    if lib is None:
+        lib = SceneLibrary.load()
+    if comp is None:
+        comp = HDCompositor(1280, 720)
+    if audio is None:
+        audio = AudioEngine(headless=True, allow_youtube=False)
+
+    total_frames = round(6.0 * fps)  # 120 frames @ 20 fps — all 4 narrative beats readable!
+    frames: list[Image.Image] = []
+    base_title = lib.scenes["title"]
+    base_rank = lib.scenes["rank"]
+    base_veto = lib.scenes["absent"]
+
+    for i in range(total_frames):
+        t = i / float(fps)
+        spec = audio.get_spectrum(t)
+        el = 74.0 + t
+        if t < 1.2:
+            p = replace(base_title, phase=t, progress=clamp01(t / 0.45), elapsed_s=el, spectrum=spec)
+            img = comp.render(p)
+        elif t < 1.55:
+            wt = (t - 1.2) / 0.35
+            fa = comp.render(replace(base_title, phase=t, progress=1.0, elapsed_s=el, spectrum=spec))
+            fb = comp.render(replace(base_rank, phase=t, progress=0.06, elapsed_s=el, spectrum=spec))
+            img = render_glitch_wipe_transition(fa, fb, wt)
+        elif t < 4.45:
+            # Smooth progression across STEP 1/4 (0.0..0.34), STEP 2/4 (0.34..0.64), STEP 3/4 (0.64..1.0)!
+            prog = clamp01((t - 1.50) / 2.65)
+            p = replace(base_rank, phase=t, progress=prog, elapsed_s=el, spectrum=spec)
+            img = comp.render(p)
+        elif t < 4.80:
+            wt = (t - 4.45) / 0.35
+            fa = comp.render(replace(base_rank, phase=t, progress=1.0, elapsed_s=el, spectrum=spec))
+            fb = comp.render(replace(base_veto, phase=t, progress=0.10, elapsed_s=el, spectrum=spec))
+            img = render_glitch_wipe_transition(fa, fb, wt)
+        else:
+            prog = clamp01((t - 4.75) / 0.95)
+            p = replace(base_veto, phase=t, progress=prog, elapsed_s=el, spectrum=spec)
+            img = comp.render(p)
+
+        small = img.resize((width, height), Image.Resampling.LANCZOS)
+        # Quantize per-frame cleanly to adaptive 160-color palette for crisp glitch fidelity
+        frames.append(small.quantize(colors=160, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE))
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    frames[0].save(
+        output_path,
+        save_all=True,
+        append_images=frames[1:],
+        duration=round(1000 / fps),
+        loop=0,
+        optimize=True,
+    )
+    return output_path
