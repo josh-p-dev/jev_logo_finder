@@ -1,29 +1,32 @@
-"""Native HD terminal pixel renderers: Kitty Graphics, Sixel (Windows Terminal), & Braille.
+"""Native HD terminal pixel renderers + Auto Browser Canvas + Crisp Real-Text ANSI Console.
 
-Never renders chunky 80s half-block arcade stripes. Prioritizes native true-pixel
-graphics inside modern terminals:
-  1. Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) — lossless chunked PNG/RGB.
-  2. Sixel Graphics Protocol (Windows Terminal, xterm, foot, mlterm, WezTerm) —
-     vectorized NumPy/Pillow palette-quantized RLE Sixel stream.
-  3. Ultra-fine Unicode Braille (2x4 subpixels per cell, 24-bit TrueColor ANSI) +
-     crisp Swiss typographic status line fallback when pixel protocols are unavailable.
+Never rasterizes UI typography into unreadable Braille dot mush in auto mode!
+Resolution priority for `--renderer auto`:
+  1. Kitty Graphics Protocol (Kitty, Ghostty, WezTerm) — lossless chunked PNG.
+  2. Sixel Graphics Protocol (confirmed via DA1 `;4` probe or native Sixel TERM) —
+     vectorized NumPy/Pillow palette-quantized RLE Sixel.
+  3. Auto HD Browser Canvas + Real-Text ANSI Control Console (`web`) — opens the
+     60 fps interactive 1280x720 Canvas app in the browser while rendering a 100%
+     crisp, human-readable real-text ANSI control console in the terminal.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
 import os
 import shutil
 import sys
+import time
 from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
 from PIL import Image
 
-RendererKind = Literal["auto", "sixel", "kitty", "braille", "web"]
-ResolvedRenderer = Literal["sixel", "kitty", "braille", "web"]
+RendererKind = Literal["auto", "sixel", "kitty", "braille", "web", "console"]
+ResolvedRenderer = Literal["sixel", "kitty", "braille", "web", "console"]
 
 # Synchronized Output (DEC private mode 2026) eliminates terminal frame tearing.
 SYNC_START = "\x1b[?2026h"
@@ -31,13 +34,21 @@ SYNC_END = "\x1b[?2026l"
 ALT_SCREEN_ON = "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H"
 ALT_SCREEN_OFF = "\x1b[?25h\x1b[?1049l"
 CURSOR_HOME = "\x1b[H"
+CLEAR_SCREEN = "\x1b[2J\x1b[H"
 KITTY_CLEAR = "\x1b_Ga=d,d=A,q=2;\x1b\\"
 
-# Unicode Braille 2x4 dot bit weights:
-#   (col 0, row 0)=0x01  (col 1, row 0)=0x08
-#   (col 0, row 1)=0x02  (col 1, row 1)=0x10
-#   (col 0, row 2)=0x04  (col 1, row 2)=0x20
-#   (col 0, row 3)=0x40  (col 1, row 3)=0x80
+# ANSI 24-bit TrueColor palette tokens for crisp Real-Text ANSI Control Console
+_RESET = "\x1b[0m"
+_BOLD = "\x1b[1m"
+_BG_OBS = "\x1b[48;2;6;6;10m"
+_FG_WHITE = "\x1b[38;2;255;255;255m"
+_FG_SILVER = "\x1b[38;2;226;232;244m"
+_FG_MUTED = "\x1b[38;2;130;142;166m"
+_FG_PINK = "\x1b[38;2;255;30;138m"
+_FG_CYAN = "\x1b[38;2;0;240;255m"
+_FG_LIME = "\x1b[38;2;204;255;0m"
+
+# Unicode Braille 2x4 dot bit weights (used ONLY when `--renderer braille` is explicitly passed)
 _BRAILLE_WEIGHTS = np.array(
     [
         [0x01, 0x08],
@@ -67,58 +78,19 @@ def get_terminal_geometry(
     max_pixel_height: int = 720,
 ) -> TerminalGeometry:
     """Return current terminal dimensions in characters and estimated pixels."""
-    size = shutil.get_terminal_size(fallback=(140, 42))
+    size = shutil.get_terminal_size(fallback=(120, 36))
     cols = max(40, size.columns)
     rows = max(16, size.lines)
-    # Reserve 1 bottom row so Sixel/Kitty never triggers unintended terminal scrolling.
     usable_rows = max(12, rows - 1)
     pw = min(max_pixel_width, max(320, cols * cell_width_px))
     ph = min(max_pixel_height, max(180, usable_rows * cell_height_px))
-    # Maintain clean 16:9 aspect ratio inside terminal bounds.
     if pw / ph > 16.0 / 9.0:
         pw = round(ph * 16.0 / 9.0)
     else:
         ph = round(pw * 9.0 / 16.0)
-    # Round height to multiple of 6 for crisp Sixel band alignment.
     ph = max(180, (ph // 6) * 6)
     pw = max(320, (pw // 2) * 2)
     return TerminalGeometry(cols=cols, rows=rows, pixel_width=pw, pixel_height=ph)
-
-
-def detect_renderer(
-    requested: RendererKind = "auto",
-    *,
-    env: dict[str, str] | None = None,
-) -> ResolvedRenderer:
-    """Detect the highest-fidelity native terminal graphics protocol cleanly."""
-    if requested in ("sixel", "kitty", "braille", "web"):
-        return requested
-
-    e = env if env is not None else dict(os.environ)
-    term = e.get("TERM", "").lower()
-    term_prog = e.get("TERM_PROGRAM", "").lower()
-
-    # 1. Kitty Graphics Protocol (Kitty, Ghostty, WezTerm, Konsole 22+)
-    if (
-        e.get("KITTY_WINDOW_ID")
-        or "kitty" in term
-        or "ghostty" in term
-        or term_prog in ("ghostty", "wezterm", "kitty")
-    ):
-        return "kitty"
-
-    # 2. Sixel Graphics Protocol (Windows Terminal 1.22+, xterm, foot, mlterm, mintty)
-    if (
-        e.get("WT_SESSION")
-        or "sixel" in term
-        or "mlterm" in term
-        or "foot" in term
-        or term_prog in ("mintty", "iterm.app", "blackbox")
-    ):
-        return "sixel"
-
-    # 3. Ultra-fine Unicode Braille + Swiss typography fallback
-    return "braille"
 
 
 def enable_windows_vt_mode() -> bool:
@@ -135,8 +107,125 @@ def enable_windows_vt_mode() -> bool:
             return False
         enable_vt = 0x0004
         return bool(kernel32.SetConsoleMode(handle, mode.value | enable_vt))
-    except (AttributeError, OSError, ValueError, TypeError):
+    except (AttributeError, ImportError, OSError):
         return False
+
+
+def probe_sixel_da1(*, timeout_s: float = 0.06) -> bool:
+    """Probe active interactive TTY via DEC Primary Device Attributes (`ESC[c`) for `;4` Sixel.
+
+    Returns True ONLY if the terminal explicitly advertises Sixel capability (`;4`)
+    within `timeout_s`. Never hangs or throws on redirected/non-TTY streams.
+    """
+    if not (sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    enable_windows_vt_mode()
+    response = ""
+    if os.name == "nt":
+        try:
+            import msvcrt
+
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+            sys.stdout.write("\x1b[c")
+            sys.stdout.flush()
+            deadline = time.monotonic() + timeout_s
+            chars: list[str] = []
+            while time.monotonic() < deadline:
+                if msvcrt.kbhit():
+                    ch = msvcrt.getwch()
+                    chars.append(ch)
+                    if ch == "c":
+                        break
+                else:
+                    time.sleep(0.004)
+            response = "".join(chars)
+        except (ImportError, OSError):
+            return False
+    else:
+        old_state = None
+        try:
+            import select
+            import termios
+            import tty
+
+            fd = sys.stdin.fileno()
+            old_state = termios.tcgetattr(fd)
+            tty.setraw(fd)
+            sys.stdout.write("\x1b[c")
+            sys.stdout.flush()
+            deadline = time.monotonic() + timeout_s
+            chunks: list[str] = []
+            while time.monotonic() < deadline:
+                rem = max(0.0, deadline - time.monotonic())
+                ready, _, _ = select.select([fd], [], [], rem)
+                if not ready:
+                    break
+                ch = os.read(fd, 64).decode("ascii", errors="ignore")
+                chunks.append(ch)
+                if "c" in ch:
+                    break
+            response = "".join(chunks)
+        except (ImportError, OSError, ValueError):
+            return False
+        finally:
+            if old_state is not None:
+                with contextlib.suppress(ImportError, OSError, ValueError):
+                    import termios
+
+                    termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, old_state)
+
+    # Standard DEC DA1 response looks like "\x1b[?61;4;6;7;...c" where `;4` means Sixel!
+    if "?" not in response or "c" not in response:
+        return False
+    body = response.split("?", 1)[1].split("c", 1)[0]
+    attrs = [tok.strip() for tok in body.split(";") if tok.strip()]
+    return "4" in attrs[1:] or attrs == ["4"]
+
+
+def detect_renderer(
+    requested: RendererKind = "auto",
+    *,
+    env: dict[str, str] | None = None,
+    probe_tty: bool = False,
+) -> ResolvedRenderer:
+    """Resolve the crispest display mode cleanly — NEVER unreadable Braille in auto mode.
+
+    In `auto` mode:
+      - Kitty / Ghostty / WezTerm -> `kitty`
+      - Native Sixel terminal (foot/mlterm/sixel TERM, or confirmed DA1 `;4` probe) -> `sixel`
+      - Standard Windows Terminal / PowerShell / cmd / macOS Terminal -> `web`
+        (auto-opens 60 fps 1280x720 HD Browser Canvas + Real-Text ANSI Control Console!)
+    """
+    if requested in ("sixel", "kitty", "braille", "web", "console"):
+        return requested
+
+    e = env if env is not None else dict(os.environ)
+    term = e.get("TERM", "").lower()
+    term_prog = e.get("TERM_PROGRAM", "").lower()
+
+    # 1. Kitty Graphics Protocol (Kitty, Ghostty, WezTerm)
+    if (
+        e.get("KITTY_WINDOW_ID")
+        or "kitty" in term
+        or "ghostty" in term
+        or term_prog in ("ghostty", "wezterm", "kitty")
+    ):
+        return "kitty"
+
+    # 2. Native Sixel terminals (explicit TERM or live DA1 `;4` probe confirmation)
+    if (
+        "sixel" in term
+        or "mlterm" in term
+        or "foot" in term
+        or term_prog in ("mintty", "blackbox")
+    ):
+        return "sixel"
+    if probe_tty and probe_sixel_da1():
+        return "sixel"
+
+    # 3. Default universal HD path: Auto Browser Canvas + Crisp Real-Text ANSI Control Console
+    return "web"
 
 
 def _fit_target_size(
@@ -145,6 +234,7 @@ def _fit_target_size(
     max_height: int,
     *,
     align_h: int = 1,
+    fast: bool = False,
 ) -> Image.Image:
     """Resize `image` cleanly inside `(max_width, max_height)` preserving aspect ratio."""
     iw, ih = image.size
@@ -153,9 +243,11 @@ def _fit_target_size(
     nh = max(align_h, round(ih * scale))
     if align_h > 1:
         nh = max(align_h, (nh // align_h) * align_h)
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
     if (nw, nh) == (iw, ih):
-        return image.convert("RGB")
-    return image.convert("RGB").resize((nw, nh), Image.Resampling.LANCZOS)
+        return rgb
+    resample = Image.Resampling.NEAREST if fast else Image.Resampling.BILINEAR
+    return rgb.resize((nw, nh), resample)
 
 
 # ---------------------------------------------------------------------------
@@ -200,57 +292,40 @@ def encode_kitty(
 
 
 # ---------------------------------------------------------------------------
-# 2. Vectorized NumPy + Pillow Sixel Graphics Protocol Encoder (Windows Terminal!)
+# 2. Vectorized NumPy + C-Speed RLE Sixel Graphics Protocol Encoder (>= 30 FPS)
 # ---------------------------------------------------------------------------
+def _compress_sixel_blanks(raw: str) -> str:
+    """Pure C-speed Sixel RLE for empty `?` runs (zero regex / zero Python callbacks)."""
+    return (
+        raw.replace("?" * 128, "!128?")
+        .replace("?" * 64, "!64?")
+        .replace("?" * 32, "!32?")
+        .replace("?" * 16, "!16?")
+        .replace("?" * 8, "!8?")
+        .replace("?" * 4, "!4?")
+    )
+
+
 def _rle_sixel_row(codes: np.ndarray) -> str:
     """Fast run-length encode a 1D uint8 array of sixel chars (`63..126`) into Sixel RLE."""
-    # Trim trailing empty sixels ('?', code 63) for massive bandwidth savings.
-    nz = np.flatnonzero(codes != 63)
-    if nz.size == 0:
+    raw = codes.tobytes().decode("ascii").rstrip("?")
+    if not raw:
         return ""
-    trimmed = codes[: int(nz[-1]) + 1]
-    n = trimmed.size
-    if n == 0:
-        return ""
-    # Find run boundaries vectorized in NumPy
-    changes = np.empty(n, dtype=bool)
-    changes[0] = True
-    changes[1:] = trimmed[1:] != trimmed[:-1]
-    starts = np.flatnonzero(changes)
-    lengths = np.diff(np.append(starts, n))
-    vals = trimmed[starts]
-
-    out: list[str] = []
-    append = out.append
-    for v, count in zip(vals.tolist(), lengths.tolist()):
-        ch = chr(v)
-        if count >= 4:
-            append(f"!{count}{ch}")
-        elif count == 3:
-            append(ch * 3)
-        elif count == 2:
-            append(ch * 2)
-        else:
-            append(ch)
-    return "".join(out)
+    return _compress_sixel_blanks(raw)
 
 
 def encode_sixel(
     image: Image.Image,
     *,
-    max_width: int = 1024,
-    max_height: int = 576,
-    colors: int = 160,
+    max_width: int = 448,
+    max_height: int = 252,
+    colors: int = 28,
     dither: bool = False,
 ) -> str:
-    """Encode an HD PIL image into a compact, RLE-compressed Sixel sequence.
-
-    Works natively in Windows Terminal, xterm, foot, mlterm, and WezTerm.
-    """
+    """Encode an HD PIL image into a compact, vectorized RLE-compressed Sixel sequence."""
     n_colors = max(8, min(256, colors))
-    rgb = _fit_target_size(image, max_width, max_height, align_h=6)
+    rgb = _fit_target_size(image, max_width, max_height, align_h=6, fast=True)
     w, h = rgb.size
-    # Pad height to multiple of 6 if needed
     pad_h = (6 - (h % 6)) % 6
     if pad_h:
         padded = Image.new("RGB", (w, h + pad_h), (5, 6, 10))
@@ -265,14 +340,14 @@ def encode_sixel(
     )
     pal_raw = quant.getpalette() or []
     idx_arr = np.asarray(quant, dtype=np.uint8)
-    used_colors = np.unique(idx_arr)
+    counts = np.bincount(idx_arr.ravel(), minlength=n_colors)
+    used_colors = np.flatnonzero(counts)
 
     parts: list[str] = [
         SYNC_START,
         CURSOR_HOME,
         f'\x1bP0;1;0q"1;1;{w};{h}',
     ]
-    # Emit Sixel palette registers (#idx;2;r_pct;g_pct;b_pct) only for active colors.
     for ci in used_colors.tolist():
         base = ci * 3
         r = round(pal_raw[base] * 100 / 255) if base + 2 < len(pal_raw) else 0
@@ -280,31 +355,122 @@ def encode_sixel(
         b = round(pal_raw[base + 2] * 100 / 255) if base + 2 < len(pal_raw) else 0
         parts.append(f"#{ci};2;{r};{g};{b}")
 
-    bit_weights = np.array([1, 2, 4, 8, 16, 32], dtype=np.uint8)[:, None]
     n_bands = h // 6
-    for band_idx in range(n_bands):
-        band = idx_arr[band_idx * 6 : (band_idx + 1) * 6, :]
-        band_colors = np.unique(band)
-        first_in_band = True
-        for ci in band_colors.tolist():
-            bits = np.sum((band == ci).astype(np.uint8) * bit_weights, axis=0)
-            row_rle = _rle_sixel_row(bits + 63)
-            if not row_rle:
-                continue
-            if not first_in_band:
-                parts.append("$")
-            parts.append(f"#{ci}{row_rle}")
-            first_in_band = False
-        if band_idx < n_bands - 1:
-            parts.append("-")
+    bands = idx_arr.reshape(n_bands, 6, w)
+    r0 = bands[:, 0]
+    r1 = bands[:, 1]
+    r2 = bands[:, 2]
+    r3 = bands[:, 3]
+    r4 = bands[:, 4]
+    r5 = bands[:, 5]
 
+    band_buckets: list[list[str]] = [[] for _ in range(n_bands)]
+    compress = _compress_sixel_blanks
+    for ci in used_colors.tolist():
+        bits_all = (
+            (r0 == ci).view(np.uint8)
+            | ((r1 == ci).view(np.uint8) << 1)
+            | ((r2 == ci).view(np.uint8) << 2)
+            | ((r3 == ci).view(np.uint8) << 3)
+            | ((r4 == ci).view(np.uint8) << 4)
+            | ((r5 == ci).view(np.uint8) << 5)
+        )
+        active = np.flatnonzero(bits_all.any(axis=1))
+        if active.size == 0:
+            continue
+        block = (bits_all[active] + 63).tobytes().decode("ascii")
+        rows = [block[pos * w : (pos + 1) * w].rstrip("?") for pos in range(active.size)]
+        comp_rows = compress("\n".join(rows)).split("\n")
+        prefix = f"#{ci}"
+        for b_idx, crow in zip(active.tolist(), comp_rows, strict=True):
+            if crow:
+                band_buckets[b_idx].append(prefix + crow)
+
+    parts.append("-".join("$".join(bucket) for bucket in band_buckets))
     parts.append("\x1b\\")
     parts.append(SYNC_END)
     return "".join(parts)
 
 
 # ---------------------------------------------------------------------------
-# 3. Ultra-Fine Unicode Braille (2x4 Subpixels/Cell) + Swiss Typographic Fallback
+# 3. Crisp Real-Text ANSI Control Console (100% Readable — ZERO Braille Mush!)
+# ---------------------------------------------------------------------------
+def render_text_console(
+    *,
+    scene_title: str,
+    step_label: str,
+    step_caption: str,
+    status_badge: str,
+    box_text: str,
+    metrics_line: str,
+    candidates_lines: list[str],
+    audio_line: str,
+    web_url: str = "",
+    paused: bool = False,
+    cols: int = 100,
+) -> str:
+    """Render a 100% readable, razor-sharp real-text ANSI control console in the terminal.
+
+    Pairs seamlessly with the auto-launched 60 fps Browser HD Canvas so the terminal
+    never turns into unreadable Braille dots.
+    """
+    w = max(62, min(116, cols - 2))
+    inner = w - 4
+
+    def _fit(s: str, width: int = inner) -> str:
+        return s[: width - 1] + "…" if len(s) > width else s.ljust(width)
+
+    hr = "─" * (w - 2)
+    top = f"{_BG_OBS}{_FG_PINK}┌{hr}┐{_RESET}"
+    mid = f"{_BG_OBS}{_FG_MUTED}├{hr}┤{_RESET}"
+    bot = f"{_BG_OBS}{_FG_PINK}└{hr}┘{_RESET}"
+
+    def _row(text: str, color: str = _FG_SILVER, bold: bool = False) -> str:
+        sty = _BOLD if bold else ""
+        return f"{_BG_OBS}{_FG_PINK}│{_RESET}{_BG_OBS} {sty}{color}{_fit(text)}{_RESET}{_BG_OBS} {_FG_PINK}│{_RESET}"
+
+    canvas_line = (
+        f"HD CANVAS LIVE  ::  {web_url}  (60 fps interactive app open in browser)"
+        if web_url
+        else "CONSOLE MODE    ::  Press [B] anytime to open 1280x720 HD Browser Canvas"
+    )
+    play_state = "PAUSED ([SPACE] resume)" if paused else "PLAYING ([SPACE] pause · [<-/->] step)"
+
+    lines: list[str] = [
+        SYNC_START,
+        CLEAR_SCREEN,
+        top,
+        _row(f"*typesafe logo finder  //  JEV-1.14.0  ·  {status_badge}", _FG_WHITE, bold=True),
+        _row(canvas_line, _FG_CYAN, bold=True),
+        mid,
+        _row(f"ACTIVE VIEW  ::  {scene_title}    [{play_state}]", _FG_LIME, bold=True),
+        _row(f"{step_label}", _FG_PINK, bold=True),
+        _row(step_caption, _FG_WHITE),
+        mid,
+        _row(f"TARGET BOX   ::  {box_text}", _FG_CYAN),
+        _row(f"TELEMETRY    ::  {metrics_line}", _FG_LIME),
+    ]
+    if candidates_lines:
+        lines.append(mid)
+        lines.append(_row("SHORTLIST SCORES (REAL VERIFIED RECEIPTS)", _FG_MUTED, bold=True))
+        for cl in candidates_lines[:4]:
+            lines.append(_row(cl, _FG_SILVER))
+    lines.extend(
+        [
+            mid,
+            _row(f"AUDIO        ::  {audio_line}", _FG_CYAN),
+            mid,
+            _row("[1] AUTO   [2] RANK   [3] VETO   [4] ERASE   [5] EXAM   [0] TITLE", _FG_WHITE, bold=True),
+            _row("[SPACE] PLAY/PAUSE   [<-/->] STEP   [TAB] ZOOM   [L] LIVE ANY-IMAGE   [B] BROWSER   [M] MUTE   [Q] QUIT", _FG_MUTED),
+            bot,
+            SYNC_END,
+        ]
+    )
+    return "\r\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# 4. Explicit-Only Unicode Braille Encoder (`--renderer braille` ONLY)
 # ---------------------------------------------------------------------------
 def encode_braille(
     image: Image.Image,
@@ -314,11 +480,7 @@ def encode_braille(
     header_line: str = "",
     footer_line: str = "",
 ) -> str:
-    """Render an HD frame via crisp 2x4 subpixel Unicode Braille + 24-bit TrueColor ANSI.
-
-    Avoids chunky 80s half-block pixel bars entirely: gives 2x4 = 8 subpixels per cell
-    over a deep obsidian #05060A canvas with razor-clean typographic header/footer rails.
-    """
+    """Explicit opt-in 2x4 subpixel Unicode Braille + 24-bit ANSI renderer."""
     cols = max(32, cols)
     rows = max(12, rows)
     reserved = (1 if header_line else 0) + (1 if footer_line else 0)
@@ -329,22 +491,18 @@ def encode_braille(
     rgb = image.convert("RGB").resize((pw, ph), Image.Resampling.LANCZOS)
     arr = np.asarray(rgb, dtype=np.float32)
 
-    # Reshape into (braille_rows, 4, cols, 2, 3) -> (braille_rows, cols, 4, 2, 3)
     cells = arr.reshape(braille_rows, 4, cols, 2, 3).transpose(0, 2, 1, 3, 4)
     luma = 0.299 * cells[..., 0] + 0.587 * cells[..., 1] + 0.114 * cells[..., 2]
 
-    # Per-cell adaptive contrast threshold so edges & typography stay razor sharp
     cell_min = luma.min(axis=(2, 3), keepdims=True)
     cell_max = luma.max(axis=(2, 3), keepdims=True)
     span = cell_max - cell_min
     thresh = np.where(span > 16.0, cell_min + span * 0.46, 26.0)
     on_mask = luma >= thresh
 
-    # Braille character codepoints (U+2800 + dot bitmask)
     bits = np.sum(on_mask.astype(np.uint8) * _BRAILLE_WEIGHTS[None, None, :, :], axis=(2, 3))
     chars = bits.astype(np.int32) + 0x2800
 
-    # Compute mean RGB of active subpixels for crisp 24-bit foreground tint
     on_f = on_mask[..., None].astype(np.float32)
     on_cnt = np.maximum(1.0, on_f.sum(axis=(2, 3)))
     fg_rgb = np.clip((cells * on_f).sum(axis=(2, 3)) / on_cnt, 0, 255).astype(np.uint8)
@@ -382,19 +540,25 @@ def encode_braille(
 # Unified Display Surface Controller
 # ---------------------------------------------------------------------------
 class TerminalDisplay:
-    """Manages alternate screen lifecycle and renders HD frames via the resolved protocol."""
+    """Manages alternate screen lifecycle and renders HD pixels or Real-Text ANSI Console."""
 
     def __init__(
         self,
         renderer: RendererKind = "auto",
         *,
         stream=None,
-        sixel_colors: int = 160,
+        sixel_colors: int = 28,
+        probe_tty: bool = True,
     ) -> None:
-        self.resolved: ResolvedRenderer = detect_renderer(renderer)
+        self.resolved: ResolvedRenderer = detect_renderer(renderer, probe_tty=probe_tty)
         self.stream = stream if stream is not None else sys.stdout
         self.sixel_colors = sixel_colors
         self._active = False
+        self._last_console_text = ""
+
+    @property
+    def uses_pixel_protocol(self) -> bool:
+        return self.resolved in ("kitty", "sixel", "braille")
 
     @property
     def badge(self) -> str:
@@ -403,16 +567,19 @@ class TerminalDisplay:
         if self.resolved == "sixel":
             return "NATIVE HD · SIXEL"
         if self.resolved == "web":
-            return "NATIVE HD · WEB CANVAS"
+            return "HD CANVAS · BROWSER + CONSOLE"
+        if self.resolved == "console":
+            return "ANSI CONTROL CONSOLE"
         return "SUBPIXEL · BRAILLE 2x4"
 
     def enter(self) -> None:
         if self._active:
             return
+        if not getattr(self.stream, "isatty", lambda: False)():
+            return
         enable_windows_vt_mode()
-        if self.resolved != "web":
-            self.stream.write(ALT_SCREEN_ON)
-            self.stream.flush()
+        self.stream.write(ALT_SCREEN_ON)
+        self.stream.flush()
         self._active = True
 
     def exit(self) -> None:
@@ -421,11 +588,11 @@ class TerminalDisplay:
         try:
             if self.resolved == "kitty":
                 self.stream.write(KITTY_CLEAR)
-            if self.resolved != "web":
-                self.stream.write(ALT_SCREEN_OFF)
-                self.stream.flush()
+            self.stream.write(ALT_SCREEN_OFF)
+            self.stream.flush()
         finally:
             self._active = False
+            self._last_console_text = ""
 
     def encode_frame(
         self,
@@ -441,8 +608,8 @@ class TerminalDisplay:
         if self.resolved == "sixel":
             return encode_sixel(
                 image,
-                max_width=min(1024, geom.pixel_width),
-                max_height=min(576, geom.pixel_height),
+                max_width=min(448, geom.pixel_width),
+                max_height=min(252, geom.pixel_height),
                 colors=self.sixel_colors,
             )
         return encode_braille(
@@ -461,17 +628,24 @@ class TerminalDisplay:
         footer_line: str = "",
         geometry: TerminalGeometry | None = None,
     ) -> str:
-        """Encode and write one HD frame directly to the terminal stream."""
+        """Encode and write one pixel-protocol frame directly to the terminal stream."""
         payload = self.encode_frame(
             image,
             header_line=header_line,
             footer_line=footer_line,
             geometry=geometry,
         )
-        if self.resolved != "web":
-            self.stream.write(payload)
-            self.stream.flush()
+        self.stream.write(payload)
+        self.stream.flush()
         return payload
+
+    def present_console(self, console_ansi: str) -> None:
+        """Write crisp real-text ANSI console output only when its content changes."""
+        if console_ansi == self._last_console_text:
+            return
+        self._last_console_text = console_ansi
+        self.stream.write(console_ansi)
+        self.stream.flush()
 
     def __enter__(self) -> TerminalDisplay:  # noqa: PYI034
         self.enter()

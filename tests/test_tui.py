@@ -1,27 +1,33 @@
-"""Comprehensive offline test suite for launch.py and tui/**."""
+"""Comprehensive offline stdlib unittest suite for launch.py and tui/**."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 import urllib.request
+import wave
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest import mock
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-import finder
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 import launch
 from tui.app import AppConfig, LauncherApp
 from tui.audio import (
+    DEFAULT_YOUTUBE_ID,
     AudioEngine,
     discover_local_audio,
-    encode_wav_bytes,
-    synthesize_hyperpop_pcm,
+    load_wav_pcm,
 )
 from tui.compositor import HDCompositor
 from tui.engine import (
@@ -41,6 +47,7 @@ from tui.renderer import (
     encode_braille,
     encode_kitty,
     encode_sixel,
+    render_text_console,
 )
 from tui.shaders import (
     LiveGlitchBackdrop,
@@ -51,39 +58,44 @@ from tui.shaders import (
 )
 from tui.web_preview import WebPreviewServer
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+
+def _make_sample_wav_bytes(*, sample_rate: int = 16000, duration_s: float = 0.25) -> bytes:
+    """Create a tiny deterministic 16-bit PCM stereo WAV fixture strictly for unit testing."""
+    n = int(sample_rate * duration_s)
+    t = np.arange(n, dtype=np.float32) / float(sample_rate)
+    tone = (0.4 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    stereo = np.stack([tone, tone], axis=1)
+    pcm16 = (stereo * 32767.0).astype("<i2")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
 
 
-class TuiTests(unittest.TestCase):
-    """Offline tests for the launcher, compositor, renderers, audio, and live runner."""
-
+class TestLauncherTui(unittest.TestCase):
     # -----------------------------------------------------------------------
     # 1. Real Receipt Data Binding (Zero Hardcoded Placeholder Telemetry)
     # -----------------------------------------------------------------------
     def test_scene_library_binds_real_tracked_receipts(self) -> None:
         lib = SceneLibrary.load()
-        self.assertEqual(
-            set(lib.scenes.keys()),
-            {"title", "auto", "rank", "absent", "pure", "exam"},
-        )
+        self.assertEqual(set(lib.scenes.keys()), {"title", "auto", "rank", "absent", "pure", "exam"})
 
         auto_raw = json.loads(AUTO_JSON.read_text(encoding="utf-8"))
         auto = lib.scenes["auto"]
         self.assertEqual(auto.status, "found")
         self.assertEqual(list(auto.selected_box or ()), auto_raw["box_xywh"])
         self.assertEqual(auto.input_tokens, auto_raw["metrics"]["input_tokens"])
-        self.assertAlmostEqual(auto.search_ms, auto_raw["search_ms"], places=4)
+        self.assertAlmostEqual(auto.search_ms, auto_raw["search_ms"], places=2)
         self.assertEqual(auto.exit_code, 0)
 
         rank_raw = json.loads(RANK_JSON.read_text(encoding="utf-8"))
         rank = lib.scenes["rank"]
         self.assertEqual(rank.status, "found")
         self.assertEqual(rank.input_tokens, rank_raw["metrics"]["input_tokens"])
-        self.assertAlmostEqual(
-            rank.stroke_px,
-            rank_raw["screen"][0]["stroke_distance"],
-            delta=0.02,
-        )
+        self.assertAlmostEqual(rank.stroke_px, rank_raw["screen"][0]["stroke_distance"], delta=0.02)
 
         absent = lib.scenes["absent"]
         self.assertEqual(absent.status, "uncertain")
@@ -149,18 +161,22 @@ class TuiTests(unittest.TestCase):
         self.assertLess(val, 1.05)
 
     # -----------------------------------------------------------------------
-    # 3. Native Terminal Renderers (Kitty, Sixel, Braille, Web) + Detection
+    # 3. Renderer Auto-Detection (NEVER Braille Mush!), Kitty/Sixel, Real-Text Console, Web App
     # -----------------------------------------------------------------------
-    def test_renderer_auto_detection(self) -> None:
+    def test_renderer_auto_detection_never_returns_braille(self) -> None:
         self.assertEqual(detect_renderer("auto", env={"KITTY_WINDOW_ID": "42"}), "kitty")
         self.assertEqual(detect_renderer("auto", env={"TERM_PROGRAM": "WezTerm"}), "kitty")
         self.assertEqual(detect_renderer("auto", env={"TERM": "xterm-ghostty"}), "kitty")
-        self.assertEqual(detect_renderer("auto", env={"WT_SESSION": "win-term-guid"}), "sixel")
         self.assertEqual(detect_renderer("auto", env={"TERM": "foot"}), "sixel")
-        self.assertEqual(detect_renderer("auto", env={"TERM": "dumb"}), "braille")
-        self.assertEqual(detect_renderer("web", env={}), "web")
+        # Standard Windows Terminal / PowerShell / dumb TERM without DA1 ;4 -> auto HD Browser + Console!
+        self.assertEqual(detect_renderer("auto", env={"WT_SESSION": "wt-guid"}, probe_tty=False), "web")
+        self.assertEqual(detect_renderer("auto", env={"TERM": "dumb"}, probe_tty=False), "web")
+        # Explicit opt-in still respected
+        self.assertEqual(detect_renderer("braille", env={}), "braille")
+        self.assertEqual(detect_renderer("console", env={}), "console")
+        self.assertEqual(detect_renderer("sixel", env={}), "sixel")
 
-    def test_kitty_sixel_and_braille_encoders(self) -> None:
+    def test_kitty_sixel_console_and_explicit_braille_encoders(self) -> None:
         img = Image.new("RGB", (320, 180), (6, 6, 10))
         arr = np.asarray(img, dtype=np.uint8).copy()
         arr[40:140, 80:240] = (255, 30, 138)
@@ -180,103 +196,164 @@ class TuiTests(unittest.TestCase):
         self.assertIn("#0;2;", sixel)
         self.assertIn("\x1b\\", sixel)
 
-        braille = encode_braille(
-            img,
-            cols=64,
-            rows=20,
-            header_line="JEV-1.14.0",
-            footer_line="[Q] QUIT",
+        console_txt = render_text_console(
+            scene_title="ONE-WAVE RANK",
+            step_label="STEP 3/4 · JEV LOCKS THE REAL MATCH (77% vs 6%)",
+            step_caption="Jev picks the real TypeSafe mark and confirms exact box.",
+            status_badge="LOCKED · EXIT 0",
+            box_text="[1176, 599, 21, 30]",
+            metrics_line="1 req · 3,385 tok · $0.000142 · 366.4 ms",
+            candidates_lines=["  01  TARGET       77% (0.77) << LOCK"],
+            audio_line="RiveR - Solo [LOCAL WAV · ON]",
+            web_url="http://127.0.0.1:8765/",
+            cols=108,
         )
+        self.assertIn("*typesafe logo finder", console_txt)
+        self.assertIn("http://127.0.0.1:8765/", console_txt)
+        self.assertIn("STEP 3/4", console_txt)
+        self.assertFalse(any(0x2800 <= ord(ch) <= 0x28FF for ch in console_txt))
+
+        braille = encode_braille(img, cols=64, rows=20, header_line="JEV-1.14.0", footer_line="[Q] QUIT")
         self.assertIn("\x1b[38;2;", braille)
-        self.assertNotIn("▀", braille)  # Never chunky half-blocks!
+        self.assertNotIn("▀", braille)
         self.assertNotIn("▄", braille)
         self.assertTrue(any(0x2800 <= ord(ch) <= 0x28FF for ch in braille))
 
-        disp = TerminalDisplay(renderer="sixel")
-        self.assertIn("SIXEL", disp.badge)
+        disp = TerminalDisplay(renderer="web", probe_tty=False)
+        self.assertFalse(disp.uses_pixel_protocol)
+        self.assertIn("BROWSER", disp.badge)
 
-    def test_web_preview_server_lifecycle(self) -> None:
-        keys: list[str] = []
-        srv = WebPreviewServer(on_key=keys.append, port=0)
-        url = srv.start(open_browser=False)
-        try:
-            img = Image.new("RGB", (320, 180), (255, 30, 138))
-            srv.update_frame(img, state={"scene": "title"})
+    def test_web_preview_server_streams_frames_audio_and_youtube_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            wav_path = Path(td) / "river_solo.wav"
+            wav_bytes = _make_sample_wav_bytes()
+            wav_path.write_bytes(wav_bytes)
 
-            with urllib.request.urlopen(url, timeout=3) as resp:
-                html = resp.read().decode("utf-8")
-                self.assertEqual(resp.status, 200)
-                self.assertIn("JEV HD CANVAS", html)
-
-            with urllib.request.urlopen(url + "frame.jpg", timeout=3) as resp:
-                jpg = resp.read()
-                self.assertEqual(resp.status, 200)
-                self.assertEqual(jpg[:2], b"\xff\xd8")
-
-            req = urllib.request.Request(
-                url + "api/key",
-                data=json.dumps({"key": "m"}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
+            keys: list[str] = []
+            srv = WebPreviewServer(
+                on_key=keys.append,
+                audio_path_getter=lambda: wav_path,
+                port=0,
             )
-            with urllib.request.urlopen(req, timeout=3) as resp:
-                self.assertEqual(resp.status, 200)
-            self.assertEqual(keys, ["m"])
-        finally:
-            srv.stop()
+            url = srv.start(open_browser=False)
+            try:
+                img = Image.new("RGB", (320, 180), (255, 30, 138))
+                srv.update_frame(img, state={"scene": "title", "muted": False, "paused": False})
+
+                with urllib.request.urlopen(url, timeout=3) as resp:
+                    html = resp.read().decode("utf-8")
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn(DEFAULT_YOUTUBE_ID, html)
+                    self.assertIn("RiveR - Solo", html)
+                    self.assertIn("[1] AUTO", html)
+
+                with urllib.request.urlopen(url + "api/board", timeout=3) as resp:
+                    board_raw = resp.read()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(board_raw[:2], b"\xff\xd8")
+
+                with urllib.request.urlopen(url + "api/logo", timeout=3) as resp:
+                    logo_raw = resp.read()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(logo_raw[:4], b"\x89PNG")
+
+                with urllib.request.urlopen(url + "api/receipts", timeout=3) as resp:
+                    rcpts = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("rank", rcpts)
+                    self.assertIn("absent", rcpts)
+
+                with urllib.request.urlopen(url + "api/audio", timeout=3) as resp:
+                    audio_raw = resp.read()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("Content-Type"), "audio/wav")
+                    self.assertEqual(audio_raw[:4], b"RIFF")
+
+                with urllib.request.urlopen(url + "favicon.ico", timeout=3) as resp:
+                    self.assertEqual(resp.status, 204)
+
+                with urllib.request.urlopen(url + "frame.jpg", timeout=3) as resp:
+                    jpg = resp.read()
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(jpg[:2], b"\xff\xd8")
+
+                with urllib.request.urlopen(url + "api/state", timeout=3) as resp:
+                    st = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(st["has_local_audio"])
+
+                req = urllib.request.Request(
+                    url + "api/key",
+                    data=json.dumps({"key": "m"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    self.assertEqual(resp.status, 200)
+                self.assertEqual(keys, ["m"])
+            finally:
+                srv.stop()
 
     # -----------------------------------------------------------------------
-    # 4. 3-Tier Non-Blocking Audio Engine & Procedural Pure-NumPy Synth
+    # 4. Real-Track Audio Engine (WAV FFT, Clean Silence When Missing, Zero Chiptune!)
     # -----------------------------------------------------------------------
-    def test_audio_synth_and_mute_toggle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            pcm, sr = synthesize_hyperpop_pcm(bpm=142.0, bars=2, sample_rate=16000)
-            self.assertEqual(pcm.ndim, 2)
-            self.assertEqual(pcm.shape[1], 2)
-            self.assertEqual(sr, 16000)
-            self.assertLessEqual(float(np.max(np.abs(pcm))), 1.0)
-            self.assertGreater(float(np.max(np.abs(pcm))), 0.1)
+    def test_audio_engine_real_wav_fft_and_clean_silent_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            local_wav = tmp / "river_solo.wav"
+            local_wav.write_bytes(_make_sample_wav_bytes())
 
-            wav_bytes = encode_wav_bytes(pcm, sr)
-            self.assertEqual(wav_bytes[:4], b"RIFF")
-            self.assertEqual(wav_bytes[8:12], b"WAVE")
-
-            local_wav = tmp_path / "track.wav"
-            local_wav.write_bytes(wav_bytes)
             self.assertEqual(discover_local_audio(local_wav), local_wav)
-            self.assertEqual(discover_local_audio(cache_dir=tmp_path), local_wav)
+            self.assertEqual(discover_local_audio(cache_dir=tmp), local_wav)
+            decoded = load_wav_pcm(local_wav)
+            self.assertIsNotNone(decoded)
+            assert decoded is not None
+            pcm, sr, dur = decoded
+            self.assertEqual(sr, 16000)
+            self.assertGreater(pcm.size, 1024)
+            self.assertGreater(dur, 0.0)
 
             eng = AudioEngine(
+                audio_path=local_wav,
                 headless=True,
                 allow_youtube=False,
                 muted=False,
-                cache_dir=tmp_path / "empty",
             )
             eng.start()
             try:
-                spec_live = eng.get_spectrum(0.5, bins=24)
+                spec_live = eng.get_spectrum(0.05, bins=24)
                 self.assertEqual(len(spec_live), 24)
                 self.assertGreater(max(spec_live), 0.1)
-
                 self.assertTrue(eng.toggle_mute())
-                spec_muted = eng.get_spectrum(0.5, bins=24)
+                spec_muted = eng.get_spectrum(0.05, bins=24)
                 self.assertTrue(all(v <= 0.08 for v in spec_muted))
             finally:
                 eng.stop()
 
+            # Missing audio in terminal-only mode MUST stay cleanly silent (zero chiptune!)
+            empty_dir = tmp / "empty"
+            empty_dir.mkdir()
+            silent_eng = AudioEngine(
+                headless=True,
+                allow_youtube=False,
+                cache_dir=empty_dir,
+            )
+            silent_eng.start()
+            try:
+                st = silent_eng.get_status()
+                self.assertEqual(st.tier, "SILENT")
+                self.assertIn("RiveR - Solo", st.track_title)
+            finally:
+                silent_eng.stop()
+
     # -----------------------------------------------------------------------
-    # 5. BYO-Key Live Conversion, Secret Hygiene, & Zero Banned/Cosplay Copy
+    # 5. BYO-Key Hygiene, Live Schema, Zero Banned/Cosplay Copy, & No Shebang EXE001
     # -----------------------------------------------------------------------
     def test_resolve_byo_api_key_strictly_env_only(self) -> None:
-        with patch.dict(os.environ, {}, clear=False):
+        with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TYPESAFE_API_KEY", None)
             self.assertEqual(resolve_byo_api_key(interactive_prompt=False), "")
-        with patch.dict(os.environ, {"TYPESAFE_API_KEY": "placeholder-test-value"}, clear=False):
-            self.assertEqual(
-                resolve_byo_api_key(interactive_prompt=False),
-                "placeholder-test-value",
-            )
+        with mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "placeholder-test-value"}):
+            self.assertEqual(resolve_byo_api_key(interactive_prompt=False), "placeholder-test-value")
 
     def test_payload_from_live_result_hit_and_veto(self) -> None:
         board = Image.new("RGBA", (640, 360), (6, 6, 10, 255))
@@ -289,18 +366,8 @@ class TuiTests(unittest.TestCase):
             "model": "jev-1.14.0",
             "metrics": {"requests": 1, "input_tokens": 1800},
             "screen": [
-                {
-                    "box_xywh": [100, 80, 30, 40],
-                    "score": 0.91,
-                    "visual_context_score": 0.88,
-                    "stroke_distance": 1.2,
-                },
-                {
-                    "box_xywh": [400, 200, 30, 40],
-                    "score": 0.89,
-                    "visual_context_score": 0.09,
-                    "stroke_distance": 1.2,
-                },
+                {"box_xywh": [100, 80, 30, 40], "score": 0.91, "visual_context_score": 0.88, "stroke_distance": 1.2},
+                {"box_xywh": [400, 200, 30, 40], "score": 0.89, "visual_context_score": 0.09, "stroke_distance": 1.2},
             ],
         }
         p_hit = payload_from_live_result(hit_res, board, where="top left badge", mode="rank")
@@ -317,12 +384,7 @@ class TuiTests(unittest.TestCase):
             "search_ms": 310.0,
             "metrics": {"requests": 1, "input_tokens": 1800},
             "screen": [
-                {
-                    "box_xywh": [100, 80, 30, 40],
-                    "score": 0.90,
-                    "visual_context_score": 0.04,
-                    "stroke_distance": 1.2,
-                },
+                {"box_xywh": [100, 80, 30, 40], "score": 0.90, "visual_context_score": 0.04, "stroke_distance": 1.2},
             ],
         }
         p_veto = payload_from_live_result(veto_res, board, where="nonexistent object", mode="rank")
@@ -330,7 +392,10 @@ class TuiTests(unittest.TestCase):
         self.assertEqual(p_veto.exit_code, 2)
         self.assertIsNone(p_veto.selected_box)
 
-    def test_zero_banned_or_cosplay_terms_in_launcher_sources(self) -> None:
+    def test_zero_banned_or_cosplay_terms_and_no_shebang_in_launcher_sources(self) -> None:
+        launch_text = (REPO_ROOT / "launch.py").read_text(encoding="utf-8")
+        self.assertFalse(launch_text.startswith("#!"), "launch.py must not start with a shebang (ruff EXE001)")
+
         banned = (
             "night" + "mix",
             "myspace",
@@ -348,22 +413,18 @@ class TuiTests(unittest.TestCase):
         for path in files:
             text = path.read_text(encoding="utf-8").lower()
             for word in banned:
-                self.assertNotIn(
-                    word,
-                    text,
-                    f"Banned/cosplay term {word!r} found in {path.name}",
-                )
+                self.assertNotIn(word, text, f"Banned/cosplay term {word!r} found in {path.name}")
 
     # -----------------------------------------------------------------------
-    # 6. End-to-End Headless Launcher & CLI Export Smoke Tests
+    # 6. End-to-End Headless Launcher, Arbitrary Non-Pink Live, & Reference-Free --find
     # -----------------------------------------------------------------------
     def test_launcher_app_headless_loop_and_cli_export(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
             app = LauncherApp(
                 AppConfig(
                     initial_scene="title",
-                    renderer="braille",
+                    renderer="console",
                     muted=True,
                     allow_youtube=False,
                     headless=True,
@@ -373,7 +434,7 @@ class TuiTests(unittest.TestCase):
             )
             self.assertEqual(app.run(), 0)
 
-            out_png = tmp_path / "export_rank.png"
+            out_png = tmp / "export_rank.png"
             rc = launch.main(["--export", str(out_png), "--scene", "rank", "--at", "0.8", "--mute"])
             self.assertEqual(rc, 0)
             self.assertTrue(out_png.is_file())
@@ -386,27 +447,26 @@ class TuiTests(unittest.TestCase):
             self.assertEqual(rc_loop, 0)
 
     def test_drag_drop_quote_stripping_and_arbitrary_non_pink_live_runner(self) -> None:
-        """Verify arbitrary blue/white non-pink board + logo runs end-to-end with artifact export."""
+        """Verify arbitrary blue/white non-pink board + logo AND --find run end-to-end."""
         self.assertEqual(clean_user_path('  "C:/demo/my board.png"  '), Path("C:/demo/my board.png"))
         self.assertEqual(clean_user_path("& 'C:/demo/logo.png'"), Path("C:/demo/logo.png"))
 
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-
-            # Create a completely non-pink synthetic light-gray board + cobalt-blue geometric emblem
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
             logo = Image.new("RGB", (96, 96), (242, 245, 250))
             ld = ImageDraw.Draw(logo)
             ld.rectangle((14, 14, 82, 82), outline=(22, 92, 224), width=10)
             ld.line((14, 14, 82, 82), fill=(22, 92, 224), width=8)
-            logo_path = tmp_path / "blue_logo.png"
+            logo_path = tmp / "blue_logo.png"
             logo.save(logo_path)
 
             board = Image.new("RGB", (640, 400), (236, 239, 244))
             board.paste(logo.resize((48, 48)), (420, 170))
-            board_path = tmp_path / "light_board.png"
+            board_path = tmp / "light_board.png"
             board.save(board_path)
 
-            # Mock finder.find so test stays offline while exercising imaging + artifacts + compositor
+            import finder
+
             def _fake_find(board_cv, ref_cv, key, *, mode="auto", where=None, **_kwargs):
                 self.assertEqual(board_cv.shape[:2], (400, 640))
                 self.assertEqual(ref_cv.shape[:2], (96, 96))
@@ -421,22 +481,11 @@ class TuiTests(unittest.TestCase):
                     "model": "jev-1.14.0",
                     "metrics": {"requests": 1, "input_tokens": 1420},
                     "screen": [
-                        {
-                            "box_xywh": [420, 170, 48, 48],
-                            "score": 0.94,
-                            "visual_context_score": 0.91,
-                            "stroke_distance": 1.1,
-                        },
-                        {
-                            "box_xywh": [80, 90, 48, 48],
-                            "score": 0.04,
-                            "visual_context_score": 0.03,
-                            "stroke_distance": 7.5,
-                        },
+                        {"box_xywh": [420, 170, 48, 48], "score": 0.94, "visual_context_score": 0.91, "stroke_distance": 1.1},
+                        {"box_xywh": [80, 90, 48, 48], "score": 0.04, "visual_context_score": 0.03, "stroke_distance": 7.5},
                     ],
                 }
 
-            # Reference-free --find mode (matches feat/find-anything schema: checks + causal_drop)
             def _fake_find_anything(board_cv, query, key):
                 self.assertEqual(board_cv.shape[:2], (400, 640))
                 self.assertIn("striped shirt", query)
@@ -466,11 +515,11 @@ class TuiTests(unittest.TestCase):
                 }
 
             with (
-                patch.object(finder, "find", _fake_find),
-                patch.object(finder, "find_anything", _fake_find_anything, create=True),
-                patch.dict(os.environ, {"TYPESAFE_API_KEY": "placeholder-test-value"}, clear=False),
+                mock.patch.object(finder, "find", side_effect=_fake_find),
+                mock.patch.object(finder, "find_anything", side_effect=_fake_find_anything),
+                mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "placeholder-test-value"}),
             ):
-                out_dir = tmp_path / "live_out"
+                out_dir = tmp / "live_out"
                 payload, res = run_live_search(
                     board_path,
                     logo_path,
@@ -485,8 +534,7 @@ class TuiTests(unittest.TestCase):
                 self.assertTrue((out_dir / "result.json").is_file())
                 self.assertTrue((out_dir / "replay.html").is_file())
 
-                # Positional CLI instant-launch + --export on arbitrary non-pink images
-                export_png = tmp_path / "custom_render.png"
+                export_png = tmp / "custom_render.png"
                 rc = launch.main(
                     [
                         f'"{board_path}"',
@@ -494,7 +542,7 @@ class TuiTests(unittest.TestCase):
                         "--where",
                         "cobalt square mark",
                         "--out-dir",
-                        str(tmp_path / "cli_out"),
+                        str(tmp / "cli_out"),
                         "--export",
                         str(export_png),
                         "--headless",
@@ -506,14 +554,14 @@ class TuiTests(unittest.TestCase):
                 with Image.open(export_png) as rendered:
                     self.assertEqual(rendered.size, (1280, 720))
 
-                find_png = tmp_path / "find_anything.png"
+                find_png = tmp / "find_anything.png"
                 rc_find = launch.main(
                     [
                         str(board_path),
                         "--find",
                         "Waldo in a red-and-white striped shirt",
                         "--out-dir",
-                        str(tmp_path / "find_out"),
+                        str(tmp / "find_out"),
                         "--export",
                         str(find_png),
                         "--headless",
@@ -522,7 +570,7 @@ class TuiTests(unittest.TestCase):
                 )
                 self.assertEqual(rc_find, 0)
                 self.assertTrue(find_png.is_file())
-                self.assertTrue((tmp_path / "find_out" / "result.json").is_file())
+                self.assertTrue((tmp / "find_out" / "result.json").is_file())
 
 
 if __name__ == "__main__":

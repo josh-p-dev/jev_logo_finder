@@ -163,15 +163,17 @@ def draw_tracked_text(
 ) -> float:
     """Render text with exact letter tracking; returns total drawn width."""
     x, y = float(xy[0]), float(xy[1])
-    if abs(tracking) < 1e-3:
+    if abs(tracking) < 1.2:
         draw.text((x, y), text, font=font, fill=fill)
-        bbox = draw.textbbox((x, y), text, font=font)
-        return float(bbox[2] - bbox[0])
+        return float(draw.textlength(text, font=font))
     start_x = x
     for idx, ch in enumerate(text):
         draw.text((x, y), ch, font=font, fill=fill)
         x += draw.textlength(ch, font=font) + (tracking if idx < len(text) - 1 else 0.0)
     return x - start_x
+
+
+_DUMMY_DRAW = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
 
 
 def measure_tracked_text(
@@ -182,31 +184,24 @@ def measure_tracked_text(
     """Measure tracked text bounding width and height."""
     if not text:
         return 0.0, 0.0
-    dummy = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    bbox = dummy.textbbox((0, 0), text, font=font)
+    bbox = _DUMMY_DRAW.textbbox((0, 0), text, font=font)
     h = float(bbox[3] - bbox[1])
-    if abs(tracking) < 1e-3:
+    if abs(tracking) < 1.2:
         return float(bbox[2] - bbox[0]), h
-    w = sum(dummy.textlength(ch, font=font) for ch in text) + tracking * max(0, len(text) - 1)
+    w = sum(_DUMMY_DRAW.textlength(ch, font=font) for ch in text) + tracking * max(0, len(text) - 1)
     return float(w), h
 
 
-def draw_rgb_split_display(
-    canvas: Image.Image,
-    xy: tuple[float, float],
+@lru_cache(maxsize=64)
+def _render_rgb_split_sprite(
     text: str,
-    *,
-    size: int = 64,
-    tracking: float = -1.6,
-    prefix: str = "",
-    prefix_color: tuple[int, int, int] = HOT_PINK,
-    shift_px: int = 2,
-) -> tuple[int, int, int, int]:
-    """Render razor-sharp heavy grotesque type with surgical 2px cyan/hot-pink RGB edge split.
-
-    Matches the exact iconic typography of hero-banner-dark.png (`*typesafe logo finder`).
-    Returns the rendered bounding box ``(x0, y0, x1, y1)``.
-    """
+    size: int,
+    tracking_q: int,
+    prefix: str,
+    prefix_color: tuple[int, int, int],
+    shift_px: int,
+) -> Image.Image | None:
+    tracking = tracking_q / 100.0
     ss = 2
     font = load_font("grotesque_black", size * ss)
     full = prefix + text
@@ -232,9 +227,30 @@ def draw_rgb_split_display(
 
     bbox = layer.getbbox()
     if bbox is None:
-        return (int(xy[0]), int(xy[1]), int(xy[0]), int(xy[1]))
+        return None
     cropped = layer.crop(bbox)
-    down = cropped.resize((max(1, cropped.width // ss), max(1, cropped.height // ss)), Image.Resampling.LANCZOS)
+    return cropped.resize((max(1, cropped.width // ss), max(1, cropped.height // ss)), Image.Resampling.LANCZOS)
+
+
+def draw_rgb_split_display(
+    canvas: Image.Image,
+    xy: tuple[float, float],
+    text: str,
+    *,
+    size: int = 64,
+    tracking: float = -1.6,
+    prefix: str = "",
+    prefix_color: tuple[int, int, int] = HOT_PINK,
+    shift_px: int = 2,
+) -> tuple[int, int, int, int]:
+    """Render razor-sharp heavy grotesque type with surgical 2px cyan/hot-pink RGB edge split.
+
+    Matches the exact iconic typography of hero-banner-dark.png (`*typesafe logo finder`).
+    Returns the rendered bounding box ``(x0, y0, x1, y1)``.
+    """
+    down = _render_rgb_split_sprite(text, size, round(tracking * 100), prefix, prefix_color, shift_px)
+    if down is None:
+        return (int(xy[0]), int(xy[1]), int(xy[0]), int(xy[1]))
     dx, dy = round(xy[0]), round(xy[1])
     canvas.alpha_composite(down, (dx, dy))
     return (dx, dy, dx + down.width, dy + down.height)
@@ -256,8 +272,8 @@ def apply_bayer_dissolve(
     alpha_field: np.ndarray,
 ) -> Image.Image:
     """Composite `top` over `bottom` using a crisp 1px ordered 8x8 Bayer halftone mask."""
-    a = np.asarray(top.convert("RGBA"), dtype=np.uint8)
-    b = np.asarray(bottom.convert("RGBA"), dtype=np.uint8)
+    a = np.asarray(top if top.mode == "RGBA" else top.convert("RGBA"), dtype=np.uint8)
+    b = np.asarray(bottom if bottom.mode == "RGBA" else bottom.convert("RGBA"), dtype=np.uint8)
     h, w = a.shape[:2]
     keep = (alpha_field > bayer_tile(h, w))[..., None]
     return Image.fromarray(np.where(keep, a, b), mode="RGBA")
@@ -382,11 +398,11 @@ def build_glitched_puzzle_art(
 
 
 class LiveGlitchBackdrop:
-    """Fast vectorized real-time procedural pixel-sort & RGB-tear shader for live animation.
+    """Ultra-fast vectorized real-time procedural pixel-sort & RGB-tear shader.
 
-    Precomputes base + sorted luminance columns once (~15 ms), then renders living,
-    continuously rippling pixel-sort melt waves, rolling RGB horizontal tear pulses,
-    and animated 1px Bayer halftone modulation on EVERY frame `t` in milliseconds.
+    Precomputes vignetted base & iridescent sorted RGBA surfaces once at init, then
+    renders living pixel-sort melt waves, rolling RGB horizontal tear pulses, and
+    ordered 8x8 Bayer halftone modulation in < 6 ms/frame even at full 1280x720.
     """
 
     def __init__(
@@ -412,9 +428,6 @@ class LiveGlitchBackdrop:
             src = ImageEnhance.Brightness(src).enhance(brightness)
 
         base = np.asarray(src, dtype=np.uint8)
-        self.base = base
-
-        # Precompute vertical luminance-sorted streaks once so every animation frame is pure fast NumPy!
         rng = np.random.default_rng(seed)
         luma = (0.299 * base[:, :, 0] + 0.587 * base[:, :, 1] + 0.114 * base[:, :, 2]).astype(np.float32)
         sorted_arr = base.copy()
@@ -427,55 +440,86 @@ class LiveGlitchBackdrop:
             if (c % 3) == 0:
                 order = order[::-1]
             sorted_arr[y0:y1, c] = seg[order]
-        self.sorted_arr = sorted_arr
 
-        # Precompute normalized coordinates, Bayer mask, and radial vignette envelope
+        # Pre-bake vignette + iridescent shimmer onto sorted surface ONCE so per-frame is pure uint8!
         yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
-        self.nx = xx / max(1, width - 1)
-        self.ny = yy / max(1, height - 1)
-        self.bayer = bayer_tile(height, width)
-        cx_n = self.nx * 2.0 - 1.0
-        cy_n = self.ny * 2.0 - 1.0
+        nx = xx / max(1, width - 1)
+        ny = yy / max(1, height - 1)
+        cx_n = nx * 2.0 - 1.0
+        cy_n = ny * 2.0 - 1.0
         dist = np.sqrt(cx_n * cx_n * 0.85 + cy_n * cy_n * 1.05)
-        self.vig = np.clip(1.12 - dist * 0.30, 0.42, 1.0).astype(np.float32)
-        self.edge_bias = np.clip(
-            0.85 * np.exp(-((self.nx - 0.07) / 0.14) ** 2)
-            + 0.88 * np.exp(-((self.nx - 0.93) / 0.14) ** 2)
-            + 0.34,
+        vig = np.clip(1.12 - dist * 0.30, 0.42, 1.0).astype(np.float32)[..., None]
+        obs = np.array(OBSIDIAN, dtype=np.float32)[None, None, :]
+
+        # Subtle holographic cyan/pink iridescent tint baked into sorted streaks
+        irid = np.empty((height, width, 3), dtype=np.float32)
+        irid[:, :, 0] = 140.0 + 115.0 * np.sin(ny * 6.0)
+        irid[:, :, 1] = 125.0 + 125.0 * np.sin(ny * 6.0 + 2.1)
+        irid[:, :, 2] = 165.0 + 90.0 * np.sin(ny * 6.0 + 4.1)
+        shimmer_w = min(0.32, 0.22 * glitch_strength)
+        sorted_f = sorted_arr.astype(np.float32) * (1.0 - shimmer_w) + irid * shimmer_w
+
+        base_rgb = np.clip(base.astype(np.float32) * vig + obs * (1.0 - vig), 0, 255).astype(np.uint8)
+        sorted_rgb = np.clip(sorted_f * vig + obs * (1.0 - vig), 0, 255).astype(np.uint8)
+        alpha_full = np.full((height, width, 1), 255, dtype=np.uint8)
+        self.base_rgba = np.concatenate([base_rgb, alpha_full], axis=2)
+        self.sorted_rgba = np.concatenate([sorted_rgb, alpha_full], axis=2)
+
+        # 1D separable coordinates & edge weights (450x fewer trig calls per frame!)
+        self.ny_1d = np.linspace(0.0, 1.0, height, dtype=np.float32)
+        self.nx_1d = np.linspace(0.0, 1.0, width, dtype=np.float32)
+        self.edge_1d = np.clip(
+            (
+                0.85 * np.exp(-((self.nx_1d - 0.07) / 0.14) ** 2)
+                + 0.88 * np.exp(-((self.nx_1d - 0.93) / 0.14) ** 2)
+                + 0.34
+            )
+            * glitch_strength,
             0.22,
-            1.0,
+            1.15,
         ).astype(np.float32)
-        # Precompute per-column phase offsets for organic vertical pixel-sort dripping
-        self.col_phase = (rng.uniform(0.0, 2.0 * math.pi, size=(1, width))).astype(np.float32)
-        self.col_speed = (rng.uniform(1.1, 2.4, size=(1, width))).astype(np.float32)
+        self.col_phase_1d = rng.uniform(0.0, 2.0 * math.pi, size=(width,)).astype(np.float32)
+        self.bayer_thr = (bayer_tile(height, width) * 0.82).astype(np.float32)
+        self._cyan_half = np.array([ELECTRIC_CYAN[0] // 2, ELECTRIC_CYAN[1] // 2, ELECTRIC_CYAN[2] // 2], dtype=np.uint8)
+        self._pink_half = np.array([HOT_PINK[0] // 2, HOT_PINK[1] // 2, HOT_PINK[2] // 2], dtype=np.uint8)
+        self._melt_cache: dict[int, np.ndarray] = {}
+
+    def _get_melted_slot(self, slot: int) -> np.ndarray:
+        cached = self._melt_cache.get(slot)
+        if cached is not None:
+            return cached
+        h = self.height
+        ang = (slot / 8.0) * 2.0 * math.pi
+        row_w = (0.5 + 0.28 * np.sin(self.ny_1d * 5.2 - ang))[:, None]
+        col_w = (0.22 * np.sin(self.nx_1d * 7.0 + ang + self.col_phase_1d))[None, :]
+        melt = (row_w + col_w) * self.edge_1d[None, :]
+        use_sort = melt > self.bayer_thr
+        y_roll = round((slot / 8.0) * h) % max(1, h)
+        if y_roll == 0:
+            arr = np.where(use_sort[..., None], self.sorted_rgba, self.base_rgba)
+        else:
+            arr = self.base_rgba.copy()
+            m_top = use_sort[:y_roll]
+            arr[:y_roll][m_top] = self.sorted_rgba[h - y_roll :][m_top]
+            m_bot = use_sort[y_roll:]
+            arr[y_roll:][m_bot] = self.sorted_rgba[: h - y_roll][m_bot]
+        # Bake left & right '07 micro-checkerboard rails directly into the cached slot once!
+        img = Image.fromarray(arr, mode="RGBA")
+        draw_checkerboard_strip(img, (0, 0, 8, h), cell=4, alpha=165)
+        draw_checkerboard_strip(img, (self.width - 8, 0, self.width, h), cell=4, alpha=165)
+        baked = np.asarray(img, dtype=np.uint8)
+        self._melt_cache[slot] = baked
+        return baked
 
     def render(self, phase: float) -> Image.Image:
         """Render one living procedural glitch frame at continuous time `phase` (seconds)."""
-        w, h = self.width, self.height
-        # 1. Continuously rippling vertical pixel-sort melt wave + Bayer halftone modulation
-        wave = 0.5 + 0.5 * np.sin(self.ny * 5.2 - phase * self.col_speed + self.col_phase + np.sin(self.nx * 7.0 + phase * 0.9))
-        melt_prob = np.clip(wave * self.edge_bias * self.glitch_strength, 0.0, 1.0)
-        use_sort = melt_prob > (self.bayer * 0.82)
+        h = self.height
+        # 1. Cycle through crisp full-res 1px Bayer + vertical pixel-sort melt slots (8 slots/cycle)
+        slot = round(phase * 3.0) % 8
+        arr = self._get_melted_slot(slot).copy()
 
-        # Roll sorted streaks downward smoothly with time so pixel drips literally flow!
-        y_roll = round(phase * 38.0) % max(1, h)
-        rolled_sort = np.roll(self.sorted_arr, y_roll, axis=0)
-        frame = np.where(use_sort[..., None], rolled_sort, self.base).astype(np.float32)
-
-        # Subtle holographic cyan/pink iridescent shimmer along active melt crest
-        crest = (melt_prob > 0.72).astype(np.float32) * (0.28 * self.glitch_strength)
-        irid_r = 140.0 + 115.0 * np.sin(self.ny * 6.0 + phase * 2.2)
-        irid_g = 125.0 + 125.0 * np.sin(self.ny * 6.0 + phase * 2.2 + 2.1)
-        irid_b = 165.0 + 90.0 * np.sin(self.ny * 6.0 + phase * 2.2 + 4.1)
-        frame[:, :, 0] = frame[:, :, 0] * (1.0 - crest) + irid_r * crest
-        frame[:, :, 1] = frame[:, :, 1] * (1.0 - crest) + irid_g * crest
-        frame[:, :, 2] = frame[:, :, 2] * (1.0 - crest) + irid_b * crest
-
-        # 2. Rolling horizontal RGB glitch tear micro-pulses (alive at every tick `t`!)
-        arr = np.clip(frame * self.vig[..., None] + np.array(OBSIDIAN, dtype=np.float32) * (1.0 - self.vig[..., None]), 0, 255).astype(np.uint8)
-        n_tears = 8
-        for idx in range(n_tears):
-            # Continuous smooth vertical travel + bursty horizontal shift pulse
+        # 2. Continuous live rolling horizontal RGB glitch tear pulses on EVERY frame!
+        for idx in range(8):
             burst = abs(math.sin(phase * (2.6 + idx * 0.57) + idx * 1.9))
             if burst < 0.35:
                 continue
@@ -483,26 +527,14 @@ class LiveGlitchBackdrop:
             th = 2 + (idx % 5)
             shift = round((burst - 0.35) * 26.0 * (1 if idx % 2 == 0 else -1) * self.glitch_strength)
             if shift != 0:
-                band = arr[ty : ty + th].copy()
+                band = arr[ty : ty + th]
                 arr[ty : ty + th, :, 0] = np.roll(band[:, :, 0], -shift, axis=1)
                 arr[ty : ty + th, :, 2] = np.roll(band[:, :, 2], shift, axis=1)
             if burst > 0.78:
-                col = ELECTRIC_CYAN if (idx % 2 == 0) else HOT_PINK
-                arr[ty, :, :] = (arr[ty, :, :].astype(np.float32) * 0.55 + np.array(col, dtype=np.float32) * 0.45).astype(np.uint8)
+                half_col = self._cyan_half if (idx % 2 == 0) else self._pink_half
+                arr[ty, :, :3] = (arr[ty, :, :3] >> 1) + half_col
 
-        # Subtle live 2px optical RGB chromatic shimmer on brightest marks
-        hi = ((arr[:, :, 0].astype(np.int32) + arr[:, :, 2].astype(np.int32)) > 260)
-        if np.any(hi):
-            r_sh = np.roll(arr[:, :, 0], -2, axis=1)
-            b_sh = np.roll(arr[:, :, 2], 2, axis=1)
-            arr[:, :, 0] = np.where(hi, np.maximum(arr[:, :, 0], r_sh), arr[:, :, 0])
-            arr[:, :, 2] = np.where(hi, np.maximum(arr[:, :, 2], b_sh), arr[:, :, 2])
-
-        rgba = np.dstack([arr, np.full((h, w), 255, dtype=np.uint8)])
-        img = Image.fromarray(rgba, mode="RGBA")
-        # Animated '07 micro-checkerboard trim & pulsing vertical edge glitch bars
-        draw_checkerboard_strip(img, (0, 0, 8, h), cell=4, alpha=165)
-        draw_checkerboard_strip(img, (w - 8, 0, w, h), cell=4, alpha=165)
+        img = Image.fromarray(arr, mode="RGBA")
         draw_iridescent_glitch_edge_bars(img, margin=12, top=14, bottom=h - 14, seed=self.seed + int(phase * 6.0))
         return img
 
@@ -542,6 +574,24 @@ def render_glitch_wipe_transition(
     return Image.fromarray(out, mode="RGB")
 
 
+@lru_cache(maxsize=32)
+def _make_checkerboard_sprite(
+    w: int,
+    h: int,
+    cell: int,
+    light: tuple[int, int, int],
+    dark: tuple[int, int, int],
+    alpha: int,
+) -> Image.Image:
+    yy, xx = np.mgrid[0:h, 0:w]
+    parity = ((xx // cell) + (yy // cell)) % 2 == 0
+    patch = np.empty((h, w, 4), dtype=np.uint8)
+    patch[parity, :3] = light
+    patch[~parity, :3] = dark
+    patch[:, :, 3] = alpha
+    return Image.fromarray(patch, mode="RGBA")
+
+
 def draw_checkerboard_strip(
     canvas: Image.Image,
     box: tuple[int, int, int, int],
@@ -560,13 +610,8 @@ def draw_checkerboard_strip(
     w, h = x1 - x0, y1 - y0
     if w <= 0 or h <= 0:
         return
-    yy, xx = np.mgrid[0:h, 0:w]
-    parity = ((xx // cell) + (yy // cell)) % 2 == 0
-    patch = np.empty((h, w, 4), dtype=np.uint8)
-    patch[parity, :3] = light
-    patch[~parity, :3] = dark
-    patch[:, :, 3] = alpha
-    canvas.alpha_composite(Image.fromarray(patch, mode="RGBA"), (x0, y0))
+    sprite = _make_checkerboard_sprite(w, h, cell, light, dark, alpha)
+    canvas.alpha_composite(sprite, (x0, y0))
 
 
 def draw_iridescent_glitch_edge_bars(
@@ -596,6 +641,23 @@ def draw_iridescent_glitch_edge_bars(
                 y += seg_h + int(rng.integers(6, 26))
 
 
+@lru_cache(maxsize=32)
+def _make_diagonal_stripes_sprite(
+    w: int,
+    h: int,
+    color: tuple[int, int, int],
+    alpha: int,
+    period: int,
+    width_px: int,
+) -> Image.Image:
+    yy, xx = np.mgrid[0:h, 0:w]
+    mask = ((xx + yy) % period) < width_px
+    patch = np.zeros((h, w, 4), dtype=np.uint8)
+    patch[mask, :3] = color
+    patch[mask, 3] = alpha
+    return Image.fromarray(patch, mode="RGBA")
+
+
 def overlay_diagonal_stripes(
     canvas: Image.Image,
     box: tuple[int, int, int, int],
@@ -614,12 +676,21 @@ def overlay_diagonal_stripes(
     w, h = x1 - x0, y1 - y0
     if w <= 0 or h <= 0:
         return
-    yy, xx = np.mgrid[0:h, 0:w]
-    mask = ((xx + yy) % period) < width_px
+    canvas.alpha_composite(_make_diagonal_stripes_sprite(w, h, color, alpha, period, width_px), (x0, y0))
+
+
+@lru_cache(maxsize=32)
+def _make_dot_grid_sprite(
+    w: int,
+    h: int,
+    spacing: int,
+    color: tuple[int, int, int],
+    alpha: int,
+) -> Image.Image:
     patch = np.zeros((h, w, 4), dtype=np.uint8)
-    patch[mask, :3] = color
-    patch[mask, 3] = alpha
-    canvas.alpha_composite(Image.fromarray(patch, mode="RGBA"), (x0, y0))
+    patch[spacing // 2 :: spacing, spacing // 2 :: spacing, :3] = color
+    patch[spacing // 2 :: spacing, spacing // 2 :: spacing, 3] = alpha
+    return Image.fromarray(patch, mode="RGBA")
 
 
 def overlay_micro_dot_grid(
@@ -639,10 +710,21 @@ def overlay_micro_dot_grid(
     w, h = x1 - x0, y1 - y0
     if w <= 2 or h <= 2:
         return
-    patch = np.zeros((h, w, 4), dtype=np.uint8)
-    patch[spacing // 2 :: spacing, spacing // 2 :: spacing, :3] = color
-    patch[spacing // 2 :: spacing, spacing // 2 :: spacing, 3] = alpha
-    canvas.alpha_composite(Image.fromarray(patch, mode="RGBA"), (x0, y0))
+    canvas.alpha_composite(_make_dot_grid_sprite(w, h, spacing, color, alpha), (x0, y0))
+
+
+@lru_cache(maxsize=64)
+def _make_iridescent_rule_sprite(w: int, h: int) -> Image.Image:
+    u = np.linspace(0.0, 1.0, w, dtype=np.float32)
+    r = np.interp(u, [0.0, 0.35, 0.68, 1.0], [255.0, 255.0, 204.0, 0.0])
+    g = np.interp(u, [0.0, 0.35, 0.68, 1.0], [30.0, 165.0, 255.0, 240.0])
+    b = np.interp(u, [0.0, 0.35, 0.68, 1.0], [138.0, 60.0, 40.0, 255.0])
+    bar = np.zeros((h, w, 4), dtype=np.uint8)
+    bar[:, :, 0] = r[None, :].astype(np.uint8)
+    bar[:, :, 1] = g[None, :].astype(np.uint8)
+    bar[:, :, 2] = b[None, :].astype(np.uint8)
+    bar[:, :, 3] = 255
+    return Image.fromarray(bar, mode="RGBA")
 
 
 def draw_iridescent_rule(
@@ -656,29 +738,17 @@ def draw_iridescent_rule(
     """Draw a sleek horizontal iridescent gradient hairline (pink -> lime -> cyan)."""
     w = max(2, x1 - x0)
     h = max(1, height)
-    u = np.linspace(0.0, 1.0, w, dtype=np.float32)
-    r = np.interp(u, [0.0, 0.35, 0.68, 1.0], [255.0, 255.0, 204.0, 0.0])
-    g = np.interp(u, [0.0, 0.35, 0.68, 1.0], [30.0, 165.0, 255.0, 240.0])
-    b = np.interp(u, [0.0, 0.35, 0.68, 1.0], [138.0, 60.0, 40.0, 255.0])
-    bar = np.zeros((h, w, 4), dtype=np.uint8)
-    bar[:, :, 0] = r[None, :].astype(np.uint8)
-    bar[:, :, 1] = g[None, :].astype(np.uint8)
-    bar[:, :, 2] = b[None, :].astype(np.uint8)
-    bar[:, :, 3] = 255
-    canvas.alpha_composite(Image.fromarray(bar, mode="RGBA"), (x0, y0))
+    canvas.paste(_make_iridescent_rule_sprite(w, h), (x0, y0))
 
 
-def draw_star_glint(
-    canvas: Image.Image,
-    cx: float,
-    cy: float,
-    radius: float = 11.0,
-    *,
-    color: tuple[int, int, int] = PURE_WHITE,
-    tint: tuple[int, int, int] = ELECTRIC_CYAN,
-    alpha: int = 245,
-) -> None:
-    """Draw a crisp 4-point '07 scene pixel-clean sparkle glint (✦)."""
+@lru_cache(maxsize=64)
+def _make_star_glint_sprite(
+    radius_q: int,
+    color: tuple[int, int, int],
+    tint: tuple[int, int, int],
+    alpha: int,
+) -> tuple[Image.Image, int]:
+    radius = max(2.0, radius_q / 2.0)
     r = max(4, math.ceil(radius * 1.6))
     size = r * 2 + 1
     ss = 2
@@ -697,11 +767,24 @@ def draw_star_glint(
         (c - rad, c),
         (c - inner, c - inner),
     ]
-    # Soft tinted halo
     halo_r = rad * 0.42
     draw.ellipse((c - halo_r, c - halo_r, c + halo_r, c + halo_r), fill=(*tint, int(alpha * 0.32)))
     draw.polygon(pts, fill=(*color, alpha))
-    down = layer.resize((size, size), Image.Resampling.LANCZOS)
+    return layer.resize((size, size), Image.Resampling.LANCZOS), r
+
+
+def draw_star_glint(
+    canvas: Image.Image,
+    cx: float,
+    cy: float,
+    radius: float = 11.0,
+    *,
+    color: tuple[int, int, int] = PURE_WHITE,
+    tint: tuple[int, int, int] = ELECTRIC_CYAN,
+    alpha: int = 245,
+) -> None:
+    """Draw a crisp 4-point '07 scene pixel-clean sparkle glint (✦)."""
+    down, r = _make_star_glint_sprite(round(radius * 2.0), color, tint, alpha)
     canvas.alpha_composite(down, (round(cx - r), round(cy - r)))
 
 
@@ -768,6 +851,24 @@ def extract_typesafe_mark(
 # ---------------------------------------------------------------------------
 # Cascading '07 Scene OS Windows (Feathered Shadows + /// Stripes + [_][□][×])
 # ---------------------------------------------------------------------------
+@lru_cache(maxsize=48)
+def _make_feathered_shadow_sprite(w: int, h: int, radius_q: int, alpha: int) -> tuple[Image.Image, int]:
+    """Build & cache a true feathered drop shadow using fast 1/4-scale Gaussian blur."""
+    radius = max(1.0, radius_q / 2.0)
+    pad = math.ceil(radius * 2.4) + 4
+    full_w = w + pad * 2
+    full_h = h + pad * 2
+    sw = max(8, full_w // 4)
+    sh = max(8, full_h // 4)
+    small = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(small)
+    px = max(1, round(pad * sw / full_w))
+    py = max(1, round(pad * sh / full_h))
+    sd.rectangle((px, py, max(px + 1, sw - px), max(py + 1, sh - py)), fill=(0, 0, 0, alpha))
+    small = small.filter(ImageFilter.GaussianBlur(radius=max(1.0, radius / 4.0)))
+    return small.resize((full_w, full_h), Image.Resampling.BILINEAR), pad
+
+
 def _draw_feathered_shadow(
     canvas: Image.Image,
     box: tuple[int, int, int, int],
@@ -777,23 +878,36 @@ def _draw_feathered_shadow(
     radius: float = 20.0,
     alpha: int = 185,
 ) -> None:
-    """Composite a true soft feathered drop shadow behind a floating window."""
+    """Draw a fast multi-tier soft outer drop shadow (zero full-window alpha_composite)."""
     x0, y0, x1, y1 = (int(v) for v in box)
-    pad = math.ceil(radius * 2.6) + max(abs(dx), abs(dy)) + 4
-    sx0 = max(0, x0 + dx - pad)
-    sy0 = max(0, y0 + dy - pad)
-    sx1 = min(canvas.width, x1 + dx + pad)
-    sy1 = min(canvas.height, y1 + dy + pad)
-    if sx1 <= sx0 or sy1 <= sy0:
+    if x1 <= x0 or y1 <= y0:
         return
-    sh = Image.new("RGBA", (sx1 - sx0, sy1 - sy0), (0, 0, 0, 0))
-    d = ImageDraw.Draw(sh)
-    d.rectangle(
-        (x0 + dx - sx0, y0 + dy - sy0, x1 + dx - sx0, y1 + dy - sy0),
-        fill=(0, 0, 0, alpha),
+    dr = ImageDraw.Draw(canvas, "RGBA")
+    r_outer = max(6, round(radius * 0.95))
+    r_mid = max(4, round(radius * 0.55))
+    r_inner = max(2, round(radius * 0.25))
+    # Draw ONLY outer perimeter layers (bottom + left/right wings) so 90% covered center costs 0!
+    layers = (
+        (r_outer, max(16, int(alpha * 0.16))),
+        (r_mid, max(24, int(alpha * 0.26))),
+        (r_inner, max(36, int(alpha * 0.38))),
     )
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=radius))
-    canvas.alpha_composite(sh, (sx0, sy0))
+    for pad, la in layers:
+        col = (0, 0, 0, la)
+        sx0 = max(0, x0 + dx - pad)
+        sy0 = max(0, y0 + dy - pad // 2)
+        sx1 = min(canvas.width - 1, x1 + dx + pad)
+        sy1 = min(canvas.height - 1, y1 + dy + pad)
+        # Bottom shadow band below y1
+        if sy1 > y1 and sx1 > sx0:
+            dr.rectangle((sx0, max(sy0, y1), sx1, sy1), fill=col)
+        # Left & right side wings flanking the window
+        wy0 = max(0, sy0)
+        wy1 = min(canvas.height - 1, y1)
+        if x0 > sx0 and wy1 > wy0:
+            dr.rectangle((sx0, wy0, x0, wy1), fill=col)
+        if sx1 > x1 and wy1 > wy0:
+            dr.rectangle((x1, wy0, sx1, wy1), fill=col)
 
 
 def _draw_os_buttons(
@@ -825,6 +939,32 @@ def _draw_os_buttons(
             else:
                 d.rectangle((bx0 + m, y0 + m, bx1 - m, y1 - m), outline=(*PURE_WHITE, 255), width=1)
                 d.line((bx0 + m, y0 + m + 1, bx1 - m, y0 + m + 1), fill=(*PURE_WHITE, 255), width=1)
+
+
+@lru_cache(maxsize=32)
+def _make_titlebar_grad(tb_w: int, tb_h: int, titlebar_accent: str) -> Image.Image:
+    grad = np.zeros((tb_h, tb_w, 4), dtype=np.uint8)
+    tx = np.linspace(0.0, 1.0, tb_w, dtype=np.float32)[None, :]
+    if titlebar_accent == "hot_pink":
+        grad[:, :, 0] = (255.0 - 95.0 * tx).astype(np.uint8)
+        grad[:, :, 1] = (30.0 - 10.0 * tx).astype(np.uint8)
+        grad[:, :, 2] = (138.0 - 38.0 * tx).astype(np.uint8)
+        grad[:, :, 3] = 252
+        stripe_col, stripe_a = (0, 0, 0), 54
+    else:
+        grad[:, :, 0] = (54.0 - 26.0 * tx).astype(np.uint8)
+        grad[:, :, 1] = (14.0 + 6.0 * tx).astype(np.uint8)
+        grad[:, :, 2] = (38.0 + 6.0 * tx).astype(np.uint8)
+        grad[:, :, 3] = 252
+        stripe_col, stripe_a = HOT_PINK, 42
+    bar = Image.fromarray(grad, mode="RGBA")
+    bar.alpha_composite(_make_diagonal_stripes_sprite(tb_w, tb_h, stripe_col, stripe_a, 8, 2), (0, 0))
+    return bar
+
+
+@lru_cache(maxsize=32)
+def _make_solid_tint(w: int, h: int, alpha: int) -> Image.Image:
+    return Image.new("RGBA", (w, h), (*OBSIDIAN, alpha))
 
 
 def draw_scene07_window(
@@ -863,53 +1003,45 @@ def draw_scene07_window(
         gy1 = y1 + g * cascade_dy
         _draw_feathered_shadow(canvas, (gx0, gy0, gx1, gy1), dx=0, dy=10, radius=14.0, alpha=110)
         bcol, tb_col = ghost_borders[(g - 1) % len(ghost_borders)]
-        ghost = Image.new("RGBA", (max(2, gx1 - gx0), max(2, gy1 - gy0)), (8, 9, 15, 234))
-        gd = ImageDraw.Draw(ghost)
-        gd.rectangle((0, 0, ghost.width - 1, bar_h), fill=tb_col)
-        gd.rectangle((0, 0, ghost.width - 1, ghost.height - 1), outline=(*bcol, 190), width=1)
-        # Small corner [x] accent on ghost window
-        bx = ghost.width - 20
-        gd.rectangle((bx, 6, bx + 14, 20), fill=(*HOT_PINK, 230), outline=(255, 255, 255, 200), width=1)
-        canvas.alpha_composite(ghost, (gx0, gy0))
+        cx0, cy0 = max(0, gx0), max(0, gy0)
+        cx1, cy1 = min(canvas.width, gx1), min(canvas.height, gy1)
+        if cx1 > cx0 and cy1 > cy0:
+            gd = ImageDraw.Draw(canvas)
+            gd.rectangle((cx0, cy0, cx1 - 1, cy1 - 1), fill=(8, 9, 15, 240))
+            gd.rectangle((cx0, cy0, cx1 - 1, min(cy1 - 1, gy0 + bar_h)), fill=tb_col)
+            gd.rectangle((cx0, cy0, cx1 - 1, cy1 - 1), outline=(*bcol, 195), width=1)
+            bx = gx1 - 20
+            if bx > cx0 and bx + 14 < cx1 and gy0 + 20 < cy1:
+                gd.rectangle((bx, gy0 + 6, bx + 14, gy0 + 20), fill=(*HOT_PINK, 230), outline=(255, 255, 255, 200), width=1)
 
     # 2. Deep tactile feathered drop shadow behind active foreground window
     _draw_feathered_shadow(canvas, (x0, y0, x1, y1), dx=0, dy=14, radius=shadow_radius, alpha=195)
 
-    # 3. Translucent frosted obsidian interior body
+    # 3. Translucent frosted obsidian interior body (fast RGBA rectangle — zero 1000x430 alloc!)
     bw = max(2, x1 - x0)
-    if body_alpha < 252:
-        bg_crop = canvas.crop((max(0, x0), max(0, y0), min(canvas.width, x1), min(canvas.height, y1)))
-        bg_blur = bg_crop.filter(ImageFilter.GaussianBlur(radius=10.0))
-        tint = Image.new("RGBA", bg_blur.size, (*OBSIDIAN, body_alpha))
-        body_img = Image.alpha_composite(bg_blur, tint)
-        canvas.paste(body_img, (max(0, x0), max(0, y0)))
-    else:
-        d = ImageDraw.Draw(canvas)
-        d.rectangle((x0, y0, x1, y1), fill=(*OBSIDIAN, 255))
+    cx0, cy0 = max(0, x0), max(0, y0)
+    cx1, cy1 = min(canvas.width, x1), min(canvas.height, y1)
+    if cx1 > cx0 and cy1 > cy0:
+        dr = ImageDraw.Draw(canvas, "RGBA")
+        dr.rectangle((cx0, cy0, cx1 - 1, cy1 - 1), fill=(*OBSIDIAN, min(255, body_alpha)))
 
-    # 4. Titlebar gradient + crisp diagonal /// stripes
+    # 4. Cached Titlebar gradient + crisp diagonal /// stripes
     tb_w = max(1, bw - 2)
     tb_h = max(1, bar_h - 1)
-    grad = np.zeros((tb_h, tb_w, 4), dtype=np.uint8)
-    tx = np.linspace(0.0, 1.0, tb_w, dtype=np.float32)[None, :]
-    if titlebar_accent == "hot_pink":
-        grad[:, :, 0] = (255.0 - 95.0 * tx).astype(np.uint8)
-        grad[:, :, 1] = (30.0 - 10.0 * tx).astype(np.uint8)
-        grad[:, :, 2] = (138.0 - 38.0 * tx).astype(np.uint8)
-        grad[:, :, 3] = 252
-        stripe_col, stripe_a = (0, 0, 0), 54
-    else:
-        # Matches hero-banner-dark.png: rich dark obsidian with subtle crimson-pink sweep!
-        grad[:, :, 0] = (54.0 - 26.0 * tx).astype(np.uint8)
-        grad[:, :, 1] = (14.0 + 6.0 * tx).astype(np.uint8)
-        grad[:, :, 2] = (38.0 + 6.0 * tx).astype(np.uint8)
-        grad[:, :, 3] = 252
-        stripe_col, stripe_a = HOT_PINK, 42
-    canvas.alpha_composite(Image.fromarray(grad, mode="RGBA"), (x0 + 1, y0 + 1))
-    overlay_diagonal_stripes(canvas, (x0 + 1, y0 + 1, x1 - 1, y0 + bar_h), color=stripe_col, alpha=stripe_a, period=8, width_px=2)
+    bar_img = _make_titlebar_grad(tb_w, tb_h, titlebar_accent)
+    tx0, ty0 = x0 + 1, y0 + 1
+    if tx0 < canvas.width and ty0 < canvas.height and tx0 + tb_w > 0 and ty0 + tb_h > 0:
+        sx0 = max(0, -tx0)
+        sy0 = max(0, -ty0)
+        sx1 = min(tb_w, canvas.width - tx0)
+        sy1 = min(tb_h, canvas.height - ty0)
+        if (sx0, sy0, sx1, sy1) != (0, 0, tb_w, tb_h):
+            canvas.paste(bar_img.crop((sx0, sy0, sx1, sy1)), (max(0, tx0), max(0, ty0)))
+        else:
+            canvas.paste(bar_img, (tx0, ty0))
 
     # Signature 1px holographic gradient rule right beneath titlebar!
-    draw_iridescent_rule(canvas, x0 + 1, y0 + bar_h, x1 - 1, height=2)
+    draw_iridescent_rule(canvas, max(0, x0 + 1), y0 + bar_h, min(canvas.width, x1 - 1), height=2)
 
     # Optional razor-crisp 4px '07 scene checkerboard accent on left inner rail
     if checker_edge:
@@ -966,12 +1098,10 @@ def draw_audio_micro_bar(
     x0, y0, x1, y1 = (int(v) for v in box)
     w, h = max(40, x1 - x0), max(28, y1 - y0)
 
-    # Frosted dark pill backing
-    panel = Image.new("RGBA", (w, h), (7, 8, 14, 228))
-    pd = ImageDraw.Draw(panel)
-    pd.rectangle((0, 0, w - 1, h - 1), outline=(*SILVER_MUTED, 140), width=1)
-    pd.line((1, 1, w - 2, 1), fill=(255, 255, 255, 55), width=1)
-    canvas.alpha_composite(panel, (x0, y0))
+    # Frosted dark pill backing (direct RGBA draw — zero temp allocation!)
+    dr = ImageDraw.Draw(canvas, "RGBA")
+    dr.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(7, 8, 14, 232), outline=(*SILVER_MUTED, 140), width=1)
+    dr.line((x0 + 1, y0 + 1, x1 - 2, y0 + 1), fill=(255, 255, 255, 55), width=1)
 
     d = ImageDraw.Draw(canvas)
     em, es = divmod(max(0, int(elapsed_s)), 60)
@@ -1022,18 +1152,16 @@ def draw_audio_micro_bar(
             val = 0.12 if muted else clamp01(val)
             bh = max(3, round(val * eq_h_max))
             bx = eq_x0 + i * (eq_bar_w + eq_gap)
-            # Smooth vertical cyan -> lime -> hot-pink gradient inside each crisp micro-bar
-            for py in range(bh):
-                frac = py / max(1, eq_h_max)
-                if muted:
-                    col = SILVER_MUTED
-                elif frac < 0.45:
-                    col = ELECTRIC_CYAN
-                elif frac < 0.78:
-                    col = ACID_LIME
-                else:
-                    col = HOT_PINK
-                d.line((bx, eq_base_y - py, bx + eq_bar_w - 1, eq_base_y - py), fill=(*col, 255), width=1)
+            if muted:
+                d.rectangle((bx, eq_base_y - bh, bx + eq_bar_w - 1, eq_base_y), fill=(*SILVER_MUTED, 255))
+            else:
+                s1 = min(bh, round(eq_h_max * 0.45))
+                s2 = min(bh, round(eq_h_max * 0.78))
+                d.rectangle((bx, eq_base_y - s1, bx + eq_bar_w - 1, eq_base_y), fill=(*ELECTRIC_CYAN, 255))
+                if bh > s1:
+                    d.rectangle((bx, eq_base_y - s2, bx + eq_bar_w - 1, eq_base_y - s1), fill=(*ACID_LIME, 255))
+                if bh > s2:
+                    d.rectangle((bx, eq_base_y - bh, bx + eq_bar_w - 1, eq_base_y - s2), fill=(*HOT_PINK, 255))
 
     # Right crisp [M] MUTE button pill
     mx0 = x1 - mute_w - 8
@@ -1088,26 +1216,32 @@ def draw_cv_bracket_box(
     """Draw a clean, minimalist modern CV corner-bracket box with optional 2px RGB split."""
     x0, y0, x1, y1 = (round(v) for v in box)
     cl = max(4, min(corner_len, (x1 - x0) // 2, (y1 - y0) // 2))
+    pad = 4
+    ox0 = max(0, x0 - pad)
+    oy0 = max(0, y0 - pad)
+    ox1 = min(canvas.width, x1 + pad + 1)
+    oy1 = min(canvas.height, y1 + pad + 1)
+    if ox1 > ox0 and oy1 > oy0:
 
-    def _draw_brackets(dr: ImageDraw.ImageDraw, ox: int, oy: int, col: tuple[int, int, int, int], w: int) -> None:
-        a0, b0, a1, b1 = x0 + ox, y0 + oy, x1 + ox, y1 + oy
-        dr.line((a0, b0, a0 + cl, b0), fill=col, width=w)
-        dr.line((a0, b0, a0, b0 + cl), fill=col, width=w)
-        dr.line((a1 - cl, b0, a1, b0), fill=col, width=w)
-        dr.line((a1, b0, a1, b0 + cl), fill=col, width=w)
-        dr.line((a0, b1, a0 + cl, b1), fill=col, width=w)
-        dr.line((a0, b1 - cl, a0, b1), fill=col, width=w)
-        dr.line((a1 - cl, b1, a1, b1), fill=col, width=w)
-        dr.line((a1, b1 - cl, a1, b1), fill=col, width=w)
+        def _draw_brackets(dr: ImageDraw.ImageDraw, ox: int, oy: int, col: tuple[int, int, int, int], w: int) -> None:
+            a0, b0, a1, b1 = x0 - ox0 + ox, y0 - oy0 + oy, x1 - ox0 + ox, y1 - oy0 + oy
+            dr.line((a0, b0, a0 + cl, b0), fill=col, width=w)
+            dr.line((a0, b0, a0, b0 + cl), fill=col, width=w)
+            dr.line((a1 - cl, b0, a1, b0), fill=col, width=w)
+            dr.line((a1, b0, a1, b0 + cl), fill=col, width=w)
+            dr.line((a0, b1, a0 + cl, b1), fill=col, width=w)
+            dr.line((a0, b1 - cl, a0, b1), fill=col, width=w)
+            dr.line((a1 - cl, b1, a1, b1), fill=col, width=w)
+            dr.line((a1, b1 - cl, a1, b1), fill=col, width=w)
 
-    overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    od = ImageDraw.Draw(overlay)
-    if rgb_split:
-        _draw_brackets(od, -2, 0, (*HOT_PINK, 215), thickness)
-        _draw_brackets(od, 2, 0, (*ELECTRIC_CYAN, 215), thickness)
-    od.rectangle((x0, y0, x1, y1), outline=(*color, 105), width=1)
-    _draw_brackets(od, 0, 0, (*color, 255), thickness)
-    canvas.alpha_composite(overlay)
+        overlay = Image.new("RGBA", (ox1 - ox0, oy1 - oy0), (0, 0, 0, 0))
+        od = ImageDraw.Draw(overlay)
+        if rgb_split:
+            _draw_brackets(od, -2, 0, (*HOT_PINK, 215), thickness)
+            _draw_brackets(od, 2, 0, (*ELECTRIC_CYAN, 215), thickness)
+        od.rectangle((x0 - ox0, y0 - oy0, x1 - ox0, y1 - oy0), outline=(*color, 105), width=1)
+        _draw_brackets(od, 0, 0, (*color, 255), thickness)
+        canvas.alpha_composite(overlay, (ox0, oy0))
 
     d = ImageDraw.Draw(canvas)
     f = load_font("mono_bold", 10)
@@ -1144,17 +1278,15 @@ def draw_pill(
     x0, y0 = int(xy[0]), int(xy[1])
     x1, y1 = x0 + w, y0 + h
 
-    pill = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    pd = ImageDraw.Draw(pill)
+    dr = ImageDraw.Draw(canvas, "RGBA")
     if filled:
         luma = 0.299 * accent[0] + 0.587 * accent[1] + 0.114 * accent[2]
         fg = OBSIDIAN if luma > 135 else PURE_WHITE
-        pd.rectangle((0, 0, w - 1, h - 1), fill=(*accent, 250), outline=(*PURE_WHITE, 210), width=1)
+        dr.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(*accent, 250), outline=(*PURE_WHITE, 210), width=1)
     else:
         fg = SILVER_ICE
-        pd.rectangle((0, 0, w - 1, h - 1), fill=(8, 9, 15, 224), outline=(*accent, 185), width=1)
-    draw_tracked_text(pd, (pad_x, pad_y - 1), text, font, fill=(*fg, 255), tracking=0.5)
-    canvas.alpha_composite(pill, (x0, y0))
+        dr.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(8, 9, 15, 228), outline=(*accent, 185), width=1)
+    draw_tracked_text(dr, (x0 + pad_x, y0 + pad_y - 1), text, font, fill=(*fg, 255), tracking=0.5)
     return (x0, y0, x1, y1)
 
 

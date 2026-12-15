@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -118,6 +119,14 @@ class ScenePayload:
     extra_notes: list[str] = field(default_factory=list)
 
 
+@lru_cache(maxsize=8)
+def _make_logo_halo(logo_size: int) -> Image.Image:
+    halo = Image.new("RGBA", (logo_size + 32, logo_size + 32), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(halo)
+    hd.rectangle((14, 14, logo_size + 18, logo_size + 18), fill=(*HOT_PINK, 95))
+    return halo.filter(ImageFilter.GaussianBlur(radius=12))
+
+
 class HDCompositor:
     """Museum-grade 1280x720 '07 scene × glitched × modern CV compositor."""
 
@@ -137,6 +146,9 @@ class HDCompositor:
         self._contest_board: Image.Image | None = None
         self._live_puzzle_shader: LiveGlitchBackdrop | None = None
         self._live_veto_shaders: dict[int, LiveGlitchBackdrop] = {}
+        self._fit_cache: dict[tuple, tuple[Image.Image, tuple[float, float, float, float]]] = {}
+        self._crop_cache: dict[tuple, Image.Image] = {}
+        self._veto_crop_cache: dict[tuple, Image.Image] = {}
 
     def _get_contest_board(self) -> Image.Image:
         if self._contest_board is None:
@@ -177,8 +189,8 @@ class HDCompositor:
             self._live_veto_shaders[key] = shader
         return shader.render(phase)
 
-    @staticmethod
     def _fit_board(
+        self,
         board: Image.Image,
         rect: tuple[int, int, int, int],
         *,
@@ -189,9 +201,15 @@ class HDCompositor:
         x0, y0, x1, y1 = rect
         vw, vh = max(1, x1 - x0), max(1, y1 - y0)
         bw, bh = board.size
+        fx, fy = focus_xy if focus_xy is not None else (bw / 2.0, bh / 2.0)
+        # Quantize zoom gently during animation so consecutive frames hit cache cleanly
+        ckey = (id(board), rect, round(zoom, 2), round(fx / 4.0), round(fy / 4.0))
+        cached = self._fit_cache.get(ckey)
+        if cached is not None:
+            return cached[0], cached[1]
+
         base_scale = min(vw / bw, vh / bh)
         scale = base_scale * max(1.0, zoom)
-        fx, fy = focus_xy if focus_xy is not None else (bw / 2.0, bh / 2.0)
 
         ox = vw / 2.0 - fx * scale
         oy = vh / 2.0 - fy * scale
@@ -212,8 +230,13 @@ class HDCompositor:
         dst_h = max(1, round(crop.height * scale))
 
         out = Image.new("RGBA", (vw, vh), (*OBSIDIAN, 255))
-        out.alpha_composite(crop.resize((dst_w, dst_h), Image.Resampling.LANCZOS), (dst_x0, dst_y0))
-        return out, (scale, scale, ox, oy)
+        resample = Image.Resampling.BILINEAR if zoom <= 1.02 or zoom >= 1.23 else Image.Resampling.NEAREST
+        out.paste(crop.resize((dst_w, dst_h), resample), (dst_x0, dst_y0))
+        res = (out, (scale, scale, ox, oy))
+        if len(self._fit_cache) > 16:
+            self._fit_cache.clear()
+        self._fit_cache[ckey] = res
+        return res
 
     # ---- Shared Layman-Friendly Animated 4-Step Narrative Ribbon ----
     def _draw_narrative_ribbon(
@@ -229,12 +252,9 @@ class HDCompositor:
     ) -> None:
         """Draw an ultra-clean translucent plain-English step caption ribbon."""
         x0, y0, x1, y1 = (int(v) for v in box)
-        w, h = max(40, x1 - x0), max(38, y1 - y0)
-        bar = Image.new("RGBA", (w, h), (6, 7, 13, 232))
-        bd = ImageDraw.Draw(bar)
-        bd.rectangle((0, 0, w - 1, h - 1), outline=(*accent, 195), width=1)
-        bd.rectangle((0, 0, 4, h - 1), fill=(*accent, 255))
-        canvas.alpha_composite(bar, (x0, y0))
+        dr = ImageDraw.Draw(canvas, "RGBA")
+        dr.rectangle((x0, y0, x1 - 1, y1 - 1), fill=(6, 7, 13, 234), outline=(*accent, 195), width=1)
+        dr.rectangle((x0, y0, x0 + 4, y1 - 1), fill=(*accent, 255))
 
         # Step badge + 4 sleek progress segments on top line
         _, _, bx1, _ = draw_pill(
@@ -268,6 +288,45 @@ class HDCompositor:
             tracking=0.15,
         )
 
+    @staticmethod
+    @lru_cache(maxsize=24)
+    def _build_mode_dock_strip(width: int, active_tab: int, with_audio: bool) -> Image.Image:
+        """Cache static floating bottom tab pills + hint badge (saves ~8 font renders/frame)."""
+        strip = Image.new("RGBA", (width, 46), (0, 0, 0, 0))
+        cx = 442 if with_audio else 136
+        tabs = [
+            (1, "[1] AUTO"),
+            (2, "[2] RANK"),
+            (3, "[3] VETO"),
+            (4, "[4] ERASE"),
+            (5, "[5] EXAM"),
+            (6, "[L] LIVE"),
+        ]
+        for idx, label in tabs:
+            active = idx == active_tab
+            accent = HOT_PINK if active else (ELECTRIC_CYAN if idx == 6 else SILVER_MUTED)
+            _, _, bx1, _ = draw_pill(
+                strip,
+                (cx, 11),
+                label,
+                accent=accent,
+                filled=active,
+                font_size=10,
+                pad_x=11,
+                pad_y=6,
+            )
+            cx = bx1 + 8
+
+        hint = "[TAB] ZOOM   [B] WEB   [Q] QUIT" if with_audio else "[SPACE] PLAY   [TAB] ZOOM   [B] WEB   [M] MUTE   [Q] QUIT"
+        hf = load_font("mono", 10)
+        hw, _ = measure_tracked_text(hint, hf, tracking=0.4)
+        if cx + hw + 28 < width:
+            dr = ImageDraw.Draw(strip, "RGBA")
+            hx0 = width - int(hw) - 44
+            dr.rectangle((hx0, 10, hx0 + int(hw) + 17, 33), fill=(6, 7, 12, 215), outline=(*SILVER_MUTED, 110), width=1)
+            draw_tracked_text(dr, (width - int(hw) - 35, 16), hint, hf, fill=(*SILVER_ICE, 225), tracking=0.4)
+        return strip
+
     # ---- Shared Minimal Floating Bottom Mode Dock ----
     def _draw_floating_mode_dock(
         self,
@@ -288,45 +347,8 @@ class HDCompositor:
                 phase=payload.phase,
                 spectrum=payload.spectrum,
             )
-            cx = 442
-        else:
-            cx = 136
-
-        tabs = [
-            (1, "[1] AUTO"),
-            (2, "[2] RANK"),
-            (3, "[3] VETO"),
-            (4, "[4] ERASE"),
-            (5, "[5] EXAM"),
-            (6, "[L] LIVE"),
-        ]
-        for idx, label in tabs:
-            active = idx == payload.active_tab
-            accent = HOT_PINK if active else (ELECTRIC_CYAN if idx == 6 else SILVER_MUTED)
-            _, _, bx1, _ = draw_pill(
-                canvas,
-                (cx, y_dock + 9),
-                label,
-                accent=accent,
-                filled=active,
-                font_size=10,
-                pad_x=11,
-                pad_y=6,
-            )
-            cx = bx1 + 8
-
-        hint = "[SPACE] PLAY   [TAB] ZOOM   [B] WEB   [M] MUTE   [Q] QUIT"
-        if with_audio:
-            hint = "[TAB] ZOOM   [B] WEB   [Q] QUIT"
-        hf = load_font("mono", 10)
-        hw, _ = measure_tracked_text(hint, hf, tracking=0.4)
-        if cx + hw + 28 < self.width:
-            bg = Image.new("RGBA", (int(hw) + 18, 24), (6, 7, 12, 210))
-            bd = ImageDraw.Draw(bg)
-            bd.rectangle((0, 0, bg.width - 1, bg.height - 1), outline=(*SILVER_MUTED, 110), width=1)
-            canvas.alpha_composite(bg, (self.width - int(hw) - 44, y_dock + 8))
-            d = ImageDraw.Draw(canvas)
-            draw_tracked_text(d, (self.width - int(hw) - 35, y_dock + 14), hint, hf, fill=(*SILVER_ICE, 225), tracking=0.4)
+        strip = self._build_mode_dock_strip(self.width, payload.active_tab, with_audio)
+        canvas.alpha_composite(strip, (0, y_dock - 2))
 
     # =========================================================================
     # FRAME 1: Opening Title Art Canvas (01_title_hd.png)
@@ -340,11 +362,9 @@ class HDCompositor:
         bob_y = round(math.sin(payload.phase * 1.9) * 2.2)
 
         # Subtle floating top telemetry strip
-        top_pill = Image.new("RGBA", (self.width - 48, 28), (6, 6, 10, 195))
-        td = ImageDraw.Draw(top_pill)
-        td.line((0, 27, top_pill.width, 27), fill=(255, 30, 138, 125), width=1)
-        canvas.alpha_composite(top_pill, (24, 14))
-        d = ImageDraw.Draw(canvas)
+        d = ImageDraw.Draw(canvas, "RGBA")
+        d.rectangle((24, 14, self.width - 25, 41), fill=(6, 6, 10, 200))
+        d.line((24, 41, self.width - 25, 41), fill=(255, 30, 138, 125), width=1)
         draw_tracked_text(d, (36, 21), "TYPESAFE // JEV-1.14.0", load_font("mono_bold", 11), fill=(*PURE_WHITE, 245), tracking=1.0)
         draw_tracked_text(d, (230, 21), "SYSTEM ONE VISUAL GROUNDING", load_font("mono", 11), fill=(*ELECTRIC_CYAN, 230), tracking=0.7)
         rt = f"{payload.renderer_badge}  ·  ZERO-KEY + BYO-KEY LIVE"
@@ -376,11 +396,7 @@ class HDCompositor:
         logo_size = 98
         logo_x = ix0 + 40
         logo_y = iy0 + 46
-        halo = Image.new("RGBA", (logo_size + 32, logo_size + 32), (0, 0, 0, 0))
-        hd = ImageDraw.Draw(halo)
-        hd.rectangle((14, 14, logo_size + 18, logo_size + 18), fill=(*HOT_PINK, 95))
-        halo = halo.filter(ImageFilter.GaussianBlur(radius=12))
-        canvas.alpha_composite(halo, (logo_x - 16, logo_y - 16))
+        canvas.alpha_composite(_make_logo_halo(logo_size), (logo_x - 16, logo_y - 16))
 
         tile = load_typesafe_square_tile(str(self.logo_path), logo_size)
         canvas.alpha_composite(tile, (logo_x, logo_y))
@@ -447,13 +463,9 @@ class HDCompositor:
         )
 
         rx0, rx1 = split_x + 6, ix1 - 40
-        tel = Image.new("RGBA", (rx1 - rx0, deck_y1 - deck_y0), (7, 8, 14, 230))
-        td = ImageDraw.Draw(tel)
-        td.rectangle((0, 0, tel.width - 1, tel.height - 1), outline=(*ELECTRIC_CYAN, 130), width=1)
-        td.rectangle((0, 0, 4, tel.height - 1), fill=(*HOT_PINK, 255))
-        canvas.alpha_composite(tel, (rx0, deck_y0))
-
-        d = ImageDraw.Draw(canvas)
+        d = ImageDraw.Draw(canvas, "RGBA")
+        d.rectangle((rx0, deck_y0, rx1 - 1, deck_y1 - 1), fill=(7, 8, 14, 232), outline=(*ELECTRIC_CYAN, 130), width=1)
+        d.rectangle((rx0, deck_y0, rx0 + 4, deck_y1 - 1), fill=(*HOT_PINK, 255))
         f_k = load_font("mono_bold", 10)
         f_v = load_font("mono_bold", 13)
         draw_tracked_text(d, (rx0 + 16, deck_y0 + 14), "AUTO HYBRID", f_k, fill=(*SILVER_MUTED, 240), tracking=0.6)
@@ -489,7 +501,10 @@ class HDCompositor:
         draw_checkerboard_strip(canvas, (self.width - 6, 0, self.width, self.height), cell=4, alpha=150)
         draw_iridescent_glitch_edge_bars(canvas, margin=10, top=46, bottom=self.height - 62, seed=909 + int(payload.phase * 8.0))
 
-        board = payload.board_image.convert("RGBA") if payload.board_image is not None else self._get_contest_board()
+        if payload.board_image is not None:
+            board = payload.board_image if payload.board_image.mode == "RGBA" else payload.board_image.convert("RGBA")
+        else:
+            board = self._get_contest_board()
         cands = payload.candidates
         locked = next((c for c in cands if c.selected), cands[0] if cands else None)
         sel_box = payload.selected_box or (locked.box_xywh if locked else None)
@@ -538,14 +553,12 @@ class HDCompositor:
         fitted, (sx, sy, ox, oy) = self._fit_board(board, board_rect, zoom=zoom_lvl, focus_xy=focus_pt)
 
         # Subtle living horizontal scanline pulse sweeping across board during scan phase
-        if p < 0.72:
-            scan_y = int((payload.phase * 260.0) % max(1, fitted.height))
-            sd = ImageDraw.Draw(fitted)
-            sd.line((0, scan_y, fitted.width, scan_y), fill=(*ELECTRIC_CYAN, 170), width=2)
-            sd.line((0, max(0, scan_y - 3), fitted.width, max(0, scan_y - 3)), fill=(*HOT_PINK, 95), width=1)
-
-        canvas.alpha_composite(fitted, (board_rect[0], board_rect[1]))
+        canvas.paste(fitted, (board_rect[0], board_rect[1]))
         d = ImageDraw.Draw(canvas)
+        if p < 0.72:
+            scan_y = board_rect[1] + int((payload.phase * 260.0) % max(1, fitted.height))
+            d.line((board_rect[0], scan_y, board_rect[2], scan_y), fill=(*ELECTRIC_CYAN, 170), width=2)
+            d.line((board_rect[0], max(board_rect[1], scan_y - 3), board_rect[2], max(board_rect[1], scan_y - 3)), fill=(*HOT_PINK, 95), width=1)
         d.rectangle(board_rect, outline=(*SILVER_ICE, 130), width=1)
 
         # ---- FLOATING LOUPE GEOMETRY (SLIDES IN SMOOTHLY WITH EXPO-OUT!) ----
@@ -655,25 +668,33 @@ class HDCompositor:
             cw_p, ch_p = crop_box[2] - crop_box[0], crop_box[3] - crop_box[1]
             if locked is not None and sel_box is not None and cw_p > 20 and ch_p > 20:
                 cx_b, cy_b, cw_b, ch_b = locked.context_box_xywh
-                raw_ctx = board.crop((max(0, cx_b), max(0, cy_b), min(board.width, cx_b + cw_b), min(board.height, cy_b + ch_b)))
-                zoomed = raw_ctx.resize((cw_p, ch_p), Image.Resampling.LANCZOS)
-                yy_z, xx_z = np.mgrid[0:ch_p, 0:cw_p].astype(np.float32)
-                # Animated top-to-bottom + diagonal Bayer reveal curtain!
-                crop_reveal = ease_expo_out(clamp01((p - 0.30) / 0.44))
-                diag_z = (yy_z / max(1, ch_p)) * 0.80 + (xx_z / max(1, cw_p)) * 0.20
-                alpha_f = np.clip((crop_reveal * 1.18 - diag_z) * 3.8, 0.0, 1.0)
-                # Keep refined bottom halftone gradient once fully revealed
-                if crop_reveal > 0.96:
-                    alpha_f = np.minimum(alpha_f, np.clip(0.98 - (yy_z / max(1, ch_p) - 0.86) * 5.0, 0.32, 1.0))
-                zoomed = apply_bayer_dissolve(zoomed, Image.new("RGBA", (cw_p, ch_p), (*OBSIDIAN, 255)), alpha_f)
-                canvas.alpha_composite(zoomed, (crop_box[0], crop_box[1]))
+                c_key = (id(board), cx_b, cy_b, cw_b, ch_b, cw_p, ch_p)
+                zoomed_base = self._crop_cache.get(c_key)
+                rx0, ry0 = max(0, cx_b), max(0, cy_b)
+                rx1, ry1 = min(board.width, cx_b + cw_b), min(board.height, cy_b + ch_b)
+                if zoomed_base is None:
+                    raw_ctx = board.crop((rx0, ry0, rx1, ry1))
+                    zoomed_base = raw_ctx.resize((cw_p, ch_p), Image.Resampling.BILINEAR)
+                    if len(self._crop_cache) > 12:
+                        self._crop_cache.clear()
+                    self._crop_cache[c_key] = zoomed_base
 
-                scx = cw_p / max(1, raw_ctx.width)
-                scy = ch_p / max(1, raw_ctx.height)
-                tbx0 = crop_box[0] + (sel_box[0] - max(0, cx_b)) * scx - 6
-                tby0 = crop_box[1] + (sel_box[1] - max(0, cy_b)) * scy - 6
-                tbx1 = crop_box[0] + (sel_box[0] + sel_box[2] - max(0, cx_b)) * scx + 6
-                tby1 = crop_box[1] + (sel_box[1] + sel_box[3] - max(0, cy_b)) * scy + 6
+                crop_reveal = ease_expo_out(clamp01((p - 0.30) / 0.44))
+                if crop_reveal < 0.99:
+                    yy_z, xx_z = np.mgrid[0:ch_p, 0:cw_p].astype(np.float32)
+                    diag_z = (yy_z / max(1, ch_p)) * 0.80 + (xx_z / max(1, cw_p)) * 0.20
+                    alpha_f = np.clip((crop_reveal * 1.18 - diag_z) * 3.8, 0.0, 1.0)
+                    zoomed = apply_bayer_dissolve(zoomed_base, Image.new("RGBA", (cw_p, ch_p), (*OBSIDIAN, 255)), alpha_f)
+                else:
+                    zoomed = zoomed_base
+                canvas.paste(zoomed, (crop_box[0], crop_box[1]))
+
+                scx = cw_p / max(1, rx1 - rx0)
+                scy = ch_p / max(1, ry1 - ry0)
+                tbx0 = crop_box[0] + (sel_box[0] - rx0) * scx - 6
+                tby0 = crop_box[1] + (sel_box[1] - ry0) * scy - 6
+                tbx1 = crop_box[0] + (sel_box[0] + sel_box[2] - rx0) * scx + 6
+                tby1 = crop_box[1] + (sel_box[1] + sel_box[3] - ry0) * scy + 6
                 if p >= 0.54:
                     draw_cv_bracket_box(canvas, (tbx0, tby0, tbx1, tby1), color=PURE_WHITE, corner_len=11, thickness=2, rgb_split=True)
 
@@ -701,11 +722,9 @@ class HDCompositor:
                 pct = round(score_v * 100.0)
                 is_sel = c.selected and p >= 0.60
                 if is_sel:
-                    hl = Image.new("RGBA", (lx1 - lx0 - 20, 38), (12, 18, 28, 245))
-                    hd = ImageDraw.Draw(hl)
-                    hd.rectangle((0, 0, hl.width - 1, hl.height - 1), outline=(*ELECTRIC_CYAN, 185), width=1)
-                    hd.rectangle((0, 0, 3, hl.height - 1), fill=(*HOT_PINK, 255))
-                    canvas.alpha_composite(hl, (lx0 + 10, ry - 5))
+                    dr_h = ImageDraw.Draw(canvas, "RGBA")
+                    dr_h.rectangle((lx0 + 10, ry - 5, lx1 - 11, ry + 32), fill=(12, 18, 28, 245), outline=(*ELECTRIC_CYAN, 185), width=1)
+                    dr_h.rectangle((lx0 + 10, ry - 5, lx0 + 13, ry + 32), fill=(*HOT_PINK, 255))
                 d = ImageDraw.Draw(canvas)
                 name_col = PURE_WHITE if is_sel else SILVER_ICE
                 score_col = ELECTRIC_CYAN if is_sel else SILVER_MID
@@ -791,7 +810,10 @@ class HDCompositor:
     # =========================================================================
     def render_veto_frame(self, payload: ScenePayload) -> Image.Image:
         """Render living pixel-sorted RGB-glitch wash + staggered cascading '07 NO MATCH alert."""
-        board = payload.board_image.convert("RGBA") if payload.board_image is not None else self._get_contest_board()
+        if payload.board_image is not None:
+            board = payload.board_image if payload.board_image.mode == "RGBA" else payload.board_image.convert("RGBA")
+        else:
+            board = self._get_contest_board()
         canvas = self._render_live_veto_bg(board, payload.phase)
         cands = payload.candidates
         p = clamp01(payload.progress)
@@ -891,20 +913,27 @@ class HDCompositor:
             cy1 = cy0 + card_h
 
             bx_c, by_c, bw_c, bh_c = c.context_box_xywh
-            crop = board.crop((max(0, bx_c), max(0, by_c), min(board.width, bx_c + bw_c), min(board.height, by_c + bh_c)))
-            crop = ImageEnhance.Color(crop.convert("RGB")).enhance(0.82).convert("RGBA")
-            crop = crop.resize((card_w - 2, thumb_h), Image.Resampling.LANCZOS)
+            v_key = (id(board), bx_c, by_c, bw_c, bh_c, card_w - 2, thumb_h)
+            crop_base = self._veto_crop_cache.get(v_key)
+            if crop_base is None:
+                raw_v = board.crop((max(0, bx_c), max(0, by_c), min(board.width, bx_c + bw_c), min(board.height, by_c + bh_c)))
+                crop_base = ImageEnhance.Color(raw_v.convert("RGB")).enhance(0.82).convert("RGBA")
+                crop_base = crop_base.resize((card_w - 2, thumb_h), Image.Resampling.BILINEAR)
+                if len(self._veto_crop_cache) > 16:
+                    self._veto_crop_cache.clear()
+                self._veto_crop_cache[v_key] = crop_base
+            crop = crop_base
             # Staggered 1px ordered Bayer dissolve materializing each decoy thumbnail!
             card_rev = ease_expo_out(clamp01((p - (0.18 + idx * 0.12)) / 0.34))
             if card_rev < 0.99:
                 yy_c = np.linspace(0.0, 1.0, thumb_h, dtype=np.float32)[:, None]
                 af_c = np.clip((card_rev * 1.2 - yy_c) * 3.5, 0.0, 1.0)
                 af_c = np.broadcast_to(af_c, (thumb_h, card_w - 2))
-                crop = apply_bayer_dissolve(crop, Image.new("RGBA", (card_w - 2, thumb_h), (*OBSIDIAN, 255)), af_c)
+                crop = apply_bayer_dissolve(crop_base, Image.new("RGBA", (card_w - 2, thumb_h), (*OBSIDIAN, 255)), af_c)
 
             d = ImageDraw.Draw(canvas)
             d.rectangle((cx0, cy0, cx1, cy1), fill=(9, 10, 16, 250), outline=(*SILVER_MUTED, 150), width=1)
-            canvas.alpha_composite(crop, (cx0 + 1, cy0 + 1))
+            canvas.paste(crop, (cx0 + 1, cy0 + 1))
 
             # Center cyan crosshair framing the decoy emblem inside the zoomed thumbnail
             tcx, tcy = cx0 + card_w // 2, cy0 + thumb_h // 2
