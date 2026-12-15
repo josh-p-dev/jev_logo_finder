@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 
@@ -369,13 +370,17 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
     return result
 
 
-def find(board, reference, key=None, *, mode="hybrid", screen=4, quarter_turns=False):
+def validate_options(mode, screen, quarter_turns, *, offline):
     if mode not in ("hybrid", "auto", "pure") or not 4 <= screen <= 16:
         raise ValueError("Choose hybrid, pure or auto with screen size 4 through 16")
-    if not key and (mode != "hybrid" or screen != 4):
+    if offline and (mode != "hybrid" or screen != 4):
         raise ValueError("Offline mode supports only the default local shortlist")
     if mode == "pure" and (screen != 4 or quarter_turns):
         raise ValueError("Pure mode has no local screen or template rotation")
+
+
+def find(board, reference, key=None, *, mode="hybrid", screen=4, quarter_turns=False):
+    validate_options(mode, screen, quarter_turns, offline=not key)
     start = perf_counter()
     client = Jev(key) if key else None
     if mode == "pure":
@@ -423,9 +428,25 @@ def read_key(path):
     return value
 
 
-def save_result(out, board, result):
+def save_result(out, board, result, *, html=None):
     out.mkdir(parents=True, exist_ok=True)
     report = out / "result.json"
+    replay = out / "replay.html"
+    if html is not None:
+        payload = html.encode("utf-8")
+        replay.write_bytes(payload)
+        result = {**result, "replay_sha256": sha256(payload).hexdigest()}
+    elif report.is_file() and replay.is_file():
+        # Preserve unrelated or hand-edited files when reusing the directory.
+        try:
+            previous = json.loads(report.read_bytes())
+        except (ValueError, UnicodeError):
+            previous = {}
+        if (
+            isinstance(previous, dict)
+            and previous.get("replay_sha256") == sha256(replay.read_bytes()).hexdigest()
+        ):
+            replay.unlink()
     if not result["box_xywh"] and report.exists():
         # Don't leave the previous hit next to an abstention on a repeated run.
         for name in ("marked.jpg", "crop.png"):
@@ -481,9 +502,15 @@ def main():
         "--offline", action="store_true", help="Return only the top local proposal"
     )
     parser.add_argument("--out", type=Path, default=Path("results"))
+    parser.add_argument(
+        "--replay", action="store_true", help="Also write a self-contained replay.html"
+    )
     parser.add_argument("--key-file", type=Path, default=Path("typesafeAPI_key.txt"))
     args = parser.parse_args()
     try:
+        validate_options(
+            args.mode, args.screen, args.quarter_turns, offline=args.offline
+        )
         key = None if args.offline else read_key(args.key_file)
         board = read_image(args.board)
         result = find(
@@ -494,7 +521,12 @@ def main():
             mode=args.mode,
             screen=args.screen,
         )
-        save_result(args.out, board, result)
+        html = None
+        if args.replay:
+            from replay import render
+
+            html = render(args.board, args.reference, result)
+        save_result(args.out, board, result, html=html)
         print(
             json.dumps(
                 {

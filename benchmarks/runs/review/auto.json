@@ -1,0 +1,279 @@
+{
+  "count": 16,
+  "correct": 15,
+  "hits": 12,
+  "misses": 0,
+  "wrong_locations": 0,
+  "false_alarms": 1,
+  "correct_rejections": 3,
+  "abstentions": 3,
+  "p50_ms": 887.55,
+  "p95_ms": 1326.12,
+  "requests": 38,
+  "upload_bytes": 2837520,
+  "input_tokens": 74950,
+  "rows": [
+    {
+      "index": 0,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        364,
+        247,
+        20,
+        29
+      ],
+      "search_ms": 704.4,
+      "requests": 5,
+      "retries": 0,
+      "upload_bytes": 274730,
+      "input_tokens": 9105,
+      "waves": 2
+    },
+    {
+      "index": 1,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        478,
+        324,
+        25,
+        36
+      ],
+      "search_ms": 189.7,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 35105,
+      "input_tokens": 955,
+      "waves": 1
+    },
+    {
+      "index": 2,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        54,
+        17,
+        27,
+        39
+      ],
+      "search_ms": 912.8,
+      "requests": 2,
+      "retries": 0,
+      "upload_bytes": 153521,
+      "input_tokens": 4340,
+      "waves": 2
+    },
+    {
+      "index": 3,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        339,
+        133,
+        24,
+        29
+      ],
+      "search_ms": 731.4,
+      "requests": 5,
+      "retries": 0,
+      "upload_bytes": 292478,
+      "input_tokens": 9105,
+      "waves": 2
+    },
+    {
+      "index": 4,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        43,
+        21,
+        54,
+        52
+      ],
+      "search_ms": 180.2,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 44677,
+      "input_tokens": 955,
+      "waves": 1
+    },
+    {
+      "index": 5,
+      "outcome": "correct_rejection",
+      "iou": null,
+      "box_xywh": null,
+      "search_ms": 1114.7,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 194963,
+      "input_tokens": 3385,
+      "waves": 1
+    },
+    {
+      "index": 6,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        77,
+        165,
+        37,
+        42
+      ],
+      "search_ms": 1320.2,
+      "requests": 5,
+      "retries": 0,
+      "upload_bytes": 302808,
+      "input_tokens": 9105,
+      "waves": 2
+    },
+    {
+      "index": 7,
+      "outcome": "correct_rejection",
+      "iou": null,
+      "box_xywh": null,
+      "search_ms": 323.8,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 96439,
+      "input_tokens": 3385,
+      "waves": 1
+    },
+    {
+      "index": 8,
+      "outcome": "false_alarm",
+      "iou": null,
+      "box_xywh": [
+        432,
+        86,
+        20,
+        23
+      ],
+      "search_ms": 1147.6,
+      "requests": 5,
+      "retries": 0,
+      "upload_bytes": 426674,
+      "input_tokens": 9105,
+      "waves": 2
+    },
+    {
+      "index": 9,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        55,
+        248,
+        34,
+        49
+      ],
+      "search_ms": 1138.6,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 186020,
+      "input_tokens": 3385,
+      "waves": 1
+    },
+    {
+      "index": 10,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        124,
+        96,
+        50,
+        55
+      ],
+      "search_ms": 211.2,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 48781,
+      "input_tokens": 955,
+      "waves": 1
+    },
+    {
+      "index": 11,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        37,
+        95,
+        26,
+        39
+      ],
+      "search_ms": 1343.9,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 145713,
+      "input_tokens": 3385,
+      "waves": 1
+    },
+    {
+      "index": 12,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        462,
+        9,
+        28,
+        45
+      ],
+      "search_ms": 887.9,
+      "requests": 2,
+      "retries": 0,
+      "upload_bytes": 57685,
+      "input_tokens": 4340,
+      "waves": 2
+    },
+    {
+      "index": 13,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        498,
+        176,
+        38,
+        54
+      ],
+      "search_ms": 191.1,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 45748,
+      "input_tokens": 955,
+      "waves": 1
+    },
+    {
+      "index": 14,
+      "outcome": "hit",
+      "iou": 1.0,
+      "box_xywh": [
+        426,
+        19,
+        21,
+        24
+      ],
+      "search_ms": 887.2,
+      "requests": 5,
+      "retries": 0,
+      "upload_bytes": 415111,
+      "input_tokens": 9105,
+      "waves": 2
+    },
+    {
+      "index": 15,
+      "outcome": "correct_rejection",
+      "iou": null,
+      "box_xywh": null,
+      "search_ms": 904.3,
+      "requests": 1,
+      "retries": 0,
+      "upload_bytes": 117067,
+      "input_tokens": 3385,
+      "waves": 1
+    }
+  ],
+  "mode": "auto",
+  "screen": 4,
+  "quarter_turns": false,
+  "live": true,
+  "manifest_sha256": "73a593d8d3e13b24c7347b5c65b8ed725dd34274515ad7b7c534d83b5bae4920"
+}
