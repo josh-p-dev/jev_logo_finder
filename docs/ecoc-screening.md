@@ -1,0 +1,58 @@
+# Self-Correcting Projective-Plane Screening, 4-Level `score` Gate & E-Value Abstention
+
+[`ecoc.py`](../ecoc.py) provides standalone, offline-tested building blocks for `#8` without altering the default `finder.py` fast path.
+
+```mermaid
+flowchart LR
+  C["Candidate tiles (280x280)"] --> P["Cyclic PG(2,2) / PG(2,3) pools"]
+  P --> W{"Shared-State Packing Law"}
+  W -- "Q = 1 (noul only)" --> S["1 call: ref in state, pools in instructions"]
+  W -- "Q >= 2 (box+choice+noul+score)" --> M["T concurrent calls: state={ref, pool_t}"]
+  S --> D["Soft Noisy-OR + companion-noul-gated choice LBF"]
+  M --> D
+  M --> G["4-level score MAD confidence & p2+p3 gate"]
+  D --> E["Vovk-Wang e-value average & Ramdas supermartingale"]
+  G --> E
+  E --> O["found / multi_found / absent"]
+```
+
+## 1. Shared-State Packing Law (`jev-1.14.0`)
+
+Every image referenced inside `instructions` or `criteria` expands another full copy into billed input tokens and the `32 MiB` expanded request limit ([`docs/jev/images-and-box.md`](jev/images-and-box.md)), whereas an image in `state` is encoded once across all questions in that request.
+
+For $T$ pool images (cost $V_p$ visual tokens each) compared against one reference ($V_{\text{ref}} = 256$ tok at `280x280`) with $Q$ questions per image, concurrent `state`-shared calls strictly beat single-call `instructions` packing whenever:
+
+$$(T - 1)\,V_{\text{ref}} < T(Q - 1)\,V_p$$
+
+- **$Q = 1$ (`noul_only`):** 1 single call (`PG(2,2)` = `5,632` visual tokens; `PG(2,3)` = `13,568` visual tokens).
+- **$Q \ge 2$ (`core` / `full`):** $T$ concurrent calls (`PG(2,2)` = `7,168` visual tokens; `PG(2,3)` = `16,640` visual tokens), saving >2× visual tokens and unlocking the 4-level `score` rubric at **0 extra visual tokens** and free output tokens.
+
+## 2. Cyclic Projective-Plane Screening (`PG(2,2)` & `PG(2,3)`)
+
+| Design | Difference Set | Items / Pools | Pool Size & Geometry | Weight / Overlap | Slot Balance | $d_{\min}$ / $d_0$ | Single-Target Errs | `pair_min_d` | Dual-Target Errs |
+|---|---|---:|---|---|---|---:|---:|---:|---:|
+| `PG(2,2)` Fano-7 | `{0, 1, 3} mod 7` | 7 / 7 | 3 (`840x280` strip) | `w=3`, `lambda=1` | 100% cyclic Youden | `4` / `3` | 1 | `2` | 0 (exact 0-err) |
+| `PG(2,3)` Singer-13 | `{0, 1, 3, 9} mod 13` | 13 / 13 | 4 (`560x560` 2×2) | `w=4`, `lambda=1` | 100% cyclic Youden | `6` / `4` | 2 | `4` | 1 |
+
+`decode_ecoc()` combines Noisy-OR pool `noul` log-likelihood with an unbiased uniform-null `choice` log-Bayes-factor (`log(m * q)`), **strictly gated by companion `noul > presence_threshold` and `min_positive_pools >= 2`** so forced `choice` on negative pools can never manufacture a false positive.
+
+## 3. 4-Level Ordered `score` Rubric & MAD Confidence Gate
+
+`build_score_question()` emits an OpenAPI-verified 4-level `score` question (`0` unrelated, `1` similar outline / wrong topology, `2` exact match with blur/JPEG/occlusion, `3` crisp exact match). `evaluate_score_gate()` gates on official Jev MAD confidence $\max(0, 1 - \sum_i p_i |i - m|)$ and match tail $p_2 + p_3$:
+
+- Crisp match `(0.00, 0.02, 0.10, 0.88)` → `score=2.86`, `MAD=0.86`, `p2+p3=0.98` → `accept`
+- 15%-occluded match `(0.02, 0.08, 0.72, 0.18)` → `score=2.06`, `MAD=0.70`, `p2+p3=0.90` → `accept`
+- Topological near-miss `(0.15, 0.75, 0.08, 0.02)` → `score=0.97`, `MAD=0.73`, `p2+p3=0.10` → `reject`
+- Bimodal impostor `(0.45, 0.05, 0.05, 0.45)` → `score=1.50`, `MAD=0.00`, `p2+p3=0.50` → `escalate` (bimodal veto)
+
+## 4. Dependence-Safe E-Value Abstention
+
+- Conformal calibration `conformal_e_value()` computes $u(s) = (1 + \#\{s_j \ge s\}) / (M + 1)$ and $E(s) = 1 / (2\sqrt{u(s)})$ with $\mathbb{E}_{H_0}[E] \le 1$; when no held-out absent calibration scores exist, `rlcd_e_value()` explicitly marks `parametric_fallback=True`.
+- `vovk_wang_average()` averages within-wave e-values (valid under 100% vote correlation such as [`example/absent.json`](../example/absent.json)).
+- `TestSupermartingale` tracks Ramdas's product wealth $M_t$ when waves are conditionally calibrated and otherwise conservatively gates on the dependence-free cross-scale average.
+
+## Honest Limits
+
+- Projective-plane pools are for full-resolution cropped candidates (`>= 280x280` per slot); shrinking whole boards into pool grids violates the Human Test.
+- Full `Q=4` concurrent screening spends more input tokens than a clear-pair shortcut on clean boards and is intended for ambiguous shortlists or dedicated screening.
+- Conditional multi-wave supermartingale validity requires stage-conditional negative calibration; unconditional runs expose `calibration_basis="unconditional_cross_scale_average"` and gate on the cross-scale average.

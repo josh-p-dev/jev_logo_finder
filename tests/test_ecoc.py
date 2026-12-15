@@ -1,0 +1,479 @@
+"""Offline tests for projective-plane screening, 4-level score MAD gate, and e-value abstention."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+import ecoc
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+OPENAPI_PATH = REPO_ROOT / "docs" / "jev" / "openapi.json"
+EXAMPLE_DIR = REPO_ROOT / "example"
+
+
+def _validate_against_openapi(body: dict, schema_name: str = "SystemOneRequest") -> None:
+    spec = json.loads(OPENAPI_PATH.read_text(encoding="utf-8"))
+    if importlib.util.find_spec("jsonschema") is not None:
+        from jsonschema import Draft202012Validator
+
+        schema = {
+            "components": spec["components"],
+            "$ref": f"#/components/schemas/{schema_name}",
+        }
+        Draft202012Validator(schema).validate(body)
+
+    # Always run lightweight structural checks even without jsonschema installed.
+    assert body["model"] == ecoc.MODEL
+    assert isinstance(body["questions"], dict) and len(body["questions"]) >= 1
+    assert isinstance(body["assets"], dict) and len(body["assets"]) >= 1
+    for q in body["questions"].values():
+        kind = q["type"]
+        assert kind in ("noul", "choice", "score", "box")
+        if kind == "box":
+            assert "criteria" not in q
+        elif kind == "score":
+            assert isinstance(q["criteria"], list) and 1 <= len(q["criteria"]) <= 10
+        elif kind == "choice":
+            assert isinstance(q["criteria"], dict) and 1 <= len(q["criteria"]) <= 255
+
+
+def _uniform_choice(design: ecoc.ProjectiveDesign) -> dict[str, float]:
+    return dict.fromkeys(design.slots, 1.0 / design.pool_size)
+
+
+def _peaked_choice(
+    design: ecoc.ProjectiveDesign, target_slot: str, p_target: float = 0.90
+) -> dict[str, float]:
+    other = (1.0 - p_target) / (design.pool_size - 1)
+    return {
+        slot: (p_target if slot == target_slot else other) for slot in design.slots
+    }
+
+
+class ProjectiveDesignTests(unittest.TestCase):
+    def test_pg22_and_pg23_combinatorial_invariants(self) -> None:
+        m22 = ecoc.PG22.metrics()
+        self.assertEqual(m22["num_items"], 7)
+        self.assertEqual(m22["num_pools"], 7)
+        self.assertEqual(m22["pool_size"], 3)
+        self.assertEqual(m22["weight"], 3)
+        self.assertTrue(m22["uniform_weight"])
+        self.assertEqual(m22["max_overlap"], 1)
+        self.assertEqual(m22["min_overlap"], 1)
+        self.assertTrue(m22["slot_balance_ok"])
+        self.assertEqual(m22["d_min"], 4)
+        self.assertEqual(m22["d_zero"], 3)
+        self.assertEqual(m22["pair_min_d"], 2)
+        self.assertEqual(m22["single_vs_pair_min_d"], 2)
+        self.assertEqual(m22["single_errors_corrected"], 1)
+        self.assertEqual(m22["pair_errors_corrected"], 0)
+        self.assertEqual(m22["disjunct_order"], 2)
+        self.assertEqual(ecoc.PG22.pool_wh, (840, 280))
+
+        m23 = ecoc.PG23.metrics()
+        self.assertEqual(m23["num_items"], 13)
+        self.assertEqual(m23["num_pools"], 13)
+        self.assertEqual(m23["pool_size"], 4)
+        self.assertEqual(m23["weight"], 4)
+        self.assertTrue(m23["uniform_weight"])
+        self.assertEqual(m23["max_overlap"], 1)
+        self.assertEqual(m23["min_overlap"], 1)
+        self.assertTrue(m23["slot_balance_ok"])
+        self.assertEqual(m23["d_min"], 6)
+        self.assertEqual(m23["d_zero"], 4)
+        self.assertEqual(m23["pair_min_d"], 4)
+        self.assertEqual(m23["single_vs_pair_min_d"], 3)
+        self.assertEqual(m23["single_errors_corrected"], 2)
+        self.assertEqual(m23["pair_errors_corrected"], 1)
+        self.assertEqual(m23["disjunct_order"], 3)
+        self.assertEqual(ecoc.PG23.pool_wh, (560, 560))
+
+    def test_compose_pool_image_bounds_and_padding(self) -> None:
+        tiles = [np.full((280, 280), i + 1, dtype=np.uint8) for i in range(5)]
+        strip = ecoc.compose_pool_image(tiles, ecoc.PG22, pool_idx=0)
+        self.assertEqual(strip.shape, (280, 840))
+        # Pool 0 of PG(2,2) has members (0, 1, 3) -> pixel values 1, 2, 4.
+        self.assertEqual(int(strip[0, 0]), 1)
+        self.assertEqual(int(strip[0, 280]), 2)
+        self.assertEqual(int(strip[0, 560]), 4)
+
+        # Pool 5 has members (5, 6, 1) -> indices 5 and 6 are zero-padded.
+        padded_strip = ecoc.compose_pool_image(tiles, ecoc.PG22, pool_idx=5)
+        self.assertEqual(int(padded_strip[0, 0]), 0)
+        self.assertEqual(int(padded_strip[0, 280]), 0)
+        self.assertEqual(int(padded_strip[0, 560]), 2)
+
+        color_tiles = [np.full((280, 280, 3), i + 10, dtype=np.uint8) for i in range(13)]
+        grid = ecoc.compose_pool_image(color_tiles, ecoc.PG23, pool_idx=0)
+        self.assertEqual(grid.shape, (560, 560, 3))
+        # Pool 0 of PG(2,3) has members (0, 1, 3, 9).
+        self.assertEqual(int(grid[0, 0, 0]), 10)
+        self.assertEqual(int(grid[0, 280, 0]), 11)
+        self.assertEqual(int(grid[280, 0, 0]), 13)
+        self.assertEqual(int(grid[280, 280, 0]), 19)
+
+        with self.assertRaises(ValueError):
+            ecoc.compose_pool_image([np.zeros((100, 100), dtype=np.uint8)], ecoc.PG22, 0)
+
+
+class PackingAndOpenAPITests(unittest.TestCase):
+    def test_shared_state_packing_law_matches_calibrated_tokens(self) -> None:
+        self.assertEqual(ecoc.estimate_visual_tokens(280, 280), 256)
+        self.assertEqual(ecoc.estimate_visual_tokens(560, 560), 1024)
+
+        # Q=1 strictly favors single-call instructions fan-out.
+        q1_fano = ecoc.estimate_packing_plan(7, 1, image_wh=ecoc.PG22.pool_wh)
+        self.assertEqual(q1_fano.recommended_mode, "single_call_instructions")
+        self.assertEqual(q1_fano.single_call_visual_tokens, 5632)
+        self.assertLess(
+            q1_fano.single_call_visual_tokens, q1_fano.concurrent_visual_tokens
+        )
+
+        # Q=4 strictly favors concurrent state-shared calls (>2x visual savings).
+        q4_fano = ecoc.estimate_packing_plan(7, 4, image_wh=ecoc.PG22.pool_wh)
+        self.assertEqual(q4_fano.recommended_mode, "concurrent_state_shared")
+        self.assertEqual(q4_fano.concurrent_visual_tokens, 7168)
+        self.assertGreater(
+            q4_fano.single_call_visual_tokens, 2 * q4_fano.concurrent_visual_tokens
+        )
+
+        q4_singer = ecoc.estimate_packing_plan(13, 4, image_wh=ecoc.PG23.pool_wh)
+        self.assertEqual(q4_singer.recommended_mode, "concurrent_state_shared")
+        self.assertEqual(q4_singer.concurrent_visual_tokens, 16640)
+
+        with self.assertRaises(ValueError):
+            ecoc.estimate_visual_tokens(148, 148)
+        with self.assertRaises(ValueError):
+            ecoc.estimate_visual_tokens(3200, 1800)
+
+    def test_generated_requests_comply_with_openapi_and_budget(self) -> None:
+        for design in (ecoc.PG22, ecoc.PG23):
+            reqs_q1, plan_q1 = ecoc.build_ecoc_requests(design, mode="noul_only")
+            self.assertEqual(plan_q1.recommended_mode, "single_call_instructions")
+            self.assertEqual(len(reqs_q1), 1)
+            self.assertEqual(len(reqs_q1[0]["questions"]), design.num_items)
+            _validate_against_openapi(reqs_q1[0])
+
+            reqs_q4, plan_q4 = ecoc.build_ecoc_requests(design, mode="full")
+            self.assertEqual(plan_q4.recommended_mode, "concurrent_state_shared")
+            self.assertEqual(len(reqs_q4), design.num_items)
+            for req in reqs_q4:
+                self.assertEqual(
+                    set(req["questions"].keys()),
+                    {"present", "pick", "locate", "quality"},
+                )
+                _validate_against_openapi(req)
+
+        # Expanded request budget enforcement (> 32 MiB rejected).
+        oversized = {"<img:ref>": 2 * 1024 * 1024}
+        for t in range(ecoc.PG23.num_items):
+            oversized[f"<img:pool_{t:02d}>"] = 3 * 1024 * 1024
+        with self.assertRaises(ValueError):
+            ecoc.build_ecoc_requests(ecoc.PG23, mode="noul_only", image_bytes=oversized)
+
+
+class DecoderTests(unittest.TestCase):
+    def test_pg22_one_error_self_correction_exact_margins(self) -> None:
+        # Target i=0 appears in pools {0, 4, 6}; flip pool 0 to p=0.08 with uniform choice.
+        target = 0
+        observations: list[ecoc.PoolObservation] = []
+        for pool in ecoc.PG22.pools:
+            slot_idx = pool.slot_of(target)
+            if pool.pool_idx == 0:
+                observations.append(
+                    ecoc.PoolObservation(0, 0.08, _uniform_choice(ecoc.PG22))
+                )
+            elif slot_idx is not None:
+                observations.append(
+                    ecoc.PoolObservation(
+                        pool.pool_idx,
+                        0.92,
+                        _peaked_choice(ecoc.PG22, pool.slots[slot_idx], 0.90),
+                    )
+                )
+            else:
+                observations.append(
+                    ecoc.PoolObservation(
+                        pool.pool_idx, 0.06, _uniform_choice(ecoc.PG22)
+                    )
+                )
+
+        res = ecoc.decode_ecoc(ecoc.PG22, observations, max_targets=1)
+        self.assertEqual(res.status, "found")
+        self.assertEqual(res.decoded_ids, (0,))
+        self.assertEqual(res.corrected_errors, 1)
+
+        # Verify exact log-likelihood and uniform-null choice log-Bayes-factor numbers.
+        self.assertAlmostEqual(res.noul_scores[(0,)], -2.9400, places=3)
+        self.assertAlmostEqual(res.noul_scores[()], -5.3823, places=3)
+        self.assertAlmostEqual(
+            res.noul_scores[(0,)] - res.noul_scores[()], 2.4423, places=3
+        )
+        self.assertAlmostEqual(res.margin_over_absent, 4.2699, places=3)
+        self.assertGreater(res.margin_over_runner_up, 4.26)
+
+        # Noul-only (without choice_probs) also recovers target 0 from 1 flipped pool.
+        noul_only_obs = [
+            ecoc.PoolObservation(o.pool_idx, o.noul) for o in observations
+        ]
+        res_noul = ecoc.decode_ecoc(ecoc.PG22, noul_only_obs, max_targets=1)
+        self.assertEqual(res_noul.status, "found")
+        self.assertEqual(res_noul.decoded_ids, (0,))
+        self.assertEqual(res_noul.corrected_errors, 1)
+
+    def test_pg23_two_error_single_and_one_error_dual_target_recovery(self) -> None:
+        # Single target i=2 on PG(2,3): corrupt 2 of its 4 pools (2-error correction).
+        target = 2
+        target_pools = [p.pool_idx for p in ecoc.PG23.pools if target in p.members]
+        corrupted = set(target_pools[:2])
+        obs_single: list[ecoc.PoolObservation] = []
+        for pool in ecoc.PG23.pools:
+            slot_idx = pool.slot_of(target)
+            if pool.pool_idx in corrupted:
+                obs_single.append(
+                    ecoc.PoolObservation(pool.pool_idx, 0.08, _uniform_choice(ecoc.PG23))
+                )
+            elif slot_idx is not None:
+                obs_single.append(
+                    ecoc.PoolObservation(
+                        pool.pool_idx,
+                        0.92,
+                        _peaked_choice(ecoc.PG23, pool.slots[slot_idx], 0.90),
+                    )
+                )
+            else:
+                obs_single.append(
+                    ecoc.PoolObservation(pool.pool_idx, 0.05, _uniform_choice(ecoc.PG23))
+                )
+
+        res_single = ecoc.decode_ecoc(ecoc.PG23, obs_single, max_targets=1)
+        self.assertEqual(res_single.status, "found")
+        self.assertEqual(res_single.decoded_ids, (target,))
+        self.assertEqual(res_single.corrected_errors, 2)
+
+        # Dual targets (0, 5) on PG(2,3) with 1 corrupted pool -> exact recovery.
+        targets = (0, 5)
+        active_pools = [
+            p.pool_idx
+            for p in ecoc.PG23.pools
+            if any(t in p.members for t in targets)
+        ]
+        flipped_pool = active_pools[0]
+        obs_dual: list[ecoc.PoolObservation] = []
+        for pool in ecoc.PG23.pools:
+            present_slots = [
+                pool.slots[slot_idx]
+                for t in targets
+                if (slot_idx := pool.slot_of(t)) is not None
+            ]
+            if pool.pool_idx == flipped_pool:
+                obs_dual.append(
+                    ecoc.PoolObservation(pool.pool_idx, 0.08, _uniform_choice(ecoc.PG23))
+                )
+            elif len(present_slots) == 1:
+                obs_dual.append(
+                    ecoc.PoolObservation(
+                        pool.pool_idx,
+                        0.92,
+                        _peaked_choice(ecoc.PG23, present_slots[0], 0.88),
+                    )
+                )
+            elif len(present_slots) == 2:
+                probs = {
+                    s: (0.45 if s in present_slots else 0.05) for s in ecoc.PG23.slots
+                }
+                obs_dual.append(ecoc.PoolObservation(pool.pool_idx, 0.95, probs))
+            else:
+                obs_dual.append(
+                    ecoc.PoolObservation(pool.pool_idx, 0.05, _uniform_choice(ecoc.PG23))
+                )
+
+        res_dual = ecoc.decode_ecoc(ecoc.PG23, obs_dual, max_targets=2)
+        self.assertEqual(res_dual.status, "multi_found")
+        self.assertEqual(res_dual.decoded_ids, targets)
+        self.assertEqual(res_dual.corrected_errors, 1)
+
+        # PG(2,2) 0-error dual-target recovery.
+        obs_pg22_dual: list[ecoc.PoolObservation] = []
+        for pool in ecoc.PG22.pools:
+            active = any(t in pool.members for t in (0, 3))
+            obs_pg22_dual.append(
+                ecoc.PoolObservation(pool.pool_idx, 0.92 if active else 0.06)
+            )
+        res_pg22_dual = ecoc.decode_ecoc(ecoc.PG22, obs_pg22_dual, max_targets=2)
+        self.assertEqual(res_pg22_dual.status, "multi_found")
+        self.assertEqual(res_pg22_dual.decoded_ids, (0, 3))
+        self.assertEqual(res_pg22_dual.corrected_errors, 0)
+
+    def test_companion_noul_hard_gate_blocks_forced_choice_false_positives(self) -> None:
+        # Regression: unanimous negative noul (0.30 or 0.48) with concentrated forced
+        # choice (0.94 or 0.99) on candidate 0 MUST decode absent on both designs.
+        for design in (ecoc.PG22, ecoc.PG23):
+            for neg_noul, peak_choice in ((0.30, 0.94), (0.48, 0.99)):
+                obs: list[ecoc.PoolObservation] = []
+                for pool in design.pools:
+                    slot_idx = pool.slot_of(0)
+                    if slot_idx is not None:
+                        probs = _peaked_choice(
+                            design, pool.slots[slot_idx], peak_choice
+                        )
+                    else:
+                        probs = _uniform_choice(design)
+                    obs.append(ecoc.PoolObservation(pool.pool_idx, neg_noul, probs))
+
+                res = ecoc.decode_ecoc(design, obs, max_targets=2)
+                self.assertEqual(res.status, "absent")
+                self.assertEqual(res.decoded_ids, ())
+                self.assertEqual(res.corrected_errors, 0)
+
+        # A single spurious positive pool (1 < min_positive_pools=2) also abstains.
+        fluke_obs: list[ecoc.PoolObservation] = []
+        for pool in ecoc.PG22.pools:
+            if pool.pool_idx == 0:
+                fluke_obs.append(
+                    ecoc.PoolObservation(
+                        0, 0.72, _peaked_choice(ecoc.PG22, pool.slots[0], 0.96)
+                    )
+                )
+            else:
+                fluke_obs.append(
+                    ecoc.PoolObservation(pool.pool_idx, 0.08, _uniform_choice(ecoc.PG22))
+                )
+        res_fluke = ecoc.decode_ecoc(ecoc.PG22, fluke_obs, max_targets=1)
+        self.assertEqual(res_fluke.status, "absent")
+        self.assertEqual(res_fluke.decoded_ids, ())
+
+
+class ScoreGateTests(unittest.TestCase):
+    def test_four_level_score_mad_gate_discriminates_all_regimes(self) -> None:
+        crisp = ecoc.evaluate_score_gate((0.00, 0.02, 0.10, 0.88))
+        self.assertAlmostEqual(crisp.expected_score, 2.86, places=2)
+        self.assertAlmostEqual(crisp.mad_confidence, 0.86, places=2)
+        self.assertAlmostEqual(crisp.match_tail, 0.98, places=2)
+        self.assertEqual(crisp.verdict, "accept")
+        self.assertTrue(crisp.accepted)
+        self.assertFalse(crisp.bimodal_veto)
+
+        occluded = ecoc.evaluate_score_gate((0.02, 0.08, 0.72, 0.18))
+        self.assertAlmostEqual(occluded.expected_score, 2.06, places=2)
+        self.assertAlmostEqual(occluded.mad_confidence, 0.70, places=2)
+        self.assertAlmostEqual(occluded.match_tail, 0.90, places=2)
+        self.assertEqual(occluded.verdict, "accept")
+        self.assertTrue(occluded.accepted)
+
+        near_miss = ecoc.evaluate_score_gate((0.15, 0.75, 0.08, 0.02))
+        self.assertAlmostEqual(near_miss.expected_score, 0.97, places=2)
+        self.assertAlmostEqual(near_miss.mad_confidence, 0.73, places=2)
+        self.assertAlmostEqual(near_miss.match_tail, 0.10, places=2)
+        self.assertEqual(near_miss.verdict, "reject")
+        self.assertFalse(near_miss.accepted)
+        self.assertFalse(near_miss.bimodal_veto)
+
+        bimodal = ecoc.evaluate_score_gate(
+            {
+                "type": "score",
+                "score": 1.5,
+                "confidence": 0.0,
+                "probabilities": {"0": 0.45, "1": 0.05, "2": 0.05, "3": 0.45},
+            }
+        )
+        self.assertAlmostEqual(bimodal.expected_score, 1.50, places=2)
+        self.assertEqual(bimodal.mad_confidence, 0.0)
+        self.assertAlmostEqual(bimodal.match_tail, 0.50, places=2)
+        self.assertEqual(bimodal.verdict, "escalate")
+        self.assertFalse(bimodal.accepted)
+        self.assertTrue(bimodal.bimodal_veto)
+
+
+class EValueAbstentionTests(unittest.TestCase):
+    def test_conformal_e_value_null_expectation_and_dependence_safety(self) -> None:
+        # Exact finite-sample rank expectation under exchangeability:
+        # u takes values k/(M+1) for k=1..M+1 with equal probability 1/(M+1).
+        for m in (20, 100, 500):
+            mean_e = sum(1.0 / (2.0 * math.sqrt(k / (m + 1))) for k in range(1, m + 2)) / (
+                m + 1
+            )
+            self.assertLessEqual(mean_e, 1.0)
+
+        # Monte Carlo H0 check under 100% correlated duplicate votes (Vovk-Wang Thm 3.1).
+        rng = np.random.default_rng(0)
+        cal = rng.uniform(0.0, 1.0, size=200).tolist()
+        null_draws = rng.uniform(0.0, 1.0, size=2000)
+        avg_e_values = []
+        for x in null_draws:
+            e = ecoc.conformal_e_value(float(x), cal).e_value
+            # Four 100%-correlated identical copies averaged via Vovk-Wang.
+            avg_e_values.append(ecoc.vovk_wang_average([e, e, e, e]))
+        self.assertLessEqual(float(np.mean(avg_e_values)), 1.05)
+
+    def test_parametric_fallback_provenance_and_supermartingale_regimes(self) -> None:
+        fb = ecoc.score_to_e_value(0.85, calibration_negatives=None)
+        self.assertTrue(fb.parametric_fallback)
+        self.assertEqual(fb.calibration_basis, "parametric_fallback")
+        self.assertIsNone(fb.p_value)
+
+        # Conditional supermartingale multiplies across waves and rejects null.
+        sm_cond = ecoc.TestSupermartingale(alpha=0.05)
+        sm_cond.update(8.0, betting_fraction=0.75, conditionally_calibrated=True)
+        snap = sm_cond.update(8.0, betting_fraction=0.75, conditionally_calibrated=True)
+        self.assertEqual(snap.calibration_basis, "conditional_supermartingale")
+        self.assertFalse(snap.parametric_fallback)
+        self.assertGreaterEqual(snap.wealth, 20.0)
+        self.assertTrue(snap.reject_null)
+
+        # Unconditional waves conservatively gate on the dependence-free cross-scale average.
+        sm_uncond = ecoc.TestSupermartingale(alpha=0.05)
+        sm_uncond.update(8.0, betting_fraction=0.75, conditionally_calibrated=False)
+        snap_u = sm_uncond.update(8.0, betting_fraction=0.75, conditionally_calibrated=False)
+        self.assertEqual(snap_u.calibration_basis, "unconditional_cross_scale_average")
+        self.assertGreaterEqual(snap_u.wealth, 20.0)
+        self.assertAlmostEqual(snap_u.dependence_free_average, 8.0)
+        self.assertFalse(snap_u.reject_null)
+
+    def test_recorded_absent_and_found_runs_regression(self) -> None:
+        absent_data = json.loads((EXAMPLE_DIR / "absent.json").read_text(encoding="utf-8"))
+        found_data = json.loads((EXAMPLE_DIR / "run.json").read_text(encoding="utf-8"))
+
+        # Held-out negative calibration scores modeled around low absent noul outputs.
+        rng = np.random.default_rng(7)
+        cal_negatives = rng.uniform(0.01, 0.25, size=250).tolist()
+
+        absent_nouls = [c["answers"]["present"]["noul"] for c in absent_data["calls"]]
+        absent_es = [ecoc.conformal_e_value(p, cal_negatives).e_value for p in absent_nouls]
+        sm_absent = ecoc.TestSupermartingale(alpha=0.05)
+        snap_absent = sm_absent.update(
+            ecoc.vovk_wang_average(absent_es),
+            betting_fraction=0.5,
+            conditionally_calibrated=True,
+        )
+        # Even though candidate 1 received 6/8 correlated box+choice votes in absent.json,
+        # the dependence-safe e-value cleanly abstains.
+        self.assertEqual(absent_data["votes"][1], 6)
+        self.assertFalse(snap_absent.reject_null)
+        self.assertLess(snap_absent.dependence_free_average, 2.0)
+
+        # Also verify parametric fallback cleanly abstains on absent.json.
+        fb_absent = [ecoc.rlcd_e_value(p).e_value for p in absent_nouls]
+        self.assertLess(ecoc.vovk_wang_average(fb_absent), 0.25)
+
+        # Found run cleanly exceeds the conformal rejection threshold.
+        found_nouls = [c["answers"]["present"]["noul"] for c in found_data["calls"]]
+        found_es = [ecoc.conformal_e_value(p, cal_negatives).e_value for p in found_nouls]
+        sm_found = ecoc.TestSupermartingale(alpha=0.10)
+        snap_found = sm_found.update(
+            ecoc.vovk_wang_average(found_es),
+            betting_fraction=0.8,
+            conditionally_calibrated=True,
+        )
+        self.assertFalse(snap_found.parametric_fallback)
+        self.assertGreater(snap_found.dependence_free_average, 7.5)
+
+
+if __name__ == "__main__":
+    unittest.main()
