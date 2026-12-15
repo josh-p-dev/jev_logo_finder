@@ -66,6 +66,7 @@ include = [
   "/tui/**",
   "/assets/**",
   "/example/**",
+  "/blind_exam/*-summary.json",
 ]
 exclude = [
   "/**/__pycache__",
@@ -75,6 +76,7 @@ exclude = [
   "/.env*",
   "/typesafeAPI_key.txt",
   "/assets/contest_tweet.jpg",
+  "/assets/readme/**",
 ]
 
 [tool.hatch.build.targets.sdist]
@@ -83,6 +85,7 @@ include = [
   "/tui/**",
   "/assets/**",
   "/example/**",
+  "/blind_exam/*-summary.json",
   "/requirements.txt",
   "/README.md",
   "/pyproject.toml",
@@ -95,4 +98,5 @@ exclude = [
   "/.env*",
   "/typesafeAPI_key.txt",
   "/assets/contest_tweet.jpg",
+  "/assets/readme/**",
 ]
