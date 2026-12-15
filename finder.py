@@ -251,6 +251,12 @@ def proposals(board, ink, ref, candidates, limit, quarter_turns):
     return layers, items
 
 
+def separated(scores, index):
+    """A threshold crossing alone is unstable when two candidates nearly tie."""
+    second = max((p for i, p in enumerate(scores) if i != index), default=0)
+    return scores[index] > 0.5 and second <= 0.5 and scores[index] - second >= 0.25
+
+
 def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
     start = perf_counter()
     if adaptive:
@@ -316,11 +322,7 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
             if count >= screen and len(items) == screen:
                 result["decision"] = "no_screen_support"
             return result
-        if (
-            items[0].get("also_top_contour")
-            and scores[0] > 0.5
-            and all(p <= 0.5 for p in scores[1:])
-        ):
+        if items[0].get("also_top_contour") and separated(scores, 0):
             result.update(
                 status="found",
                 box_xywh=items[0]["box_xywh"],
@@ -349,8 +351,10 @@ def hybrid(board, reference, client, screen, quarter_turns, *, adaptive=False):
         checks = prior if prior is not None else verify_split(client, ref, tiles)
         result["waves"] += int(prior is None)
         result["individual_presence"] = checks
-        confirmed = [i for i, p in enumerate(checks) if p > 0.5 and tally[i]]
-        winner = confirmed[0] if len(confirmed) == 1 else None
+        strongest = int(np.argmax(checks))
+        winner = (
+            strongest if tally[strongest] and separated(checks, strongest) else None
+        )
     elif winner is not None and prior is not None and prior[winner] <= 0.25:
         result["decision"] = "conflicting_crop"
         winner = None

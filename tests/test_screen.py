@@ -120,6 +120,16 @@ class ScreenTests(unittest.TestCase):
         self.assertIsNone(result["box_xywh"])
         self.assertEqual(result["decision"], "no_screen_support")
 
+    def test_split_cannot_rescue_a_near_tie(self):
+        replies = [
+            {"box_vote": a, "choice_vote": b, "answers": {"present": {"noul": 0.9}}}
+            for a, b in [(0, 0), (0, 0), (0, 1), (1, 1)]
+        ]
+        with patch.object(finder, "judge", return_value=replies):
+            result = self.screen([0.55, 0.50] + [0.03] * 10)
+        self.assertIsNone(result["box_xywh"])
+        self.assertEqual(result["votes"], [5, 3, 0, 0])
+
     def test_auto_uses_pure_if_local_retrieval_is_empty(self):
         pure = {"status": "found", "mode": "pure", "box_xywh": self.target, "waves": 2}
         with patch.object(finder.pyramid, "search", return_value=pure) as fallback:
