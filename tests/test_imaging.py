@@ -7,12 +7,27 @@ from tempfile import TemporaryDirectory
 
 import cv2 as cv
 import numpy as np
+from PIL import Image
 
 import finder
 import replay
 
 
 class ImagingTests(unittest.TestCase):
+    def test_exif_rotation_precedes_compositing_and_replay(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "rotated.png"
+            for mode in ("RGB", "RGBA"):
+                image = Image.new(mode, (16, 8))
+                image.putpixel((0, 0), (255, 0, 0, 255)[: len(mode)])
+                exif = Image.Exif()
+                exif[274] = 6
+                image.save(path, exif=exif)
+                decoded = finder.read_image(path)
+                self.assertEqual(decoded.shape, (16, 8, 3))
+                self.assertEqual(decoded[0, -1].tolist(), [0, 0, 255])
+                self.assertEqual(replay.picture(path)[1], [8, 16])
+
     def test_solid_color_on_transparency_survives_search_and_replay(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "symbol.PNG"
