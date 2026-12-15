@@ -539,7 +539,7 @@ pre.cli {
           </div>
           <div class="pillar p-amber">
             <div class="pillar-k">3 · Abstention &amp; Honesty</div>
-            <p class="pillar-d"><code>exit 2</code> veto (<code>0.11</code>), mask <code>0.85→0.04</code>, frozen Round 2 <strong>47/48</strong> vs <code>48/48</code> geometry ablation.</p>
+            <p class="pillar-d"><code>exit 2</code> veto (<code>0.11</code>), mask <code>0.85→0.04</code>, 48 unseen boards <strong>47/48</strong> vs <code>48/48</code> geometry ablation.</p>
           </div>
         </div>
 
@@ -820,7 +820,7 @@ pre.cli {
         </table>
       </div>
       <p style="margin:10px 0 0; font-size:12px; color:var(--muted);">
-        <strong>Proposal provenance:</strong> Frozen <code>example/*.json</code> receipts record <code>1,486</code> proposals (<code>2,972</code> doubled); current <code>main</code> (<code>fast_cv.py</code>, <code>--offline</code>) yields <code>1,479</code> proposals with identical Top-1 <code>[1176, 599, 21, 30]</code> and Top-4 box parity.
+        <strong>Proposal count note:</strong> Recorded <code>example/*.json</code> receipts record <code>1,486</code> proposals (<code>2,972</code> doubled); current <code>main</code> (<code>fast_cv.py</code>, <code>--offline</code>) yields <code>1,479</code> proposals with identical Top-1 <code>[1176, 599, 21, 30]</code> and Top-4 box parity.
       </p>
     </div>
   </section>
@@ -847,14 +847,14 @@ pre.cli {
         <div class="box-note is-good">
           <h3>Round 2 Blind Exam — <code>+21</code> over wide (<code>47/48</code>) vs <code>48/48</code> Ablation</h3>
           <p>
-            On 48 unseen boards (144 queries, 144 calls, 487,440 tok, ~$0.02047) with the <strong>frozen Round 2 solver (<code>e34a049</code>)</strong>: Jev <code>--mode rank</code> top-3 + strokes cleared <strong>47/48</strong> (23/24 Orchard, 24/24 Radial, 95/96 hits, 48/48 reject) — <strong>+21</strong> over frozen wide (<strong>26/48</strong>) and ahead of local top-3 (<strong>31/48</strong>) with 0 regressions. Full-pool smallest stroke error cleared <strong>48/48</strong> (deliberate geometry-only ablation). In the 1 miss, the true crop (<code>1.4 px</code>, <code>0.941 IoU</code>) ranked <strong>#5</strong> (<code>0.14</code>) and abstained cleanly.
+            On 48 unseen boards (144 queries, 487,440 tok, ~$0.02047, scored on the <code>blind-exam-v2-rc1</code> snapshot): Jev <code>--mode rank</code> top-3 + strokes cleared <strong>47/48</strong> (23/24 Orchard, 24/24 Radial, 95/96 hits, 48/48 reject) — <strong>+21</strong> over wide NCC (<strong>26/48</strong>) and ahead of local top-3 (<strong>31/48</strong>) with 0 regressions. Full-pool smallest stroke error cleared <strong>48/48</strong> (deliberate geometry-only ablation). In the 1 miss, the true crop (<code>1.4 px</code>, <code>0.941 IoU</code>) ranked <strong>#5</strong> (<code>0.14</code>) and abstained cleanly.
           </p>
         </div>
       </div>
 
       <div class="cta-row">
-        <a class="btn-link rose" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the one miss · Rank-five.html (frozen Round 2 solver) ↗</a>
-        <a class="btn-link" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">Rescore all 144 Round 2 queries ZIP (frozen Round 2 solver) ↗</a>
+        <a class="btn-link rose" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss ↗</a>
+        <a class="btn-link" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP ↗</a>
         <a class="btn-link primary" href="./challenge.html">Inspect 48-Board Round 1 Offline (32/48) →</a>
         <a class="btn-link" href="./index.html">Open Interactive Showcase →</a>
       </div>
@@ -881,7 +881,7 @@ python finder.py pair.png assets/typesafeLogo.png --mode rank --where "only the 
       <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" target="_blank" rel="noopener noreferrer">35.5s MP4</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" target="_blank" rel="noopener noreferrer">Round 1 Release</a>
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1" target="_blank" rel="noopener noreferrer">Round 2 Kit (frozen Round 2 solver)</a>
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1" target="_blank" rel="noopener noreferrer">Round 2 Kit</a>
       <a href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
     </div>
   </footer>

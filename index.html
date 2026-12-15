@@ -1026,11 +1026,11 @@ code, .code-chip {
     <div class="hero-kicker-row">
       <div>
         <div class="hero-kicker-title">Why TypeSafe Jev (<span class="mono">jev-1.14.0</span>) Beats Pure OpenCV in 10 Seconds</div>
-        <div class="hero-kicker-sub">Route-labeled receipts: live <span class="mono">example/*.json</span>, Blind Round 2 (<span class="mono">e34a049</span>, 144 live reqs) &amp; Round 1 (<span class="mono">48e785b</span>), Letters <span class="mono">16/16</span>, Loops <span class="mono">12/12</span>, and offline dry-run math (<span class="mono">ecoc.py</span>).</div>
+        <div class="hero-kicker-sub">Route-labeled receipts: live <span class="mono">example/*.json</span>, 48 Unseen Boards (144 live queries) &amp; Round 1 offline baseline, Letters <span class="mono">16/16</span>, Loops <span class="mono">12/12</span>, and offline dry-run math (<span class="mono">ecoc.py</span>).</div>
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <span class="pill pill-emerald">[Recorded Live] jev-1.14.0</span>
-        <span class="pill pill-amber">[Frozen Round 2 e34a049] 47/48 Jev vs 26/48 Wide</span>
+        <span class="pill pill-amber">48 Unseen Boards · 47/48 Jev vs 26/48 Wide</span>
       </div>
     </div>
 
@@ -1059,7 +1059,7 @@ code, .code-chip {
 
         <div class="hero-cta-row">
           <a class="btn btn-sm btn-emerald" href="./challenge.html">Inspect Round 1 Offline (32/48) &rarr;</a>
-          <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the One Miss (frozen Round 2 solver)</a>
+          <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss</a>
         </div>
       </div>
 
@@ -1117,7 +1117,7 @@ code, .code-chip {
 
         <div class="hero-equation" style="border-color: rgba(245, 158, 11, 0.35);">
           <div style="font-size:11px; color:var(--text); margin-bottom:3px;">
-            <strong>Blind Round 2 (<span class="mono">e34a049</span>, frozen Round 2 solver · 48 boards / 144 queries):</strong>
+            <strong>48 Unseen Boards · 144 Queries (Jev 1.14.0):</strong>
           </div>
           <div class="mono" style="font-size:11px; color:var(--muted); line-height:1.45;">
             Wide: <strong style="color:var(--rose);">26/48</strong> &middot; Local top-3: <strong style="color:var(--amber);">31/48</strong> &middot; Jev top-3: <strong style="color:var(--emerald);">47/48</strong> (95/96 hits, 48/48 rej)
@@ -1128,9 +1128,9 @@ code, .code-chip {
         </div>
 
         <div class="hero-cta-row">
-          <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-Query ZIP (frozen Round 2 solver)</a>
+          <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP</a>
           <a class="btn btn-sm" href="./intent.html">Spatial --where Demo &rarr;</a>
-          <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Same-pixels (frozen Round 2 solver)</a>
+          <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Same-pixels replay</a>
         </div>
       </div>
     </div>
@@ -1355,7 +1355,7 @@ code, .code-chip {
         <div class="card-hd">
           <div>
             <h2 class="card-title">Audited Blind Exams &amp; Multi-Board Generalization Suites <span class="pill pill-emerald">[In-Repo Receipts &middot; benchmarks/runs/ &amp; blind_exam]</span></h2>
-            <p class="card-sub">Every number below comes directly from committed repository runs: Blind Round 2 (<span class="mono">e34a049</span>, 48 boards / 144 queries), Round 1 (<span class="mono">48e785b</span>, 48 boards / 0 Jev calls), Loops (<span class="mono">12</span> near-miss boards), and Letters (<span class="mono">16</span> touching-stroke boards).</p>
+            <p class="card-sub">Every number below comes directly from committed repository runs: Blind Round 2 (48 unseen boards / 144 queries), Round 1 (48 boards offline / 0 Jev calls), Loops (<span class="mono">12</span> near-miss boards), and Letters (<span class="mono">16</span> touching-stroke boards).</p>
           </div>
           <div class="seg" id="suites-metric-seg" role="group" aria-label="Chart Metric">
             <button data-smetric="accuracy" class="active-emerald">Accuracy (/Total)</button>
@@ -1394,14 +1394,14 @@ code, .code-chip {
             <span class="pill pill-emerald">144 LIVE JEV QUERIES</span>
           </div>
           <p style="margin:0 0 8px; font-size:12.5px; color:var(--text);">
-            Committed SHA-256 test before seeing boards (<span class="mono">e34a049</span>): Jev <span class="mono">--mode rank</span> cleared <strong>47/48</strong> boards (<span class="mono">23/24</span> Orchard, <span class="mono">24/24</span> Radial, <span class="mono">95/96</span> hits, <span class="mono">48/48</span> rej) vs <strong>26/48</strong> wide and <strong>31/48</strong> local top-3 (+21 boards, 0 regressions).
+            48 unseen boards · 144 live queries: Jev <span class="mono">--mode rank</span> cleared <strong>47/48</strong> boards (<span class="mono">23/24</span> Orchard, <span class="mono">24/24</span> Radial, <span class="mono">95/96</span> hits, <span class="mono">48/48</span> rej) vs <strong>26/48</strong> wide and <strong>31/48</strong> local top-3 (+21 boards, 0 regressions).
           </p>
           <p style="margin:0 0 10px; font-size:12px; color:var(--muted);">
             <strong>1 miss honesty:</strong> Orchard grp 5 line 95 (<span class="mono">1.4 px</span> err, <span class="mono">0.941 IoU</span>) received Jev <span class="mono">0.14</span> (#5 outside top-3) and cleanly abstained; <span class="mono">48/48</span> is the deliberate full-pool geometry-only ablation.
           </p>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the One Miss (frozen Round 2 solver)</a>
-            <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-Query ZIP (frozen Round 2 solver)</a>
+            <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss</a>
+            <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP</a>
           </div>
         </div>
 
@@ -1427,7 +1427,7 @@ code, .code-chip {
             <strong>Loops (12 boards, 70 symbols/board):</strong> <span class="mono">--screen 12</span> cleared <strong>12/12</strong> (<span class="mono">6/6</span> present, <span class="mono">6/6</span> absent, <span class="mono">32</span> reqs, <span class="mono">69,220</span> tok, <span class="mono">814 ms</span> p50), beating <span class="mono">auto</span> (<span class="mono">11/12</span>, 1 miss) and <span class="mono">hybrid</span> (<span class="mono">11/12</span>, 1 FA).
           </p>
           <p style="margin:0 0 10px; font-size:12px; color:var(--muted);">
-            <strong>Round 1 (<span class="mono">48e785b</span>, zero Jev calls):</strong> Offline local controls (<span class="mono">32/48</span>, <span class="mono">14 FA</span>) and wide cutoffs (<span class="mono">29/48</span>) are interactive inside the Round 1 exam page.
+            <strong>Round 1 offline baseline (zero Jev calls):</strong> Offline local controls (<span class="mono">32/48</span>, <span class="mono">14 FA</span>) and wide cutoffs (<span class="mono">29/48</span>) are interactive inside the Round 1 exam page.
           </p>
           <a class="btn btn-sm btn-active-cyan" href="./challenge.html">Open Round 1 Offline Baseline (32/48) &rarr;</a>
         </div>
@@ -1484,7 +1484,7 @@ code, .code-chip {
           <strong style="color:var(--cyan); font-size:14px;">Verified Mode Comparison &amp; Provenance Legend</strong>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <span class="pill pill-emerald">[Recorded Live]</span>
-            <span class="pill pill-amber">[Frozen Control]</span>
+            <span class="pill pill-amber">[Offline Baseline]</span>
             <span class="pill pill-cyan">[Offline Math / Dry-Run]</span>
           </div>
         </div>
@@ -1536,13 +1536,13 @@ code, .code-chip {
                 <td><strong>Jev Waves &amp; Calls</strong></td>
                 <td><strong>1 wave</strong>: <span class="mono">auto</span> <strong>1 req</strong> (<span class="mono">clear_pair</span>), <span class="mono">rank</span> <strong>1 req</strong> (<span class="mono">1,486&rarr;12</span> in <span class="mono">rank.json</span>; <span class="mono">main fast_cv.py</span> yields <span class="mono">1,479</span> w/ identical Top-1 <span class="mono">[1176, 599, 21, 30]</span> parity), <span class="mono">--screen 12</span> <strong>1 req</strong>, <span class="mono">hybrid</span> <strong>4 parallel</strong><br><span class="pill pill-emerald">[Recorded Live]</span></td>
                 <td><strong>2 waves</strong>: <strong>13 reqs</strong> (12 parallel <span class="code-chip">box+noul</span> tiles &rarr; 1 single batched <span class="mono">verify()</span> close-up)<br><span class="pill pill-emerald">[Recorded Live]</span></td>
-                <td><strong>Offline CV:</strong> <span class="mono">0</span> Jev calls (<span class="mono">blind_exam</span> wide &amp; local controls; local contour/template shortlist)<br><span class="pill pill-amber">[Frozen Control]</span></td>
+                <td><strong>Offline CV:</strong> <span class="mono">0</span> Jev calls (<span class="mono">blind_exam</span> wide &amp; local controls; local contour/template shortlist)<br><span class="pill pill-amber">[Offline Baseline]</span></td>
               </tr>
               <tr>
                 <td><strong>Latency &amp; API Cost</strong><br><span style="font-size:11px; color:var(--dim);">($0.042/1M in, $0 out)</span></td>
                 <td class="mono"><strong>auto:</strong> 361.1 ms (391.5 med) &middot; 955 tok &middot; <strong>$0.000040</strong> (45.8 KiB) &mdash; <strong>6.0&times;</strong> fewer tok vs hybrid, <strong>33.3&times;</strong> cheaper &amp; <strong>2.8&times;</strong> faster med vs pure<br><strong>rank:</strong> 366.4 ms &middot; 3,385 tok &middot; <strong>$0.000142</strong> (181.1 KiB)<br><strong>hybrid:</strong> 415.0 ms (521.7 med) &middot; 5,720 tok &middot; <strong>$0.000240</strong> (313.3 KiB)<br><strong>--screen 12:</strong> 708.2 ms med &middot; 3,385 tok &middot; <strong>$0.000142</strong><br><span class="pill pill-emerald">[Recorded Live]</span></td>
                 <td class="mono"><strong>1,083.6 ms</strong> 4-trial med (<strong>804.0 ms</strong> min, 2,633.3 max)<br>31,819 tok &middot; <strong>$0.001336</strong> (2,089&ndash;2,223 KiB)<br>Zero-CV baseline (13 reqs / 2 waves)<br><span class="pill pill-emerald">[Recorded Live]</span></td>
-                <td class="mono"><strong>Offline CV:</strong> <span class="mono">fast_cv.py</span> shortlist (14.65 ms min / 22.48 ms med micro-bench) &middot; 132 ms Round 2 wide med ($0 Jev)<br><span class="pill pill-amber">[Frozen Control]</span></td>
+                <td class="mono"><strong>Offline CV:</strong> <span class="mono">fast_cv.py</span> shortlist (14.65 ms min / 22.48 ms med micro-bench) &middot; 132 ms Round 2 wide med ($0 Jev)<br><span class="pill pill-amber">[Offline Baseline]</span></td>
               </tr>
               <tr>
                 <td><strong>Tight Box Accuracy</strong></td>
@@ -1554,7 +1554,7 @@ code, .code-chip {
                 <td><strong>Companion Noul &amp; Absent Veto</strong></td>
                 <td><span class="mono">auto</span> <span class="code-chip">noul</span> <strong>0.78 vs 0.02</strong>; <span class="mono">rank</span> <span class="mono">64&times;64</span> stroke check (&le;4 px) + tie abstention; <span class="mono">hybrid</span> median <strong>0.11 &le; 0.50</strong> vetoes 6/8 forced decoy votes (<span class="mono">exit 2</span>)<br><span class="pill pill-emerald">[Recorded Live]</span></td>
                 <td><strong>Live causal masked deletion control:</strong> winner (<span class="mono">support=4</span>) dropped <strong>show 0.85 &rarr; hide 0.04</strong>; 5/5 other clusters rejected (<span class="mono">show 0.07&ndash;0.16</span>)<br><span class="pill pill-emerald">[Recorded Live]</span></td>
-                <td>Offline CV: <strong>34/48</strong> Round 1 local rejections (14 FA) &amp; <strong>45/48</strong> Round 2 wide (3 FA) — fixed cutoffs collapse on topological near-misses.<br><span class="pill pill-amber">[Frozen Control]</span></td>
+                <td>Offline CV: <strong>34/48</strong> Round 1 local rejections (14 FA) &amp; <strong>45/48</strong> Round 2 wide (3 FA) — fixed cutoffs collapse on topological near-misses.<br><span class="pill pill-amber">[Offline Baseline]</span></td>
               </tr>
               <tr>
                 <td><strong>4K (&gt;1568 px) &amp; &lt;280 px Ref Compliance</strong></td>
@@ -1570,7 +1570,7 @@ code, .code-chip {
               </tr>
               <tr>
                 <td><strong>Anti-Benchmaxxing &amp; Verification</strong></td>
-                <td><strong>47/48</strong> Round 2 (<span class="mono">e34a049</span>, 144 live reqs; 1 Rank-#5 abstention) &middot; Letters <strong>16/16</strong> &amp; Loops <strong>12/12</strong> (<span class="mono">benchmarks/runs/</span>) &middot; <span class="mono">tools/check_docs.py</span> OpenAPI &amp; unit tests<br><span class="pill pill-emerald">[Recorded Live]</span></td>
+                <td><strong>47/48</strong> Blind Round 2 (48 unseen boards, 144 live queries; 1 Rank-#5 abstention) &middot; Letters <strong>16/16</strong> &amp; Loops <strong>12/12</strong> (<span class="mono">benchmarks/runs/</span>) &middot; <span class="mono">tools/check_docs.py</span> OpenAPI &amp; unit tests<br><span class="pill pill-emerald">[Recorded Live]</span></td>
                 <td>Zero OpenCV heuristics (only crops, resizes, and masked deletion control) + 4-trial live benchmark (<span class="mono">example/trials.json</span>)<br><span class="pill pill-emerald">[Recorded Live]</span></td>
                 <td><span class="mono">ecoc.py</span> (Fano-7 / Singer-13 ECC) &amp; MAD math are offline dry-run / unit-tested modules only (live accuracy unmeasured; see Tab 4).<br><span class="pill pill-amber">[Offline Math / Dry-Run]</span></td>
               </tr>
@@ -1590,7 +1590,7 @@ code, .code-chip {
         <div class="card">
           <div style="font-weight:700; color:var(--emerald); margin-bottom:4px;"><span class="mono">--mode rank</span> &middot; <span class="mono">366.4 ms / 2.20 px</span></div>
           <p style="margin:0; font-size:12.5px; color:var(--muted);">
-            <strong>[Recorded Live &middot; example/rank.json, left.json, right.json]</strong> <strong>1,486 &rarr; 12 crops &rarr; 1 req</strong> in frozen <span class="mono">rank.json</span> (125.7 ms CV, <strong>3,385 tok</strong>, $0.000142, 181.1 KiB, rank #1 score 0.77, <strong>2.20 px</strong> stroke err &le; 4 px; current <span class="mono">main fast_cv.py</span> yields <strong>1,479</strong> [<strong>2,962</strong> doubled] w/ identical <span class="mono">[1176, 599, 21, 30]</span> Top-1 parity). <span class="mono">--where</span> breaks <strong>0.81/0.81</strong> ties: <strong>0.58/0.05</strong> (left, 386.7 ms, 3,521 tok) vs <strong>0.03/0.84</strong> (right, 411.8 ms, 3,524 tok).
+            <strong>[Recorded Live &middot; example/rank.json, left.json, right.json]</strong> <strong>1,486 &rarr; 12 crops &rarr; 1 req</strong> in <span class="mono">example/rank.json</span> (125.7 ms CV, <strong>3,385 tok</strong>, $0.000142, 181.1 KiB, rank #1 score 0.77, <strong>2.20 px</strong> stroke err &le; 4 px; current <span class="mono">main fast_cv.py</span> yields <strong>1,479</strong> [<strong>2,962</strong> doubled] w/ identical <span class="mono">[1176, 599, 21, 30]</span> Top-1 parity). <span class="mono">--where</span> breaks <strong>0.81/0.81</strong> ties: <strong>0.58/0.05</strong> (left, 386.7 ms, 3,521 tok) vs <strong>0.03/0.84</strong> (right, 411.8 ms, 3,524 tok).
           </p>
         </div>
         <div class="card">
@@ -1611,12 +1611,12 @@ code, .code-chip {
       <div class="card">
         <div class="card-hd">
           <div>
-            <h2 class="card-title">Cryptographically Committed Blind Exams: Round 2 vs Round 1 <span class="pill pill-amber">[Frozen Solver Receipts]</span></h2>
-            <p class="card-sub">Round 2 (<span class="mono">blind-exam-v2-rc1</span>, frozen Round 2 solver <span class="mono">e34a049</span>, 144 live reqs, 487,440 tok, ~$0.02047) vs Round 1 offline local baseline (<span class="mono">blind-exam-v1</span>, <span class="mono">48e785b</span>, zero Jev calls).</p>
+            <h2 class="card-title">48 Unseen Boards · 144 Queries: Round 2 vs Round 1</h2>
+            <p class="card-sub">Round 2 (144 live queries, 487,440 tok, ~$0.02047, scored on the <span class="mono">blind-exam-v2-rc1</span> snapshot; <span class="mono">main</span> keeps identical Rank #1 accuracy with <span class="mono">fast_cv.py</span>) vs Round 1 offline local baseline (zero Jev calls).</p>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the One Miss (frozen Round 2 solver)</a>
-            <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-Query ZIP (frozen Round 2 solver)</a>
+            <a class="btn btn-sm btn-active-amber" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss</a>
+            <a class="btn btn-sm" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP</a>
             <a class="btn btn-sm" href="./challenge.html">Round 1 Offline Control (32/48)</a>
           </div>
         </div>
@@ -1636,18 +1636,18 @@ code, .code-chip {
             </thead>
             <tbody>
               <tr>
-                <td><strong>Round 2 &middot; Wide frozen cutoff</strong></td>
-                <td><span class="pill pill-slate">frozen Round 2 e34a049</span></td>
+                <td><strong>Round 2 &middot; Wide NCC baseline</strong></td>
+                <td><span class="pill pill-slate">Round 2 baseline</span></td>
                 <td class="mono"><strong>26/48</strong></td>
                 <td class="mono">10/24</td>
                 <td class="mono">16/24</td>
                 <td class="mono">76/96</td>
                 <td class="mono">45/48 (3 FA)</td>
-                <td style="font-size:12px; color:var(--muted);">Frozen correlation baseline on same 144 queries.</td>
+                <td style="font-size:12px; color:var(--muted);">Fixed NCC correlation baseline on the same 144 queries.</td>
               </tr>
               <tr>
                 <td><strong>Round 2 &middot; Local first-3 + strokes</strong></td>
-                <td><span class="pill pill-slate">frozen Round 2 e34a049</span></td>
+                <td><span class="pill pill-slate">Round 2 baseline</span></td>
                 <td class="mono"><strong>31/48</strong></td>
                 <td class="mono">10/24</td>
                 <td class="mono">21/24</td>
@@ -1677,7 +1677,7 @@ code, .code-chip {
               </tr>
               <tr>
                 <td><strong>Round 1 &middot; Offline Local / Wide Controls</strong></td>
-                <td><span class="pill pill-slate">frozen 48e785b &middot; zero Jev calls</span></td>
+                <td><span class="pill pill-slate">Round 1 offline &middot; 0 Jev calls</span></td>
                 <td class="mono">32/48 local &middot; 29/48 wide</td>
                 <td class="mono">24/24 &middot; 12/24</td>
                 <td class="mono">8/24 &middot; 17/24</td>
@@ -1905,8 +1905,8 @@ code, .code-chip {
       <a href="./intent.html">Spatial --where Demo</a> &middot;
       <a href="./challenge.html">Round 1 Offline (32/48)</a> &middot;
       <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v1" target="_blank" rel="noopener noreferrer">Round 1 ZIP</a> &middot;
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the One Miss (frozen Round 2 solver)</a> &middot;
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-Query ZIP (frozen Round 2 solver)</a> &middot;
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss</a> &middot;
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP</a> &middot;
       <a href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
     </div>
     <div class="mono">jev-1.14.0 &middot; TypeSafe-Danger-Zone-Images: true &middot; multipart/form-data &middot; [280, 1568] px</div>
@@ -2568,14 +2568,14 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
    * TAB 2: AUDITED BLIND EXAMS & MULTI-BOARD GENERALIZATION SUITES
    * ------------------------------------------------------------------------ */
   const AUDITED_SUITES = [
-    // Blind Round 2 (e34a049, 48 boards / 144 queries)
-    { group: "round2", suite: "Blind Round 2 (e34a049)", method: "Jev --mode rank (top-3 + strokes)", tier: "Recorded Live", tone: "emerald", clean: "47/48", pct: 47/48, pres: "23/24 O · 24/24 R (95/96)", abs: "48/48 (0 FA)", reqs: "144", tok: 487440, tokStr: "487,440", p50: "470", note: "+21 boards over wide (0 regressions); 1 miss Orchard grp 5 line 95 (#5 outside top-3 -> abstained)" },
-    { group: "round2", suite: "Blind Round 2 (e34a049)", method: "Local first-3 + 4 px stroke gate", tier: "Frozen Round 2", tone: "amber", clean: "31/48", pct: 31/48, pres: "10/24 O · 21/24 R (79/96)", abs: "48/48 (0 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "—", note: "Same top-3 cap and 4 px stroke gate with local CV ordering" },
-    { group: "round2", suite: "Blind Round 2 (e34a049)", method: "Wide frozen cutoff baseline", tier: "Frozen Round 2", tone: "rose", clean: "26/48", pct: 26/48, pres: "10/24 O · 16/24 R (76/96)", abs: "45/48 (3 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "132", note: "Frozen single-scale correlation baseline on same 144 queries" },
-    { group: "round2", suite: "Blind Round 2 (e34a049)", method: "Full-pool 12-crop geometry ablation", tier: "Deliberate Ablation", tone: "slate", clean: "48/48", pct: 48/48, pres: "24/24 O · 24/24 R (96/96)", abs: "48/48 (0 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "—", note: "Deliberate geometry-only ablation across all 12 crops (synthetic marks only)" },
-    // Round 1 Offline Controls (48e785b, zero live Jev calls)
-    { group: "round1", suite: "Round 1 Exam (48e785b)", method: "Offline local control (./challenge.html)", tier: "Frozen Round 1", tone: "slate", clean: "32/48", pct: 32/48, pres: "24/24 O · 8/24 R (90/96)", abs: "34/48 (14 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "—", note: "96/96 true targets existed in candidate pool, yet local cutoffs fired 14 FA" },
-    { group: "round1", suite: "Round 1 Exam (48e785b)", method: "Offline wide control (./challenge.html)", tier: "Frozen Round 1", tone: "slate", clean: "29/48", pct: 29/48, pres: "12/24 O · 17/24 R (76/96)", abs: "46/48 (2 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "—", note: "Strict threshold blocked false alarms but lost 20/96 real hits" },
+    // Blind Round 2 (48 unseen boards / 144 queries)
+    { group: "round2", suite: "Blind Round 2 (48 Boards)", method: "Jev --mode rank (top-3 + strokes)", tier: "Recorded Live", tone: "emerald", clean: "47/48", pct: 47/48, pres: "23/24 O · 24/24 R (95/96)", abs: "48/48 (0 FA)", reqs: "144", tok: 487440, tokStr: "487,440", p50: "470", note: "+21 boards over wide (0 regressions); 1 miss Orchard grp 5 line 95 (#5 outside top-3 -> abstained)" },
+    { group: "round2", suite: "Blind Round 2 (48 Boards)", method: "Local first-3 + 4 px stroke gate", tier: "Round 2 Baseline", tone: "amber", clean: "31/48", pct: 31/48, pres: "10/24 O · 21/24 R (79/96)", abs: "48/48 (0 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "—", note: "Same top-3 cap and 4 px stroke gate with local CV ordering" },
+    { group: "round2", suite: "Blind Round 2 (48 Boards)", method: "Wide NCC cutoff baseline", tier: "Round 2 Baseline", tone: "rose", clean: "26/48", pct: 26/48, pres: "10/24 O · 16/24 R (76/96)", abs: "45/48 (3 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "132", note: "Frozen single-scale correlation baseline on same 144 queries" },
+    { group: "round2", suite: "Blind Round 2 (48 Boards)", method: "Full-pool 12-crop geometry ablation", tier: "Deliberate Ablation", tone: "slate", clean: "48/48", pct: 48/48, pres: "24/24 O · 24/24 R (96/96)", abs: "48/48 (0 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "—", note: "Deliberate geometry-only ablation across all 12 crops (synthetic marks only)" },
+    // Round 1 Offline Controls (48 boards, zero live Jev calls)
+    { group: "round1", suite: "Round 1 Offline (48 Boards)", method: "Offline local control (./challenge.html)", tier: "Round 1 Offline", tone: "slate", clean: "32/48", pct: 32/48, pres: "24/24 O · 8/24 R (90/96)", abs: "34/48 (14 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "—", note: "96/96 true targets existed in candidate pool, yet local cutoffs fired 14 FA" },
+    { group: "round1", suite: "Round 1 Offline (48 Boards)", method: "Offline wide control (./challenge.html)", tier: "Round 1 Offline", tone: "slate", clean: "29/48", pct: 29/48, pres: "12/24 O · 17/24 R (76/96)", abs: "46/48 (2 FA)", reqs: "0", tok: 0, tokStr: "0", p50: "—", note: "Strict threshold blocked false alarms but lost 20/96 real hits" },
     // Loops 12-board near-miss suite (benchmarks/loops.json)
     { group: "loops", suite: "Loops (12 boards · 70 sym)", method: "--screen 12 (12-crop fan-out)", tier: "Recorded Live", tone: "emerald", clean: "12/12", pct: 12/12, pres: "6/6", abs: "6/6 (0 FA)", reqs: "32", tok: 69220, tokStr: "69,220", p50: "814", note: "100% clean across all 6 present & 6 near-miss absent boards" },
     { group: "loops", suite: "Loops (12 boards · 70 sym)", method: "--mode auto (2-crop clear_pair)", tier: "Recorded Live", tone: "amber", clean: "11/12", pct: 11/12, pres: "5/6", abs: "6/6 (0 FA)", reqs: "35", tok: 82581, tokStr: "82,581", p50: "675", note: "Zero false alarms; 1 near-miss board missed" },
@@ -2598,7 +2598,7 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
 
   const SUITE_META = {
     round2: {
-      title: "Blind Round 2 (e34a049 · 48 Boards / 144 Queries)",
+      title: "Blind Round 2 (48 Unseen Boards · 144 Queries)",
       sub: "144 live reqs · 487,440 tok · ~$0.02047 · 470 ms p50",
       match: r => r.group === "round2",
       highlights: [
@@ -2658,7 +2658,7 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
       diagnosis: "<strong>Near-Miss Stress Test:</strong> With 70 subtle loop decoys per board, <span class='mono'>--screen 12</span> scored a spotless <strong>12/12</strong> in just <strong>32 reqs / 69,220 tok</strong> (<span class='mono'>814 ms</span> p50), avoiding <span class='mono'>hybrid</span>'s 1 FA."
     },
     round1: {
-      title: "Round 1 Blind Exam (48e785b · 48 Boards Offline)",
+      title: "Round 1 Offline Baseline (48 Boards)",
       sub: "Zero live Jev calls · interactive inside ./challenge.html",
       match: r => r.group === "round1",
       highlights: [
@@ -2887,7 +2887,7 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
       },
       {
         name: "*typesafe --mode rank (Round 2)",
-        sub: "1w · 1 req · 48/48 absent rej (0 FA) [R2]",
+        sub: "1w · 1 req · 48/48 absent rej (0 FA) [Blind R2]",
         totalMs: 366.4,
         badge: "366.4 ms · 48/48 REJ",
         badgeColor: "#10b981",
@@ -3621,7 +3621,7 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
 
     if (proofMode === "r2") {
       pillEl.className = "pill pill-emerald";
-      pillEl.textContent = "Blind R2 (e34a049) · 47/48 · 0 FA";
+      pillEl.textContent = "48 Unseen Boards · 47/48 · 0 FA";
       svg.innerHTML = `
         <defs>
           <linearGradient id="pf-g1" x1="0" y1="0" x2="1" y2="0">
@@ -3640,7 +3640,7 @@ if (typeof document !== "undefined" && document.getElementById("showcase-data"))
         <rect x="16" y="106" width="608" height="13" rx="2" fill="#13192b"/>
         <rect x="16" y="106" width="393" height="13" rx="2" fill="#64748b"/>
 
-        <text x="16" y="140" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11.5" font-weight="700">WIDE FROZEN NCC (3 FA)</text>
+        <text x="16" y="140" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="11.5" font-weight="700">WIDE NCC CUTOFF (3 FA)</text>
         <text x="624" y="140" text-anchor="end" fill="#ff1e8a" font-family="ui-monospace,monospace" font-size="12" font-weight="700">26/48 (54.2%)</text>
         <rect x="16" y="148" width="608" height="13" rx="2" fill="#13192b"/>
         <rect x="16" y="148" width="329" height="13" rx="2" fill="#ff1e8a" fill-opacity="0.72"/>

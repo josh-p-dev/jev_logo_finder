@@ -6,7 +6,7 @@
 <title>48-Board Blind Exam (Round 1 32/48 vs Jev 1.14.0 47/48) · *typesafe logo finder</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/challenge.html">
-<meta name="description" content="it find typesafe logo fast — Inspect all 48 cryptographically committed Round 1 blind exam boards (32/48 offline local CV) alongside Round 2 live Jev 1.14.0 results (47/48, 0 false alarms).">
+<meta name="description" content="it find typesafe logo fast — Inspect all 48 unseen Round 1 blind exam boards (32/48 offline local CV) alongside Round 2 live Jev 1.14.0 results (47/48, 0 false alarms).">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="*typesafe logo finder">
 <meta property="og:title" content="48-Board Blind Exam · Classical CV 32/48 vs Jev 1.14.0 47/48">
@@ -371,7 +371,7 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
 <div class="os-cascade">
 <div class="os-window">
   <div class="win-titlebar">
-    <span class="win-title"><span class="win-dot" aria-hidden="true"></span> blind_exam/ <span class="dim">// 48-BOARD BLIND EXAM · ROUND 1 OFFLINE VIEWER (48e785b) vs ROUND 2 JEV 1.14.0 (e34a049)</span></span>
+    <span class="win-title"><span class="win-dot" aria-hidden="true"></span> blind_exam/ <span class="dim">// 48 UNSEEN BOARDS · 144 QUERIES · JEV 1.14.0 CLEARS 47/48 (0 FALSE ALARMS)</span></span>
     <span class="win-ctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
   </div>
 
@@ -379,7 +379,7 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
     <header class="exam-hero" aria-label="Blind exam headline comparison">
       <div class="hero-top">
         <h1>Classical CV stalls at 32/48. Jev 1.14.0 clears 47/48 (0 false alarms).</h1>
-        <a class="hero-miss-link" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss (frozen Round 2 solver) ↗</a>
+        <a class="hero-miss-link" href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss ↗</a>
       </div>
       <div class="score-bar-strip" aria-label="Round 1 offline CV vs Round 2 Jev 1.14.0 comparison">
         <div class="sbar-item">
@@ -460,7 +460,7 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
   <div class="panel">
     <div class="panel-bar"><h2>Round 2: Live Jev vs Local Controls (48 Boards · 144 Queries)</h2><span class="panel-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
     <div class="panel-inner">
-      <span class="panel-sub">frozen Round 2 solver <code>e34a049</code> · 144 reqs · 487,440 tok · ~$0.02047 · zero regressions</span>
+      <span class="panel-sub">48 unseen boards · 144 queries · 487,440 tok · ~$0.02047 · scored on <code>blind-exam-v2-rc1</code> (<code>main</code> keeps identical Rank #1 accuracy with <code>fast_cv.py</code>)</span>
       <div class="table-wrap">
         <table>
           <thead>
@@ -475,7 +475,7 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
           </thead>
           <tbody>
             <tr>
-              <td>Wide, frozen correlation cutoff</td>
+              <td>Wide NCC correlation baseline</td>
               <td>10/24</td>
               <td>16/24</td>
               <td><b>26/48</b></td>
@@ -514,9 +514,9 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
         <strong>The 1 Round 2 miss — Orchard query line 95 (1.4 px true crop ranked #5)</strong>
         <p>Crops 1–3 each had 10 px stroke error while the true crop had <b>1.4 px</b> stroke error (<code>0.941 IoU</code>) and scored <b>0.14</b> (tied #5/#6), so the solver abstained cleanly (<code>exit 2</code>). Full-pool <code>48/48</code> is reported openly as a deliberate geometry-only ablation.</p>
         <div class="miss-links">
-          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Rank-five.html (frozen Round 2 solver) ↗</a>
-          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-Query ZIP (frozen Round 2 solver) ↗</a>
-          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1" target="_blank" rel="noopener noreferrer">Round 2 release e34a049 (frozen Round 2 solver) ↗</a>
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html" target="_blank" rel="noopener noreferrer">Replay the 1 miss ↗</a>
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip" target="_blank" rel="noopener noreferrer">144-query ZIP ↗</a>
+          <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/blind-exam-v2-rc1" target="_blank" rel="noopener noreferrer">Round 2 release ↗</a>
           <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">RESEARCH.md (main) ↗</a>
         </div>
       </div>
@@ -526,7 +526,7 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
   <div class="panel">
     <div class="panel-bar"><h2>Round 1: Offline Controls &amp; Abstention Context</h2><span class="panel-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span></div>
     <div class="panel-inner">
-      <span class="panel-sub">frozen <code>48e785b</code> · blind-exam-v1 · 0 Jev calls · 96/96 true targets in pool</span>
+      <span class="panel-sub">Round 1 offline baseline · 0 Jev calls · 96/96 true targets in pool</span>
       <div class="table-wrap">
         <table>
           <thead>
@@ -578,7 +578,7 @@ tr.row-ablation td{background:rgba(255,184,0,.07)}
     <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Download v1.0.0</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub (main)</a>
     <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4" target="_blank" rel="noopener noreferrer">35.5s MP4</a>
-    <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Same-pixels (frozen Round 2 solver)</a>
+    <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html" target="_blank" rel="noopener noreferrer">Same-pixels replay</a>
     <a href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
   </div>
 </footer>
