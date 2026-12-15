@@ -1,4 +1,4 @@
-"""Tests for repository hygiene, telemetry, OpenAPI, and link checks."""
+"""Tests for complementary repository hygiene and example telemetry checks."""
 
 from __future__ import annotations
 
@@ -57,25 +57,6 @@ def _valid_run_payload() -> dict:
     }
 
 
-def _valid_openapi_payload() -> dict:
-    return {
-        "openapi": "3.1.0",
-        "info": {
-            "title": "TypeSafe",
-            "description": "Use Authorization: Bearer <API_KEY>.",
-            "version": "0.2.0",
-        },
-        "paths": {
-            "/v1/systemone": {
-                "post": {
-                    "summary": "System One",
-                    "responses": {"200": {"description": "OK"}},
-                }
-            }
-        },
-    }
-
-
 class RepoHygieneTests(unittest.TestCase):
     def test_current_repository_passes(self) -> None:
         findings, stats = hygiene.run_checks(REPO_ROOT)
@@ -85,8 +66,7 @@ class RepoHygieneTests(unittest.TestCase):
             msg="Unexpected hygiene findings:\n"
             + "\n".join(f.format() for f in findings),
         )
-        self.assertGreaterEqual(stats["example_json"], 2)
-        self.assertGreaterEqual(stats["markdown"], 1)
+        self.assertGreaterEqual(stats["example_json"], 5)
 
     def test_catches_forbidden_paths_in_walk_and_git_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -116,10 +96,18 @@ class RepoHygieneTests(unittest.TestCase):
                 },
             )
 
-            # Verify git-tracked mode catches force-added forbidden files and ignores untracked ones.
+            # Git-tracked mode catches force-added forbidden files and ignores untracked ones.
             subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
             subprocess.run(
-                ["git", "-C", str(root), "add", "-f", ".local/scratch.txt", "typesafeAPI_key.txt"],
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "add",
+                    "-f",
+                    ".local/scratch.txt",
+                    "typesafeAPI_key.txt",
+                ],
                 check=True,
             )
             git_findings, _ = hygiene.run_checks(root)
@@ -154,7 +142,9 @@ class RepoHygieneTests(unittest.TestCase):
             _write(root, "leaked.txt", leaks + "\n")
             leak_findings, _ = hygiene.run_checks(root)
             secret_lines = sorted(
-                f.line for f in leak_findings if f.path == "leaked.txt" and f.check == "secrets"
+                f.line
+                for f in leak_findings
+                if f.path == "leaked.txt" and f.check == "secrets"
             )
             self.assertEqual(secret_lines, [1, 2, 3, 4, 5, 6])
 
@@ -189,11 +179,9 @@ class RepoHygieneTests(unittest.TestCase):
             findings, _ = hygiene.run_checks(root)
             self.assertEqual(findings, [])
 
-            # Invalid JSON syntax.
             _write(root, "example/broken.json", "{not valid json")
-            # Non-standard NaN constant.
             _write(root, "example/nan.json", '{"status": "found", "search_ms": NaN}')
-            # Negative timing, out-of-bounds box, boolean token count, invalid status.
+
             bad = _valid_run_payload()
             bad["status"] = "bogus"
             bad["search_ms"] = -5.0
@@ -202,10 +190,40 @@ class RepoHygieneTests(unittest.TestCase):
             bad["calls"][0]["usage"]["input_tokens"] = True
             _write(root, "example/bad.json", json.dumps(bad))
 
-            # Found status with null box.
             missing_box = _valid_run_payload()
             missing_box["box_xywh"] = None
             _write(root, "example/null_box.json", json.dumps(missing_box))
+
+            # Absent/uncertain status must not carry a non-null box_xywh.
+            absent_with_box = _valid_run_payload()
+            absent_with_box["status"] = "uncertain"
+            _write(root, "example/absent_with_box.json", json.dumps(absent_with_box))
+
+            # Adaptive/pure telemetry fields (screen, initial_pair, regions, checks).
+            bad_adaptive = _valid_run_payload()
+            bad_adaptive["screen"] = [{"box_xywh": [1665, 10, 20, 20], "score": 1.2}]
+            bad_adaptive["initial_pair"] = [{"box_xywh": [10, 10, 0, 10], "score": -0.1}]
+            bad_adaptive["regions"] = [
+                {
+                    "box_xywh": [0, 0, 200, 200],
+                    "proposal": [1660, 930, 40, 40],
+                    "score": 0.5,
+                    "confidence": 1.5,
+                }
+            ]
+            bad_adaptive["checks"] = [
+                {
+                    "box_xywh": [10, 10, 30, 30],
+                    "coarse": [10, 10, 30, 30],
+                    "proposal": [10, 10, 30, 30],
+                    "estimate": [1660, 10, 50, 10],
+                    "support": -1,
+                    "score": 0.8,
+                    "hidden": 1.3,
+                    "overlap": -0.2,
+                }
+            ]
+            _write(root, "example/bad_adaptive.json", json.dumps(bad_adaptive))
 
             bad_findings, _ = hygiene.run_checks(root)
             by_file: dict[str, list[str]] = {}
@@ -215,80 +233,11 @@ class RepoHygieneTests(unittest.TestCase):
             self.assertIn("example/broken.json", by_file)
             self.assertIn("example/nan.json", by_file)
             self.assertIn("example/null_box.json", by_file)
+            self.assertIn("example/absent_with_box.json", by_file)
             self.assertIn("example/bad.json", by_file)
+            self.assertIn("example/bad_adaptive.json", by_file)
             self.assertGreaterEqual(len(by_file["example/bad.json"]), 5)
-
-    def test_openapi_json_validation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            # Absent OpenAPI file is allowed.
-            findings, _ = hygiene.run_checks(root)
-            self.assertEqual(findings, [])
-
-            # Valid OpenAPI 3.1.0 with /v1/systemone POST passes.
-            _write(root, "docs/jev/openapi.json", json.dumps(_valid_openapi_payload()))
-            findings, _ = hygiene.run_checks(root)
-            self.assertEqual(findings, [])
-
-            # Missing /v1/systemone fails.
-            bad_spec = _valid_openapi_payload()
-            bad_spec["paths"] = {"/v1/models": {"get": {}}}
-            _write(root, "docs/jev/openapi.json", json.dumps(bad_spec))
-            findings, _ = hygiene.run_checks(root)
-            self.assertTrue(
-                any(f.check == "openapi" and "/v1/systemone" in f.message for f in findings)
-            )
-
-            # /v1/systemone without POST fails.
-            bad_spec["paths"] = {"/v1/systemone": {"get": {}}}
-            _write(root, "docs/jev/openapi.json", json.dumps(bad_spec))
-            findings, _ = hygiene.run_checks(root)
-            self.assertTrue(
-                any(f.check == "openapi" and "post" in f.message for f in findings)
-            )
-
-    def test_markdown_relative_links(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            _write(root, "docs/guide.md", "# Guide\n")
-            _write(root, "docs/diagram.png", "fake-png")
-            _write(root, "docs/space file.md", "# Space\n")
-            _write(root, "untracked.md", "# Untracked\n")
-            readme = (
-                "# Demo\n"
-                '[Guide](docs/guide.md#intro "Guide Title")\n'
-                "[![Img](docs/diagram.png?raw=1)](https://example.com)\n"
-                "[Space](docs/space%20file.md)\n"
-                "[External](https://docs.typesafe.ai) "
-                "[Mail](mailto:dev@example.com) [Anchor](#demo)\n"
-                "Inline code ignored: `[nope](missing.md)`\n"
-                "```markdown\n"
-                "[fenced](also_missing.md)\n"
-                "```\n"
-                "~~~\n"
-                "![tilde_fenced](still_missing.png)\n"
-                "~~~\n"
-            )
-            _write(root, "README.md", readme)
-
-            findings, _ = hygiene.run_checks(root)
-            self.assertEqual(findings, [])
-
-            # Add broken link and root-escape link.
-            broken = readme + "[Missing](docs/nope.md)\n[Escape](../../outside.txt)\n"
-            _write(root, "README.md", broken)
-            findings, _ = hygiene.run_checks(root)
-            md_findings = [f for f in findings if f.check == "markdown-link"]
-            self.assertEqual([f.line for f in md_findings], [13, 14])
-
-            # Verify git-tracked mode rejects links to existing but untracked files.
-            _write(root, "README.md", "[LocalOnly](untracked.md)\n")
-            subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
-            subprocess.run(["git", "-C", str(root), "add", "README.md"], check=True)
-            git_findings, _ = hygiene.run_checks(root)
-            self.assertEqual(len(git_findings), 1)
-            self.assertEqual(git_findings[0].check, "markdown-link")
-            self.assertEqual(git_findings[0].line, 1)
+            self.assertGreaterEqual(len(by_file["example/bad_adaptive.json"]), 10)
 
     def test_cli_exit_codes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -301,13 +250,13 @@ class RepoHygieneTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("OK:", out.getvalue())
 
-            _write(root, "README.md", "[Broken](missing.md)\n")
+            _write(root, ".env.local", "SECRET=1\n")
             out = io.StringIO()
             err = io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
                 code = hygiene.main(["--root", str(root)])
             self.assertEqual(code, 1)
-            self.assertIn("missing.md", err.getvalue())
+            self.assertIn(".env.local", err.getvalue())
 
 
 if __name__ == "__main__":

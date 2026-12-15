@@ -1,18 +1,24 @@
-"""Repository hygiene, telemetry, OpenAPI, and documentation link checks."""
+"""Complementary repository hygiene and example telemetry checks.
+
+Designed to complement `tools/check_docs.py` (which remains the single source of
+truth for local documentation links and OpenAPI schema validation). This stdlib-only
+script enforces:
+- No forbidden tracked paths (`.local/`, `.env*`, `*API_key*.txt`, key/cert files).
+- No leaked credential/token prefixes in tracked text files.
+- Strict JSON parsing and telemetry invariants for tracked `example/*.json` files.
+"""
 
 from __future__ import annotations
 
 import argparse
 import json
 import math
-import posixpath
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import unquote
 
 BINARY_EXTENSIONS = frozenset(
     {
@@ -43,8 +49,8 @@ FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 VALID_STATUSES = frozenset(
     {"found", "uncertain", "absent", "proposal", "empty", "no_candidates"}
 )
-
-EXTERNAL_SCHEMES = ("http://", "https://", "mailto:", "tel:", "data:", "ftp://", "javascript:")
+POSITIVE_STATUSES = frozenset({"found", "proposal"})
+ABSENT_STATUSES = frozenset({"uncertain", "absent", "empty", "no_candidates"})
 
 PLACEHOLDER_TOKEN_RE = re.compile(
     r"^(?:"
@@ -93,7 +99,9 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "aws_access_key",
-        re.compile(r"(?:^|[^A-Za-z0-9_])(" + _AWS_PREFIX + r"[0-9A-Z]{16})(?:[^A-Za-z0-9_]|$)"),
+        re.compile(
+            r"(?:^|[^A-Za-z0-9_])(" + _AWS_PREFIX + r"[0-9A-Z]{16})(?:[^A-Za-z0-9_]|$)"
+        ),
     ),
     (
         "private_key_block",
@@ -110,11 +118,6 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
-
-FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
-INLINE_CODE_RE = re.compile(r"(`+)([^`]*?)\1")
-MARKDOWN_IMAGE_RE = re.compile(r"!\[[^\[\]]*\]\(([^)\r\n]+)\)")
-MARKDOWN_LINK_RE = re.compile(r"\[[^\[\]]*\]\(([^)\r\n]+)\)")
 
 
 @dataclass(frozen=True, order=True)
@@ -180,9 +183,7 @@ def _is_binary_file(path: Path) -> bool:
 
 def _is_placeholder(value: str) -> bool:
     stripped = value.strip()
-    if not stripped:
-        return True
-    if PLACEHOLDER_TOKEN_RE.match(stripped):
+    if not stripped or PLACEHOLDER_TOKEN_RE.match(stripped):
         return True
     return len(set(stripped.lower())) <= 2
 
@@ -304,7 +305,11 @@ def _validate_box(
 
 
 def _validate_non_negative_numbers(
-    obj: dict[str, Any], keys: tuple[str, ...], rel: str, prefix: str, findings: list[Finding]
+    obj: dict[str, Any],
+    keys: tuple[str, ...],
+    rel: str,
+    prefix: str,
+    findings: list[Finding],
 ) -> None:
     for key in keys:
         if key not in obj or obj[key] is None:
@@ -322,7 +327,11 @@ def _validate_non_negative_numbers(
 
 
 def _validate_non_negative_ints(
-    obj: dict[str, Any], keys: tuple[str, ...], rel: str, prefix: str, findings: list[Finding]
+    obj: dict[str, Any],
+    keys: tuple[str, ...],
+    rel: str,
+    prefix: str,
+    findings: list[Finding],
 ) -> None:
     for key in keys:
         if key not in obj or obj[key] is None:
@@ -339,16 +348,67 @@ def _validate_non_negative_ints(
             )
 
 
+def _validate_probabilities(
+    obj: dict[str, Any],
+    keys: tuple[str, ...],
+    rel: str,
+    prefix: str,
+    findings: list[Finding],
+) -> None:
+    for key in keys:
+        if key not in obj or obj[key] is None:
+            continue
+        value = obj[key]
+        if not _is_number(value) or not (0.0 <= value <= 1.0):
+            findings.append(
+                Finding(
+                    rel,
+                    0,
+                    "example-json",
+                    f"{prefix}{key} must be in [0, 1] (got {value!r}).",
+                )
+            )
+
+
+def _validate_box_list_entries(
+    data: dict[str, Any],
+    field: str,
+    box_keys: tuple[str, ...],
+    prob_keys: tuple[str, ...],
+    int_keys: tuple[str, ...],
+    size_wh: tuple[int, int] | None,
+    rel: str,
+    findings: list[Finding],
+) -> None:
+    if field not in data or data[field] is None:
+        return
+    items = data[field]
+    if not isinstance(items, list):
+        findings.append(Finding(rel, 0, "example-json", f"{field} must be a list."))
+        return
+    for idx, item in enumerate(items):
+        prefix = f"{field}[{idx}]."
+        if not isinstance(item, dict):
+            findings.append(
+                Finding(rel, 0, "example-json", f"{field}[{idx}] must be an object.")
+            )
+            continue
+        for box_key in box_keys:
+            if box_key in item and item[box_key] is not None:
+                _validate_box(
+                    item[box_key], size_wh, f"{prefix}{box_key}", rel, findings
+                )
+        if prob_keys:
+            _validate_probabilities(item, prob_keys, rel, prefix, findings)
+        if int_keys:
+            _validate_non_negative_ints(item, int_keys, rel, prefix, findings)
+
+
 def _validate_run_dict(data: dict[str, Any], rel: str, findings: list[Finding]) -> None:
     status = data.get("status")
     if not isinstance(status, str) or status not in VALID_STATUSES:
         findings.append(
-            Finding(
-                rel,
-                0,
-                "example-json",
-                f"Invalid or missing 'status': {status!r}.",
-            )
+            Finding(rel, 0, "example-json", f"Invalid or missing 'status': {status!r}.")
         )
 
     size_wh: tuple[int, int] | None = None
@@ -379,25 +439,29 @@ def _validate_run_dict(data: dict[str, Any], rel: str, findings: list[Finding]) 
         pres = data["presence"]
         if not _is_number(pres) or not (0.0 <= pres <= 1.0):
             findings.append(
-                Finding(
-                    rel,
-                    0,
-                    "example-json",
-                    f"presence must be in [0, 1] (got {pres!r}).",
-                )
+                Finding(rel, 0, "example-json", f"presence must be in [0, 1] (got {pres!r}).")
             )
 
     if "box_xywh" in data:
         box = data["box_xywh"]
-        if status == "found" and box is None:
+        if status in POSITIVE_STATUSES and box is None:
             findings.append(
-                Finding(rel, 0, "example-json", "status='found' requires non-null box_xywh.")
+                Finding(rel, 0, "example-json", f"status={status!r} requires non-null box_xywh.")
+            )
+        elif status in ABSENT_STATUSES and box is not None:
+            findings.append(
+                Finding(
+                    rel,
+                    0,
+                    "example-json",
+                    f"status={status!r} must have null box_xywh (got {box!r}).",
+                )
             )
         elif box is not None:
             _validate_box(box, size_wh, "box_xywh", rel, findings)
-    elif status == "found":
+    elif status in POSITIVE_STATUSES:
         findings.append(
-            Finding(rel, 0, "example-json", "status='found' requires box_xywh.")
+            Finding(rel, 0, "example-json", f"status={status!r} requires box_xywh.")
         )
 
     if "center_xy" in data and data["center_xy"] is not None:
@@ -425,21 +489,35 @@ def _validate_run_dict(data: dict[str, Any], rel: str, findings: list[Finding]) 
                 )
             )
 
-    if "candidates" in data:
-        cands = data["candidates"]
-        if not isinstance(cands, list):
-            findings.append(Finding(rel, 0, "example-json", "candidates must be a list."))
-        else:
-            for idx, cand in enumerate(cands):
-                if not isinstance(cand, dict):
-                    findings.append(
-                        Finding(rel, 0, "example-json", f"candidates[{idx}] must be an object.")
-                    )
-                    continue
-                if "box_xywh" in cand and cand["box_xywh"] is not None:
-                    _validate_box(
-                        cand["box_xywh"], size_wh, f"candidates[{idx}].box_xywh", rel, findings
-                    )
+    _validate_box_list_entries(
+        data, "candidates", ("box_xywh",), (), (), size_wh, rel, findings
+    )
+    _validate_box_list_entries(
+        data, "screen", ("box_xywh",), ("score",), (), size_wh, rel, findings
+    )
+    _validate_box_list_entries(
+        data, "initial_pair", ("box_xywh",), ("score",), (), size_wh, rel, findings
+    )
+    _validate_box_list_entries(
+        data,
+        "regions",
+        ("box_xywh", "proposal"),
+        ("score", "confidence"),
+        (),
+        size_wh,
+        rel,
+        findings,
+    )
+    _validate_box_list_entries(
+        data,
+        "checks",
+        ("box_xywh", "coarse", "proposal", "estimate"),
+        ("score", "hidden", "overlap"),
+        ("support",),
+        size_wh,
+        rel,
+        findings,
+    )
 
     if "calls" in data:
         calls = data["calls"]
@@ -572,182 +650,13 @@ def check_example_json(root: Path, tracked_files: list[str]) -> list[Finding]:
     return findings
 
 
-def check_openapi_json(root: Path, tracked_files: list[str]) -> list[Finding]:
-    rel = "docs/jev/openapi.json"
-    if rel not in tracked_files:
-        return []
-    full_path = root / PurePosixPath(rel)
-    if not full_path.is_file():
-        return [Finding(rel, 0, "openapi", "Tracked OpenAPI file missing on disk.")]
-    try:
-        data = _strict_json_loads(full_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return [Finding(rel, 0, "openapi", f"Invalid OpenAPI JSON: {exc}")]
-
-    findings: list[Finding] = []
-    if not isinstance(data, dict):
-        return [Finding(rel, 0, "openapi", "OpenAPI document must be a JSON object.")]
-
-    version = data.get("openapi")
-    if not isinstance(version, str) or not version.startswith("3."):
-        findings.append(
-            Finding(rel, 0, "openapi", f"Expected OpenAPI 3.x version (got {version!r}).")
-        )
-    info = data.get("info")
-    if not isinstance(info, dict) or not info.get("title") or not info.get("version"):
-        findings.append(
-            Finding(rel, 0, "openapi", "OpenAPI document requires info.title and info.version.")
-        )
-    paths = data.get("paths")
-    if not isinstance(paths, dict) or "/v1/systemone" not in paths:
-        findings.append(
-            Finding(rel, 0, "openapi", "OpenAPI paths must define '/v1/systemone'.")
-        )
-    else:
-        endpoint = paths["/v1/systemone"]
-        if not isinstance(endpoint, dict) or "post" not in endpoint:
-            findings.append(
-                Finding(
-                    rel,
-                    0,
-                    "openapi",
-                    "OpenAPI '/v1/systemone' path must define a 'post' operation.",
-                )
-            )
-    return findings
-
-
-def _extract_link_target(raw_target: str) -> str:
-    target = raw_target.strip()
-    if target.startswith("<"):
-        end = target.find(">")
-        if end != -1:
-            return target[1:end].strip()
-    # Strip optional title (`path "title"` or `path 'title'`).
-    parts = target.split(None, 1)
-    return parts[0] if parts else ""
-
-
-def check_markdown_links(
-    root: Path, tracked_files: list[str], *, git_tracked: bool
-) -> list[Finding]:
-    findings: list[Finding] = []
-    tracked_set = set(tracked_files)
-    tracked_dirs: set[str] = set()
-    for rel in tracked_files:
-        parent = posixpath.dirname(rel)
-        while parent:
-            tracked_dirs.add(parent)
-            parent = posixpath.dirname(parent)
-
-    for rel in tracked_files:
-        if not rel.lower().endswith(".md"):
-            continue
-        full_path = root / PurePosixPath(rel)
-        if not full_path.is_file():
-            continue
-        try:
-            lines = full_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as exc:
-            findings.append(Finding(rel, 0, "markdown-link", f"Unreadable file: {exc}"))
-            continue
-
-        in_fence_char = ""
-        in_fence_len = 0
-        md_dir = posixpath.dirname(rel)
-
-        for line_no, line in enumerate(lines, start=1):
-            fence_match = FENCE_RE.match(line)
-            if fence_match:
-                marker = fence_match.group(1)
-                if not in_fence_char:
-                    in_fence_char = marker[0]
-                    in_fence_len = len(marker)
-                    continue
-                if (
-                    marker[0] == in_fence_char
-                    and len(marker) >= in_fence_len
-                    and not line[fence_match.end() :].strip()
-                ):
-                    in_fence_char = ""
-                    in_fence_len = 0
-                    continue
-            if in_fence_char:
-                continue
-
-            scrubbed = INLINE_CODE_RE.sub("", line)
-            raw_targets = [m.group(1) for m in MARKDOWN_IMAGE_RE.finditer(scrubbed)]
-            without_images = MARKDOWN_IMAGE_RE.sub("IMG", scrubbed)
-            raw_targets.extend(m.group(1) for m in MARKDOWN_LINK_RE.finditer(without_images))
-            for raw_target in raw_targets:
-                target = _extract_link_target(raw_target)
-                if not target or target.startswith("#"):
-                    continue
-                if target.lower().startswith(EXTERNAL_SCHEMES):
-                    continue
-
-                path_part = target.split("#", 1)[0].split("?", 1)[0]
-                if not path_part:
-                    continue
-                path_part = unquote(path_part)
-                if path_part.startswith("/"):
-                    normalized = posixpath.normpath(path_part.lstrip("/"))
-                else:
-                    joined = posixpath.join(md_dir, path_part) if md_dir else path_part
-                    normalized = posixpath.normpath(joined)
-
-                if normalized == ".." or normalized.startswith("../"):
-                    findings.append(
-                        Finding(
-                            rel,
-                            line_no,
-                            "markdown-link",
-                            f"Relative link escapes repository root: '{target}'.",
-                        )
-                    )
-                    continue
-
-                if normalized == ".":
-                    continue
-
-                target_full = root / PurePosixPath(normalized)
-                in_manifest = normalized in tracked_set or normalized in tracked_dirs
-                if not in_manifest or not target_full.exists():
-                    kind = "Broken or untracked" if git_tracked else "Broken"
-                    findings.append(
-                        Finding(
-                            rel,
-                            line_no,
-                            "markdown-link",
-                            f"{kind} relative link: '{target}' -> '{normalized}'.",
-                        )
-                    )
-                    continue
-                try:
-                    resolved = target_full.resolve()
-                except OSError:
-                    resolved = None
-                if resolved is None or not resolved.is_relative_to(root):
-                    findings.append(
-                        Finding(
-                            rel,
-                            line_no,
-                            "markdown-link",
-                            f"Relative link resolves outside repository root: '{target}'.",
-                        )
-                    )
-    return findings
-
-
 def run_checks(root: Path) -> tuple[list[Finding], dict[str, int]]:
     root = root.resolve()
-    tracked_files, git_tracked = list_tracked_files(root)
+    tracked_files, _ = list_tracked_files(root)
     findings: list[Finding] = []
     findings.extend(check_forbidden_paths(tracked_files))
     findings.extend(check_secrets(root, tracked_files))
     findings.extend(check_example_json(root, tracked_files))
-    findings.extend(check_openapi_json(root, tracked_files))
-    findings.extend(check_markdown_links(root, tracked_files, git_tracked=git_tracked))
     findings.sort()
     stats = {
         "files": len(tracked_files),
@@ -758,7 +667,6 @@ def run_checks(root: Path) -> tuple[list[Finding], dict[str, int]]:
             and PurePosixPath(f).parts[0] == "example"
             and f.endswith(".json")
         ),
-        "markdown": sum(1 for f in tracked_files if f.lower().endswith(".md")),
     }
     return findings, stats
 
@@ -787,8 +695,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     print(
-        f"OK: checked {stats['files']} files "
-        f"({stats['example_json']} example JSON, {stats['markdown']} Markdown)."
+        f"OK: checked {stats['files']} files ({stats['example_json']} example JSON)."
     )
     return 0
 
