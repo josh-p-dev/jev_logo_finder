@@ -45,9 +45,12 @@ def evidence(result):
         "box_xywh",
         "center_xy",
         "presence",
+        "hidden",
         "causal_drop",
         "find_all",
         "match_count",
+        "total_count",
+        "category_counts",
         "votes",
         "individual_presence",
     )
@@ -65,9 +68,23 @@ def evidence(result):
                 "causal_drop",
                 "overlap",
                 "support",
+                "category",
+                "category_index",
+                "category_rank",
             )
         }
         for row in (result.get("matches") or [])
+    ]
+    data["categories"] = [
+        {
+            "index": row.get("index"),
+            "query": row.get("query"),
+            "status": row.get("status"),
+            "decision": row.get("decision"),
+            "count": row.get("count"),
+            "peak_visible": row.get("peak_visible"),
+        }
+        for row in (result.get("categories") or [])
     ]
     first = result.get("fallback_from") or result
     data["fallback"] = first is not result
@@ -89,6 +106,8 @@ def evidence(result):
                     "overlap",
                     "accepted",
                     "estimate",
+                    "category",
+                    "category_index",
                 )
             }
             for row in source.get(group) or []
@@ -167,6 +186,7 @@ PAGE = """<!doctype html>
 <nav aria-label="Search stages"><div id="steps"></div>
 <div class="shortcuts"><button id="prev" aria-label="Previous stage">←</button>
 <button id="next" aria-label="Next stage">→</button></div></nav>
+<div id="catbar" hidden aria-label="Category filter"></div>
 <section><div class="map">
 <div class="frame"><img id="source" alt="Original search board" src="data:image/png;base64,%SOURCE%">
 <svg id="overlay" xmlns="http://www.w3.org/2000/svg" aria-label="Source coordinates"></svg></div>
@@ -203,6 +223,10 @@ nav{margin-bottom:16px;border-bottom:1px solid var(--line)}
 #steps span{font:12px var(--mono);margin-right:8px;opacity:.7}
 #steps [aria-pressed=true]{border-bottom:2px solid var(--mint);color:var(--mint)}
 .shortcuts{gap:4px}.shortcuts button{font-size:20px;padding:1px 10px;border-color:var(--line)}
+#catbar{display:flex;flex-wrap:wrap;gap:8px;margin:-4px 0 14px}#catbar[hidden]{display:none}
+#catbar button{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;font:12px var(--mono);color:var(--paper);background:#161c1d}
+#catbar button[aria-pressed=true]{border-color:var(--mint);background:#192e27;color:var(--mint)}
+.swatch{width:10px;height:10px;border-radius:50%;display:inline-block}
 section{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,26%,400px);gap:16px;align-items:start}
 .map,aside{background:#161c1d;border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .map{background:#050808}.frame{position:relative;width:fit-content;margin:auto}
@@ -253,9 +277,14 @@ stage('Regions',data.regions,'Tile shading follows Jev’s presence score. The s
 stage('Close-ups',data.checks,'Each close-up records a second look. The smaller frame shows the refined location.');
 const uncertain = !final, proposal = data.status==='proposal';
 const multiMatches = Array.isArray(data.matches) && data.matches.length > 0;
+const hasCategories = Array.isArray(data.categories) && data.categories.length >= 2;
+const CAT_COLORS = ['#00f0ff','#ff1e8a','#ccff00','#ffb800','#b366ff','#ff5e5b'];
+const catColor = idx => CAT_COLORS[Math.abs(idx||0)%CAT_COLORS.length];
+let activeCat = -1;
 stages.push({title:'Result', rows:multiMatches?data.matches:final?[winner||{box_xywh:final}]:[], note:ranked&&data.screen.length?rankNote:uncertain?
     (data.checks.some(c=>c.accepted)?'Several distinct locations passed verification. The search requires a unique match.':
     'The search returned no location. Earlier stages show the available evidence.'):
+    hasCategories?'Verified '+data.matches.length+' matches across '+data.categories.length+' categories. Filter by category pill above or click any match.':
     multiMatches&&data.matches.length>1?'All '+data.matches.length+' matches passed causal deletion verification. Select any numbered match to inspect its show -> hide proof.':
     proposal?'Local proposal only. No Jev decision was requested.':
     calls.length&&!data.fallback?'Box and Choice votes are mapped back to the original board.':
@@ -330,13 +359,13 @@ function shape(tag,attrs) {
     el.setAttribute('vector-effect','non-scaling-stroke');
     svg.appendChild(el);
 }
-function mark(box,selected,score,badge) {
+function mark(box,selected,score,badge,accent) {
     const [x,y,width,height]=box, rect={x,y,width,height};
-    const mint='#79efbf';
-    const ink=selected?mint:'#fff9e5';
+    const mint=accent||'#79efbf';
+    const ink=selected?mint:(accent||'#fff9e5');
     shape('rect',{...rect,fill:'none',stroke:'#030605','stroke-width':selected?5:3,'stroke-opacity':.75});
     shape('rect',{...rect,fill:mint,'fill-opacity':score==null?0:.32*Math.max(0,score),
-                  stroke:ink,'stroke-opacity':selected?1:.68,'stroke-width':selected?2.5:1});
+                  stroke:ink,'stroke-opacity':selected?1:(accent?.85:.68),'stroke-width':selected?2.5:(accent?1.8:1)});
     if(selected && Math.max(width/W,height/H)<.08) {
         const r=Math.max(Math.hypot(width,height)*.8,Math.min(W,H)*.037);
         const circle={cx:x+width/2,cy:y+height/2,r,fill:'none'};
@@ -371,26 +400,39 @@ function highlight(nodes,index) {
     const on=nodes.children[index];
     if(on) nodes.scrollLeft=on.offsetLeft-nodes.children[0].offsetLeft;
 }
+function currentRows() {
+    const last=step===stages.length-1, rows=stages[step].rows;
+    if(last && hasCategories && activeCat>=0)
+        return rows.filter(r=>r.category_index===activeCat);
+    return rows;
+}
+function matchBadge(row,idx) {
+    if(hasCategories && row && row.category_index!=null)
+        return 'C'+(row.category_index+1)+' #'+(row.category_rank||(idx+1));
+    return '#'+(idx+1);
+}
 function select(i) {
-    const {title,rows,note}=stages[step], last=step===stages.length-1;
+    const {title,note}=stages[step], last=step===stages.length-1, rows=currentRows();
     active=i;
     highlight($('strip'),i);
     svg.replaceChildren();
     $('receipts').replaceChildren();
     $('hide').hidden=true;
     $('stage').textContent=title+(rows.length>1?' / '+(i+1)+' of '+rows.length:'');
-    $('explain').textContent=note;
-    const numbered = last && multiMatches && rows.length > 1;
-    for(const [j,row] of rows.entries()) if(j!==i) mark(row.box_xywh,false,row.score,numbered?'#'+(j+1):null);
+    $('explain').textContent=rows.length||!hasCategories||activeCat<0?note:'No verified matches for this category.';
+    const numbered = last && multiMatches && (rows.length > 1 || hasCategories);
+    for(const [j,row] of rows.entries()) if(j!==i)
+        mark(row.box_xywh,false,row.score,numbered?matchBadge(row,j):null,hasCategories?catColor(row.category_index):null);
     const row=rows[i], area=row?.box_xywh, focus=row?.proposal||area;
     if(row?.proposal) mark(area,false,row.score);
-    if(focus) mark(focus,true,null,numbered?'#'+(i+1):null);
-    inspect(focus,focus?(numbered?'Match #'+(i+1):'Source crop'):'Full board',last?(row?.center_xy||data.center_xy):null);
+    if(focus) mark(focus,true,null,numbered?matchBadge(row,i):null,hasCategories?catColor(row.category_index):null);
+    inspect(focus,focus?(numbered?'Match '+matchBadge(row,i):'Source crop'):'Full board',last?(row?.center_xy||data.center_xy):null);
     if(!step) {
         if(data.proposals!=null) receipt('Local proposals',fmt(data.proposals));
         if(data.local_ms!=null) receipt('Local search',fmt(data.local_ms)+' ms');
     }
-    const matchCheck = last && multiMatches && row ? data.checks.find(c=>c.accepted && String(c.estimate||c.proposal)===String(row.box_xywh)) : null;
+    if(row?.category) receipt('Category',row.category);
+    const matchCheck = last && multiMatches && row ? data.checks.find(c=>c.accepted && String(c.estimate||c.proposal)===String(row.box_xywh) && (row.category_index==null || c.category_index==null || c.category_index===row.category_index)) : null;
     const check=last?(matchCheck||chosen):row;
     const hasMask=check?.coarse && check.hidden!=null;
     if(hasMask) comparison(check,last);
@@ -412,6 +454,7 @@ function select(i) {
         if(data.decision) receipt('Decision',({
             verified_rank:'Verified match',no_verified_match:'No verified match',ambiguous_rank:'Verified crops tied',
             causal_verified:'Causal deletion verified',causal_verified_all:'All matches causally verified',
+            causal_verified_batch:'All categories causally verified',
             causal_veto:'Causal deletion vetoed',overlap_veto:'Geometric overlap vetoed',
             no_coarse_match:'No coarse tile match',ambiguous_match:'Multiple distinct targets',
             clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'
@@ -433,17 +476,34 @@ function select(i) {
         });
     }
 }
+function renderCatBar() {
+    const bar=$('catbar');
+    if(!hasCategories || step!==stages.length-1) { bar.hidden=true; return; }
+    bar.hidden=false;
+    bar.replaceChildren();
+    const mk=(label,idx,color)=>{
+        const b=element('button',bar);
+        b.setAttribute('aria-pressed',activeCat===idx);
+        if(color) { const s=element('span',b,null,'swatch'); s.style.background=color; }
+        b.append(label);
+        b.onclick=()=>{ activeCat=idx; show(step); };
+    };
+    mk('ALL · '+data.matches.length,-1,null);
+    data.categories.forEach(c=>mk(c.query+' · '+c.count,c.index,catColor(c.index)));
+}
 function show(index) {
     step=(index+stages.length)%stages.length;
     highlight($('steps'),step);
+    renderCatBar();
     $('strip').replaceChildren();
-    const rows=stages[step].rows;
-    if(step!==stages.length-1 || rows.length>1) rows.forEach((r,i)=>{
+    const rows=currentRows();
+    if(step!==stages.length-1 || rows.length>1 || (hasCategories && rows.length>0)) rows.forEach((r,i)=>{
         const b=element('button',$('strip')), preview=element('canvas',b);
         preview.width=preview.height=104;
         draw(preview,r.proposal||r.box_xywh);
         const label=element('div',b), n=r.score??r.correlation;
-        element('small',label,'#'+(r.rank??(i+1))); label.append(n==null?'View':fmt(n));
+        element('small',label,hasCategories&&r.category_index!=null?matchBadge(r,i):'#'+(r.rank??(i+1)));
+        label.append(n==null?'View':fmt(n));
         b.onclick=()=>select(i);
     });
     select(0);
@@ -456,7 +516,7 @@ function point(e) {
 svg.onpointermove=e=>$('cursor').textContent=pair(...point(e));
 svg.onpointerleave=()=>$('cursor').textContent='Select a point to inspect';
 svg.onclick=e=>{
-    const [x,y]=point(e), rows=stages[step].rows;
+    const [x,y]=point(e), rows=currentRows();
     const nearest=rows.map((r,i)=>{
         const [l,t,w,h]=r.box_xywh;
         const inside=x>=l&&x<l+w&&y>=t&&y<t+h;
@@ -481,7 +541,10 @@ function start() {
     }
     $('model').textContent=data.model||data.mode;
     $('dimensions').textContent=size(W,H);
-    if(data.find_all && multiMatches) {
+    if(hasCategories && multiMatches) {
+        $('headline').textContent='Found ';
+        element('span',$('headline'),data.matches.length+(data.matches.length===1?' match':' matches')+' · '+data.categories.length+' categories');
+    } else if(data.find_all && multiMatches) {
         $('headline').textContent='Found ';
         element('span',$('headline'),data.matches.length+(data.matches.length===1?' match':' matches'));
     } else {
@@ -490,6 +553,7 @@ function start() {
     }
     const m=data.metrics;
     if(data.find_all && data.match_count!=null) stat('Matches',fmt(data.match_count));
+    if(hasCategories) stat('Categories',fmt(data.categories.length));
     if(data.search_ms!=null) stat('Search time',fmt(data.search_ms)+' ms');
     if(m.requests!=null) stat('Requests',fmt(m.requests));
     if(m.input_tokens!=null) stat('Input tokens',fmt(m.input_tokens));
@@ -505,7 +569,7 @@ function start() {
     $('prev').onclick=()=>show(step-1); $('next').onclick=()=>show(step+1);
     document.addEventListener('keydown',e=>{
         if(e.altKey||e.ctrlKey||e.metaKey) return;
-        const n=stages[step].rows.length;
+        const n=currentRows().length;
         if(e.key==='ArrowLeft'||e.key==='ArrowRight') show(step+(e.key==='ArrowLeft'?-1:1));
         else if(n>1&&(e.key==='ArrowUp'||e.key==='ArrowDown'))
             select((active+n+(e.key==='ArrowUp'?-1:1))%n);

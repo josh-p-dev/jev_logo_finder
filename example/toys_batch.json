@@ -1,0 +1,3970 @@
+{
+  "mode": "find",
+  "find_query": "red and white rocket ship, green dinosaur, people wearing red and white stripes, purple elephant",
+  "find_all": true,
+  "status": "found",
+  "decision": "causal_verified_batch",
+  "box_xywh": [
+    605,
+    76,
+    94,
+    164
+  ],
+  "presence": 0.78,
+  "hidden": 0.02,
+  "causal_drop": 0.76,
+  "peak_visible": 0.82,
+  "categories": [
+    {
+      "index": 0,
+      "query": "red and white rocket ship",
+      "status": "found",
+      "decision": "causal_verified_all",
+      "count": 2,
+      "peak_visible": 0.78,
+      "matches": [
+        {
+          "box_xywh": [
+            605,
+            76,
+            94,
+            164
+          ],
+          "center_xy": [
+            652,
+            158
+          ],
+          "score": 0.78,
+          "hidden": 0.02,
+          "causal_drop": 0.76,
+          "overlap": 0.5255742725880551,
+          "support": 1,
+          "category": "red and white rocket ship",
+          "category_index": 0,
+          "category_rank": 1
+        },
+        {
+          "box_xywh": [
+            623,
+            190,
+            64,
+            114
+          ],
+          "center_xy": [
+            655,
+            247
+          ],
+          "score": 0.53,
+          "hidden": 0.02,
+          "causal_drop": 0.51,
+          "overlap": 0.455982373790593,
+          "support": 1,
+          "category": "red and white rocket ship",
+          "category_index": 0,
+          "category_rank": 2
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "query": "green dinosaur",
+      "status": "found",
+      "decision": "causal_verified_all",
+      "count": 3,
+      "peak_visible": 0.82,
+      "matches": [
+        {
+          "box_xywh": [
+            897,
+            4,
+            21,
+            53
+          ],
+          "center_xy": [
+            907,
+            30
+          ],
+          "score": 0.82,
+          "hidden": 0.03,
+          "causal_drop": 0.79,
+          "overlap": 0.6756756756756757,
+          "support": 3,
+          "category": "green dinosaur",
+          "category_index": 1,
+          "category_rank": 1
+        },
+        {
+          "box_xywh": [
+            433,
+            62,
+            30,
+            31
+          ],
+          "center_xy": [
+            448,
+            77
+          ],
+          "score": 0.74,
+          "hidden": 0.02,
+          "causal_drop": 0.72,
+          "overlap": 0.7758620689655172,
+          "support": 1,
+          "category": "green dinosaur",
+          "category_index": 1,
+          "category_rank": 2
+        },
+        {
+          "box_xywh": [
+            564,
+            8,
+            45,
+            73
+          ],
+          "center_xy": [
+            586,
+            44
+          ],
+          "score": 0.55,
+          "hidden": 0.02,
+          "causal_drop": 0.53,
+          "overlap": 0.6892307692307692,
+          "support": 1,
+          "category": "green dinosaur",
+          "category_index": 1,
+          "category_rank": 3
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "query": "people wearing red and white stripes",
+      "status": "found",
+      "decision": "causal_verified_all",
+      "count": 1,
+      "peak_visible": 0.74,
+      "matches": [
+        {
+          "box_xywh": [
+            325,
+            525,
+            12,
+            18
+          ],
+          "center_xy": [
+            331,
+            534
+          ],
+          "score": 0.74,
+          "hidden": 0.03,
+          "causal_drop": 0.71,
+          "overlap": 0.391304347826087,
+          "support": 1,
+          "category": "people wearing red and white stripes",
+          "category_index": 2,
+          "category_rank": 1
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "query": "purple elephant",
+      "status": "uncertain",
+      "decision": "no_verified_match",
+      "count": 0,
+      "peak_visible": 0.1,
+      "matches": []
+    }
+  ],
+  "category_counts": {
+    "red and white rocket ship": 2,
+    "green dinosaur": 3,
+    "people wearing red and white stripes": 1,
+    "purple elephant": 0
+  },
+  "total_count": 6,
+  "match_count": 6,
+  "matches": [
+    {
+      "box_xywh": [
+        605,
+        76,
+        94,
+        164
+      ],
+      "center_xy": [
+        652,
+        158
+      ],
+      "score": 0.78,
+      "hidden": 0.02,
+      "causal_drop": 0.76,
+      "overlap": 0.5255742725880551,
+      "support": 1,
+      "category": "red and white rocket ship",
+      "category_index": 0,
+      "category_rank": 1
+    },
+    {
+      "box_xywh": [
+        623,
+        190,
+        64,
+        114
+      ],
+      "center_xy": [
+        655,
+        247
+      ],
+      "score": 0.53,
+      "hidden": 0.02,
+      "causal_drop": 0.51,
+      "overlap": 0.455982373790593,
+      "support": 1,
+      "category": "red and white rocket ship",
+      "category_index": 0,
+      "category_rank": 2
+    },
+    {
+      "box_xywh": [
+        897,
+        4,
+        21,
+        53
+      ],
+      "center_xy": [
+        907,
+        30
+      ],
+      "score": 0.82,
+      "hidden": 0.03,
+      "causal_drop": 0.79,
+      "overlap": 0.6756756756756757,
+      "support": 3,
+      "category": "green dinosaur",
+      "category_index": 1,
+      "category_rank": 1
+    },
+    {
+      "box_xywh": [
+        433,
+        62,
+        30,
+        31
+      ],
+      "center_xy": [
+        448,
+        77
+      ],
+      "score": 0.74,
+      "hidden": 0.02,
+      "causal_drop": 0.72,
+      "overlap": 0.7758620689655172,
+      "support": 1,
+      "category": "green dinosaur",
+      "category_index": 1,
+      "category_rank": 2
+    },
+    {
+      "box_xywh": [
+        564,
+        8,
+        45,
+        73
+      ],
+      "center_xy": [
+        586,
+        44
+      ],
+      "score": 0.55,
+      "hidden": 0.02,
+      "causal_drop": 0.53,
+      "overlap": 0.6892307692307692,
+      "support": 1,
+      "category": "green dinosaur",
+      "category_index": 1,
+      "category_rank": 3
+    },
+    {
+      "box_xywh": [
+        325,
+        525,
+        12,
+        18
+      ],
+      "center_xy": [
+        331,
+        534
+      ],
+      "score": 0.74,
+      "hidden": 0.03,
+      "causal_drop": 0.71,
+      "overlap": 0.391304347826087,
+      "support": 1,
+      "category": "people wearing red and white stripes",
+      "category_index": 2,
+      "category_rank": 1
+    }
+  ],
+  "levels": [],
+  "regions": [
+    {
+      "box_xywh": [
+        0,
+        0,
+        316,
+        365
+      ],
+      "score": 0.41,
+      "confidence": 0.11,
+      "proposal": [
+        177,
+        277,
+        69,
+        55
+      ],
+      "multi": "one",
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        236,
+        0,
+        316,
+        365
+      ],
+      "score": 0.38,
+      "confidence": 0.07,
+      "proposal": [
+        312,
+        77,
+        73,
+        76
+      ],
+      "multi": "one",
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        472,
+        0,
+        316,
+        365
+      ],
+      "score": 0.64,
+      "confidence": 0.58,
+      "proposal": [
+        624,
+        51,
+        72,
+        237
+      ],
+      "multi": "one",
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        472,
+        0,
+        316,
+        365
+      ],
+      "score": 0.46,
+      "confidence": 0.08,
+      "proposal": [
+        542,
+        18,
+        31,
+        102
+      ],
+      "multi": "none",
+      "ior_round": 1,
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        708,
+        0,
+        316,
+        365
+      ],
+      "score": 0.4,
+      "confidence": 0.23,
+      "proposal": [
+        850,
+        157,
+        13,
+        40
+      ],
+      "multi": "one",
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        0,
+        273,
+        316,
+        365
+      ],
+      "score": 0.43,
+      "confidence": 0.05,
+      "proposal": [
+        111,
+        291,
+        34,
+        139
+      ],
+      "multi": "one",
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        236,
+        273,
+        316,
+        365
+      ],
+      "score": 0.36,
+      "confidence": 0.21,
+      "proposal": [
+        489,
+        288,
+        47,
+        76
+      ],
+      "multi": "none",
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        472,
+        273,
+        316,
+        365
+      ],
+      "score": 0.41,
+      "confidence": 0.06,
+      "proposal": [
+        576,
+        280,
+        13,
+        81
+      ],
+      "multi": "none",
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        708,
+        273,
+        316,
+        365
+      ],
+      "score": 0.52,
+      "confidence": 0.39,
+      "proposal": [
+        819,
+        503,
+        22,
+        36
+      ],
+      "multi": "one",
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        0,
+        0,
+        316,
+        365
+      ],
+      "score": 0.41,
+      "confidence": 0.08,
+      "proposal": [
+        177,
+        204,
+        69,
+        77
+      ],
+      "multi": "one",
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        236,
+        0,
+        316,
+        365
+      ],
+      "score": 0.41,
+      "confidence": 0.19,
+      "proposal": [
+        422,
+        73,
+        32,
+        37
+      ],
+      "multi": "one",
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        472,
+        0,
+        316,
+        365
+      ],
+      "score": 0.43,
+      "confidence": 0.45,
+      "proposal": [
+        570,
+        15,
+        47,
+        76
+      ],
+      "multi": "one",
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        708,
+        0,
+        316,
+        365
+      ],
+      "score": 0.75,
+      "confidence": 0.34,
+      "proposal": [
+        910,
+        11,
+        16,
+        55
+      ],
+      "multi": "several",
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        708,
+        0,
+        316,
+        365
+      ],
+      "score": 0.59,
+      "confidence": 0.09,
+      "proposal": [
+        885,
+        11,
+        38,
+        69
+      ],
+      "multi": "one",
+      "ior_round": 1,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        708,
+        0,
+        316,
+        365
+      ],
+      "score": 0.66,
+      "confidence": 0.07,
+      "proposal": [
+        977,
+        7,
+        31,
+        70
+      ],
+      "multi": "several",
+      "ior_round": 2,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        708,
+        0,
+        316,
+        365
+      ],
+      "score": 0.6,
+      "confidence": 0.09,
+      "proposal": [
+        879,
+        40,
+        3,
+        70
+      ],
+      "multi": "one",
+      "ior_round": 3,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        0,
+        273,
+        316,
+        365
+      ],
+      "score": 0.49,
+      "confidence": 0.17,
+      "proposal": [
+        73,
+        353,
+        41,
+        51
+      ],
+      "multi": "one",
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        236,
+        273,
+        316,
+        365
+      ],
+      "score": 0.25,
+      "confidence": 0.03,
+      "proposal": [
+        306,
+        288,
+        72,
+        109
+      ],
+      "multi": "none",
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        472,
+        273,
+        316,
+        365
+      ],
+      "score": 0.29,
+      "confidence": 0.07,
+      "proposal": [
+        649,
+        390,
+        25,
+        40
+      ],
+      "multi": "none",
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        708,
+        273,
+        316,
+        365
+      ],
+      "score": 0.27,
+      "confidence": 0.06,
+      "proposal": [
+        951,
+        510,
+        38,
+        40
+      ],
+      "multi": "none",
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        0,
+        0,
+        316,
+        365
+      ],
+      "score": 0.6,
+      "confidence": 0.11,
+      "proposal": [
+        240,
+        201,
+        32,
+        3
+      ],
+      "multi": "several",
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        0,
+        0,
+        316,
+        365
+      ],
+      "score": 0.65,
+      "confidence": 0.13,
+      "proposal": [
+        221,
+        124,
+        32,
+        73
+      ],
+      "multi": "several",
+      "ior_round": 1,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        236,
+        0,
+        316,
+        365
+      ],
+      "score": 0.65,
+      "confidence": 0.12,
+      "proposal": [
+        381,
+        164,
+        7,
+        73
+      ],
+      "multi": "several",
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        236,
+        0,
+        316,
+        365
+      ],
+      "score": 0.65,
+      "confidence": 0.06,
+      "proposal": [
+        372,
+        15,
+        6,
+        149
+      ],
+      "multi": "several",
+      "ior_round": 1,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        236,
+        0,
+        316,
+        365
+      ],
+      "score": 0.69,
+      "confidence": 0.04,
+      "proposal": [
+        381,
+        164,
+        4,
+        33
+      ],
+      "multi": "several",
+      "ior_round": 2,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        472,
+        0,
+        316,
+        365
+      ],
+      "score": 0.49,
+      "confidence": 0.04,
+      "proposal": [
+        646,
+        197,
+        3,
+        88
+      ],
+      "multi": "none",
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        708,
+        0,
+        316,
+        365
+      ],
+      "score": 0.83,
+      "confidence": 0.22,
+      "proposal": [
+        879,
+        117,
+        6,
+        44
+      ],
+      "multi": "several",
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        708,
+        0,
+        316,
+        365
+      ],
+      "score": 0.58,
+      "confidence": 0.08,
+      "proposal": [
+        882,
+        128,
+        38,
+        69
+      ],
+      "multi": "one",
+      "ior_round": 1,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        0,
+        273,
+        316,
+        365
+      ],
+      "score": 0.79,
+      "confidence": 0.1,
+      "proposal": [
+        174,
+        503,
+        104,
+        44
+      ],
+      "multi": "several",
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        0,
+        273,
+        316,
+        365
+      ],
+      "score": 0.66,
+      "confidence": 0.05,
+      "proposal": [
+        104,
+        507,
+        38,
+        14
+      ],
+      "multi": "several",
+      "ior_round": 1,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        236,
+        273,
+        316,
+        365
+      ],
+      "score": 0.61,
+      "confidence": 0.04,
+      "proposal": [
+        343,
+        350,
+        35,
+        200
+      ],
+      "multi": "several",
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        236,
+        273,
+        316,
+        365
+      ],
+      "score": 0.79,
+      "confidence": 0.06,
+      "proposal": [
+        340,
+        507,
+        35,
+        11
+      ],
+      "multi": "several",
+      "ior_round": 1,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        236,
+        273,
+        316,
+        365
+      ],
+      "score": 0.77,
+      "confidence": 0.04,
+      "proposal": [
+        413,
+        507,
+        32,
+        40
+      ],
+      "multi": "several",
+      "ior_round": 2,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        236,
+        273,
+        316,
+        365
+      ],
+      "score": 0.77,
+      "confidence": 0.05,
+      "proposal": [
+        413,
+        477,
+        66,
+        70
+      ],
+      "multi": "several",
+      "ior_round": 3,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        472,
+        273,
+        316,
+        365
+      ],
+      "score": 0.63,
+      "confidence": 0.02,
+      "proposal": [
+        655,
+        284,
+        29,
+        339
+      ],
+      "multi": "several",
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        472,
+        273,
+        316,
+        365
+      ],
+      "score": 0.64,
+      "confidence": 0.03,
+      "proposal": [
+        725,
+        361,
+        44,
+        73
+      ],
+      "multi": "several",
+      "ior_round": 1,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        472,
+        273,
+        316,
+        365
+      ],
+      "score": 0.7,
+      "confidence": 0.09,
+      "proposal": [
+        687,
+        361,
+        35,
+        80
+      ],
+      "multi": "several",
+      "ior_round": 2,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        472,
+        273,
+        316,
+        365
+      ],
+      "score": 0.7,
+      "confidence": 0.02,
+      "proposal": [
+        722,
+        288,
+        31,
+        335
+      ],
+      "multi": "several",
+      "ior_round": 3,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        708,
+        273,
+        316,
+        365
+      ],
+      "score": 0.79,
+      "confidence": 0.21,
+      "proposal": [
+        746,
+        583,
+        63,
+        48
+      ],
+      "multi": "several",
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        708,
+        273,
+        316,
+        365
+      ],
+      "score": 0.61,
+      "confidence": 0.03,
+      "proposal": [
+        721,
+        350,
+        28,
+        43
+      ],
+      "multi": "several",
+      "ior_round": 1,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        708,
+        273,
+        316,
+        365
+      ],
+      "score": 0.59,
+      "confidence": 0.04,
+      "proposal": [
+        882,
+        353,
+        72,
+        44
+      ],
+      "multi": "several",
+      "ior_round": 2,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        708,
+        273,
+        316,
+        365
+      ],
+      "score": 0.58,
+      "confidence": 0.02,
+      "proposal": [
+        721,
+        521,
+        25,
+        102
+      ],
+      "multi": "several",
+      "ior_round": 3,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        0,
+        0,
+        316,
+        365
+      ],
+      "score": 0.24,
+      "confidence": 0.04,
+      "proposal": [
+        177,
+        161,
+        69,
+        40
+      ],
+      "multi": "none",
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        236,
+        0,
+        316,
+        365
+      ],
+      "score": 0.2,
+      "confidence": 0.02,
+      "proposal": [
+        508,
+        15,
+        28,
+        149
+      ],
+      "multi": "none",
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        472,
+        0,
+        316,
+        365
+      ],
+      "score": 0.25,
+      "confidence": 0.11,
+      "proposal": [
+        548,
+        15,
+        35,
+        73
+      ],
+      "multi": "none",
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        708,
+        0,
+        316,
+        365
+      ],
+      "score": 0.23,
+      "confidence": 0.09,
+      "proposal": [
+        920,
+        11,
+        34,
+        44
+      ],
+      "multi": "none",
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        0,
+        273,
+        316,
+        365
+      ],
+      "score": 0.25,
+      "confidence": 0.16,
+      "proposal": [
+        215,
+        368,
+        66,
+        73
+      ],
+      "multi": "none",
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        236,
+        273,
+        316,
+        365
+      ],
+      "score": 0.18,
+      "confidence": 0.05,
+      "proposal": [
+        271,
+        430,
+        38,
+        36
+      ],
+      "multi": "none",
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        472,
+        273,
+        316,
+        365
+      ],
+      "score": 0.23,
+      "confidence": 0.04,
+      "proposal": [
+        548,
+        361,
+        35,
+        73
+      ],
+      "multi": "none",
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        708,
+        273,
+        316,
+        365
+      ],
+      "score": 0.21,
+      "confidence": 0.16,
+      "proposal": [
+        853,
+        357,
+        32,
+        80
+      ],
+      "multi": "none",
+      "category": "purple elephant",
+      "category_index": 3
+    }
+  ],
+  "refinements": [
+    {
+      "box_xywh": [
+        304,
+        0,
+        711,
+        638
+      ],
+      "coarse": [
+        624,
+        51,
+        72,
+        237
+      ],
+      "support": 1,
+      "score": 0.74,
+      "confidence": 0.89,
+      "proposal": [
+        610,
+        45,
+        78,
+        197
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        776,
+        467,
+        108,
+        108
+      ],
+      "coarse": [
+        819,
+        503,
+        22,
+        36
+      ],
+      "support": 1,
+      "score": 0.55,
+      "confidence": 0.37,
+      "proposal": [
+        809,
+        506,
+        13,
+        33
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        404,
+        0,
+        306,
+        306
+      ],
+      "coarse": [
+        542,
+        18,
+        31,
+        102
+      ],
+      "support": 1,
+      "score": 0.45,
+      "confidence": 0.16,
+      "proposal": [
+        621,
+        43,
+        77,
+        254
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        0,
+        152,
+        417,
+        417
+      ],
+      "coarse": [
+        111,
+        291,
+        34,
+        139
+      ],
+      "support": 1,
+      "score": 0.53,
+      "confidence": 0.06,
+      "proposal": [
+        100,
+        165,
+        50,
+        366
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        108,
+        201,
+        207,
+        207
+      ],
+      "coarse": [
+        177,
+        277,
+        69,
+        55
+      ],
+      "support": 1,
+      "score": 0.43,
+      "confidence": 0.19,
+      "proposal": [
+        197,
+        292,
+        27,
+        41
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        461,
+        199,
+        243,
+        243
+      ],
+      "coarse": [
+        576,
+        280,
+        13,
+        81
+      ],
+      "support": 1,
+      "score": 0.66,
+      "confidence": 0.59,
+      "proposal": [
+        624,
+        204,
+        56,
+        85
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        796,
+        117,
+        120,
+        120
+      ],
+      "coarse": [
+        850,
+        157,
+        13,
+        40
+      ],
+      "support": 1,
+      "score": 0.33,
+      "confidence": 0.11,
+      "proposal": [
+        834,
+        142,
+        4,
+        25
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        234,
+        1,
+        228,
+        228
+      ],
+      "coarse": [
+        312,
+        77,
+        73,
+        76
+      ],
+      "support": 1,
+      "score": 0.34,
+      "confidence": 0.31,
+      "proposal": [
+        286,
+        8,
+        30,
+        39
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        398,
+        212,
+        228,
+        228
+      ],
+      "coarse": [
+        489,
+        288,
+        47,
+        76
+      ],
+      "support": 1,
+      "score": 0.32,
+      "confidence": 0.28,
+      "proposal": [
+        494,
+        340,
+        25,
+        27
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        836,
+        0,
+        165,
+        165
+      ],
+      "coarse": [
+        910,
+        11,
+        16,
+        55
+      ],
+      "support": 1,
+      "score": 0.87,
+      "confidence": 0.43,
+      "proposal": [
+        894,
+        3,
+        34,
+        58
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        480,
+        0,
+        228,
+        228
+      ],
+      "coarse": [
+        570,
+        15,
+        47,
+        76
+      ],
+      "support": 1,
+      "score": 0.55,
+      "confidence": 0.22,
+      "proposal": [
+        555,
+        7,
+        48,
+        75
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        814,
+        0,
+        210,
+        210
+      ],
+      "coarse": [
+        977,
+        7,
+        31,
+        70
+      ],
+      "support": 1,
+      "score": 0.87,
+      "confidence": 0.38,
+      "proposal": [
+        885,
+        4,
+        40,
+        51
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        776,
+        0,
+        210,
+        210
+      ],
+      "coarse": [
+        879,
+        40,
+        3,
+        70
+      ],
+      "support": 1,
+      "score": 0.8,
+      "confidence": 0.65,
+      "proposal": [
+        898,
+        4,
+        21,
+        51
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        800,
+        0,
+        207,
+        207
+      ],
+      "coarse": [
+        885,
+        11,
+        38,
+        69
+      ],
+      "support": 1,
+      "score": 0.85,
+      "confidence": 0.71,
+      "proposal": [
+        895,
+        6,
+        23,
+        46
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        17,
+        302,
+        153,
+        153
+      ],
+      "coarse": [
+        73,
+        353,
+        41,
+        51
+      ],
+      "support": 1,
+      "score": 0.22,
+      "confidence": 0.41,
+      "proposal": [
+        95,
+        365,
+        26,
+        40
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        96,
+        127,
+        231,
+        231
+      ],
+      "coarse": [
+        177,
+        204,
+        69,
+        77
+      ],
+      "support": 1,
+      "score": 0.52,
+      "confidence": 0.28,
+      "proposal": [
+        175,
+        226,
+        23,
+        23
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        382,
+        36,
+        111,
+        111
+      ],
+      "coarse": [
+        422,
+        73,
+        32,
+        37
+      ],
+      "support": 1,
+      "score": 0.78,
+      "confidence": 0.6,
+      "proposal": [
+        430,
+        63,
+        33,
+        30
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        602,
+        350,
+        120,
+        120
+      ],
+      "coarse": [
+        649,
+        390,
+        25,
+        40
+      ],
+      "support": 1,
+      "score": 0.36,
+      "confidence": 0.25,
+      "proposal": [
+        657,
+        378,
+        27,
+        25
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        904,
+        470,
+        120,
+        120
+      ],
+      "coarse": [
+        951,
+        510,
+        38,
+        40
+      ],
+      "support": 1,
+      "score": 0.47,
+      "confidence": 0.34,
+      "proposal": [
+        948,
+        523,
+        26,
+        15
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        178,
+        179,
+        327,
+        327
+      ],
+      "coarse": [
+        306,
+        288,
+        72,
+        109
+      ],
+      "support": 1,
+      "score": 0.3,
+      "confidence": 0.08,
+      "proposal": [
+        207,
+        257,
+        40,
+        72
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        816,
+        73,
+        132,
+        132
+      ],
+      "coarse": [
+        879,
+        117,
+        6,
+        44
+      ],
+      "support": 1,
+      "score": 0.48,
+      "confidence": 0.11,
+      "proposal": [
+        874,
+        78,
+        1,
+        50
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        70,
+        326,
+        312,
+        312
+      ],
+      "coarse": [
+        174,
+        503,
+        104,
+        44
+      ],
+      "support": 1,
+      "score": 0.76,
+      "confidence": 0.08,
+      "proposal": [
+        248,
+        470,
+        68,
+        59
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        305,
+        460,
+        105,
+        105
+      ],
+      "coarse": [
+        340,
+        507,
+        35,
+        11
+      ],
+      "support": 1,
+      "score": 0.86,
+      "confidence": 0.56,
+      "proposal": [
+        326,
+        523,
+        13,
+        22
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        683,
+        449,
+        189,
+        189
+      ],
+      "coarse": [
+        746,
+        583,
+        63,
+        48
+      ],
+      "support": 1,
+      "score": 0.85,
+      "confidence": 0.48,
+      "proposal": [
+        747,
+        593,
+        21,
+        37
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        369,
+        467,
+        120,
+        120
+      ],
+      "coarse": [
+        413,
+        507,
+        32,
+        40
+      ],
+      "support": 1,
+      "score": 0.57,
+      "confidence": 0.32,
+      "proposal": [
+        425,
+        521,
+        11,
+        23
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        341,
+        407,
+        210,
+        210
+      ],
+      "coarse": [
+        413,
+        477,
+        66,
+        70
+      ],
+      "support": 1,
+      "score": 0.63,
+      "confidence": 0.23,
+      "proposal": [
+        431,
+        506,
+        9,
+        33
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        584,
+        281,
+        240,
+        240
+      ],
+      "coarse": [
+        687,
+        361,
+        35,
+        80
+      ],
+      "support": 1,
+      "score": 0.61,
+      "confidence": 0.03,
+      "proposal": [
+        690,
+        293,
+        2,
+        118
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        19,
+        0,
+        1005,
+        638
+      ],
+      "coarse": [
+        722,
+        288,
+        31,
+        335
+      ],
+      "support": 1,
+      "score": 0.36,
+      "confidence": 0.08,
+      "proposal": [
+        592,
+        128,
+        90,
+        446
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        334,
+        131,
+        99,
+        99
+      ],
+      "coarse": [
+        381,
+        164,
+        4,
+        33
+      ],
+      "support": 1,
+      "score": 0.57,
+      "confidence": 0.06,
+      "proposal": [
+        345,
+        133,
+        21,
+        93
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        66,
+        457,
+        114,
+        114
+      ],
+      "coarse": [
+        104,
+        507,
+        38,
+        14
+      ],
+      "support": 1,
+      "score": 0.53,
+      "confidence": 0.14,
+      "proposal": [
+        104,
+        509,
+        11,
+        23
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        128,
+        51,
+        219,
+        219
+      ],
+      "coarse": [
+        221,
+        124,
+        32,
+        73
+      ],
+      "support": 1,
+      "score": 0.49,
+      "confidence": 0.1,
+      "proposal": [
+        218,
+        152,
+        11,
+        22
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        275,
+        91,
+        219,
+        219
+      ],
+      "coarse": [
+        381,
+        164,
+        7,
+        73
+      ],
+      "support": 1,
+      "score": 0.81,
+      "confidence": 0.09,
+      "proposal": [
+        347,
+        185,
+        22,
+        31
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        152,
+        0,
+        447,
+        447
+      ],
+      "coarse": [
+        372,
+        15,
+        6,
+        149
+      ],
+      "support": 1,
+      "score": 0.59,
+      "confidence": 0.13,
+      "proposal": [
+        304,
+        210,
+        45,
+        45
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        638,
+        288,
+        219,
+        219
+      ],
+      "coarse": [
+        725,
+        361,
+        44,
+        73
+      ],
+      "support": 1,
+      "score": 0.58,
+      "confidence": 0.07,
+      "proposal": [
+        732,
+        387,
+        2,
+        24
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        7,
+        0,
+        1017,
+        638
+      ],
+      "coarse": [
+        655,
+        284,
+        29,
+        339
+      ],
+      "support": 1,
+      "score": 0.36,
+      "confidence": 0.1,
+      "proposal": [
+        566,
+        300,
+        21,
+        274
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        60,
+        38,
+        600,
+        600
+      ],
+      "coarse": [
+        343,
+        350,
+        35,
+        200
+      ],
+      "support": 1,
+      "score": 0.6,
+      "confidence": 0.02,
+      "proposal": [
+        588,
+        170,
+        48,
+        438
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        670,
+        307,
+        129,
+        129
+      ],
+      "coarse": [
+        721,
+        350,
+        28,
+        43
+      ],
+      "support": 1,
+      "score": 0.52,
+      "confidence": 0.07,
+      "proposal": [
+        713,
+        362,
+        12,
+        4
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        208,
+        154,
+        96,
+        96
+      ],
+      "coarse": [
+        240,
+        201,
+        32,
+        3
+      ],
+      "support": 1,
+      "score": 0.28,
+      "confidence": 0.07,
+      "proposal": [
+        272,
+        208,
+        10,
+        20
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        808,
+        267,
+        216,
+        216
+      ],
+      "coarse": [
+        882,
+        353,
+        72,
+        44
+      ],
+      "support": 1,
+      "score": 0.54,
+      "confidence": 0.06,
+      "proposal": [
+        879,
+        278,
+        22,
+        62
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        798,
+        59,
+        207,
+        207
+      ],
+      "coarse": [
+        882,
+        128,
+        38,
+        69
+      ],
+      "support": 1,
+      "score": 0.66,
+      "confidence": 0.09,
+      "proposal": [
+        912,
+        80,
+        10,
+        27
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        580,
+        332,
+        306,
+        306
+      ],
+      "coarse": [
+        721,
+        521,
+        25,
+        102
+      ],
+      "support": 1,
+      "score": 0.83,
+      "confidence": 0.25,
+      "proposal": [
+        745,
+        565,
+        34,
+        49
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        516,
+        109,
+        264,
+        264
+      ],
+      "coarse": [
+        646,
+        197,
+        3,
+        88
+      ],
+      "support": 1,
+      "score": 0.51,
+      "confidence": 0.06,
+      "proposal": [
+        590,
+        252,
+        16,
+        34
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        456,
+        0,
+        219,
+        219
+      ],
+      "coarse": [
+        548,
+        15,
+        35,
+        73
+      ],
+      "support": 1,
+      "score": 0.19,
+      "confidence": 0.04,
+      "proposal": [
+        644,
+        9,
+        20,
+        41
+      ],
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        138,
+        295,
+        219,
+        219
+      ],
+      "coarse": [
+        215,
+        368,
+        66,
+        73
+      ],
+      "support": 1,
+      "score": 0.09,
+      "confidence": 0.08,
+      "proposal": [
+        210,
+        304,
+        27,
+        107
+      ],
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        108,
+        78,
+        207,
+        207
+      ],
+      "coarse": [
+        177,
+        161,
+        69,
+        40
+      ],
+      "support": 1,
+      "score": 0.19,
+      "confidence": 0.09,
+      "proposal": [
+        199,
+        88,
+        23,
+        83
+      ],
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        871,
+        0,
+        132,
+        132
+      ],
+      "coarse": [
+        920,
+        11,
+        34,
+        44
+      ],
+      "support": 1,
+      "score": 0.09,
+      "confidence": 0.02,
+      "proposal": [
+        901,
+        4,
+        97,
+        57
+      ],
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        456,
+        288,
+        219,
+        219
+      ],
+      "coarse": [
+        548,
+        361,
+        35,
+        73
+      ],
+      "support": 1,
+      "score": 0.16,
+      "confidence": 0.11,
+      "proposal": [
+        579,
+        336,
+        26,
+        68
+      ],
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        749,
+        277,
+        240,
+        240
+      ],
+      "coarse": [
+        853,
+        357,
+        32,
+        80
+      ],
+      "support": 1,
+      "score": 0.16,
+      "confidence": 0.18,
+      "proposal": [
+        855,
+        354,
+        31,
+        33
+      ],
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        298,
+        0,
+        447,
+        447
+      ],
+      "coarse": [
+        508,
+        15,
+        28,
+        149
+      ],
+      "support": 1,
+      "score": 0.19,
+      "confidence": 0.1,
+      "proposal": [
+        589,
+        13,
+        8,
+        81
+      ],
+      "category": "purple elephant",
+      "category_index": 3
+    }
+  ],
+  "checks": [
+    {
+      "box_xywh": [
+        472,
+        0,
+        355,
+        355
+      ],
+      "coarse": [
+        610,
+        45,
+        78,
+        197
+      ],
+      "support": 1,
+      "proposal": [
+        600,
+        106,
+        110,
+        132
+      ],
+      "score": 0.78,
+      "hidden": 0.02,
+      "causal_drop": 0.76,
+      "overlap": 0.5255742725880551,
+      "causal_passed": true,
+      "accepted": true,
+      "estimate": [
+        605,
+        76,
+        94,
+        164
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        576,
+        170,
+        153,
+        153
+      ],
+      "coarse": [
+        624,
+        204,
+        56,
+        85
+      ],
+      "support": 1,
+      "proposal": [
+        622,
+        175,
+        73,
+        143
+      ],
+      "score": 0.53,
+      "hidden": 0.02,
+      "causal_drop": 0.51,
+      "overlap": 0.455982373790593,
+      "causal_passed": true,
+      "accepted": true,
+      "estimate": [
+        623,
+        190,
+        64,
+        114
+      ],
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        792,
+        492,
+        61,
+        61
+      ],
+      "coarse": [
+        814,
+        505,
+        18,
+        34
+      ],
+      "support": 1,
+      "proposal": [
+        795,
+        494,
+        18,
+        57
+      ],
+      "score": 0.13,
+      "hidden": 0.03,
+      "causal_drop": 0.1,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        2,
+        230,
+        250,
+        250
+      ],
+      "coarse": [
+        106,
+        285,
+        42,
+        139
+      ],
+      "support": 1,
+      "proposal": [
+        214,
+        282,
+        26,
+        30
+      ],
+      "score": 0.11,
+      "hidden": 0.03,
+      "causal_drop": 0.08,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        466,
+        0,
+        184,
+        184
+      ],
+      "coarse": [
+        542,
+        18,
+        31,
+        102
+      ],
+      "support": 1,
+      "proposal": [
+        613,
+        101,
+        33,
+        77
+      ],
+      "score": 0.12,
+      "hidden": 0.02,
+      "causal_drop": 0.1,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        148,
+        246,
+        124,
+        124
+      ],
+      "coarse": [
+        176,
+        284,
+        69,
+        48
+      ],
+      "support": 1,
+      "proposal": [
+        190,
+        303,
+        27,
+        25
+      ],
+      "score": 0.17,
+      "hidden": 0.03,
+      "causal_drop": 0.14,
+      "overlap": 0.20380434782608695,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        280,
+        46,
+        137,
+        137
+      ],
+      "coarse": [
+        312,
+        77,
+        73,
+        76
+      ],
+      "support": 1,
+      "proposal": [
+        287,
+        51,
+        98,
+        58
+      ],
+      "score": 0.13,
+      "hidden": 0.02,
+      "causal_drop": 0.11,
+      "overlap": 0.26258992805755393,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        442,
+        272,
+        137,
+        137
+      ],
+      "coarse": [
+        492,
+        302,
+        36,
+        76
+      ],
+      "support": 1,
+      "proposal": [
+        501,
+        334,
+        4,
+        13
+      ],
+      "score": 0.17,
+      "hidden": 0.02,
+      "causal_drop": 0.15,
+      "overlap": 0.019005847953216373,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        820,
+        141,
+        72,
+        72
+      ],
+      "coarse": [
+        850,
+        157,
+        13,
+        40
+      ],
+      "support": 1,
+      "proposal": [
+        826,
+        143,
+        17,
+        23
+      ],
+      "score": 0.06,
+      "hidden": 0.03,
+      "causal_drop": 0.03,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "red and white rocket ship",
+      "category_index": 0
+    },
+    {
+      "box_xywh": [
+        864,
+        0,
+        90,
+        90
+      ],
+      "coarse": [
+        899,
+        6,
+        20,
+        50
+      ],
+      "support": 3,
+      "proposal": [
+        895,
+        3,
+        22,
+        56
+      ],
+      "score": 0.82,
+      "hidden": 0.03,
+      "causal_drop": 0.79,
+      "overlap": 0.6756756756756757,
+      "causal_passed": true,
+      "accepted": true,
+      "estimate": [
+        897,
+        4,
+        21,
+        53
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        417,
+        48,
+        59,
+        59
+      ],
+      "coarse": [
+        430,
+        63,
+        33,
+        30
+      ],
+      "support": 1,
+      "proposal": [
+        436,
+        61,
+        27,
+        32
+      ],
+      "score": 0.74,
+      "hidden": 0.02,
+      "causal_drop": 0.72,
+      "overlap": 0.7758620689655172,
+      "causal_passed": true,
+      "accepted": true,
+      "estimate": [
+        433,
+        62,
+        30,
+        31
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        898,
+        0,
+        126,
+        126
+      ],
+      "coarse": [
+        977,
+        7,
+        31,
+        70
+      ],
+      "support": 1,
+      "proposal": [
+        902,
+        3,
+        24,
+        54
+      ],
+      "score": 0.11,
+      "hidden": 0.03,
+      "causal_drop": 0.08,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        930,
+        494,
+        72,
+        72
+      ],
+      "coarse": [
+        950,
+        510,
+        32,
+        40
+      ],
+      "support": 1,
+      "proposal": [
+        954,
+        508,
+        29,
+        25
+      ],
+      "score": 0.35,
+      "hidden": 0.02,
+      "causal_drop": 0.33,
+      "overlap": 0.47318148420279205,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        129,
+        171,
+        139,
+        139
+      ],
+      "coarse": [
+        164,
+        202,
+        69,
+        77
+      ],
+      "support": 1,
+      "proposal": [
+        189,
+        247,
+        18,
+        16
+      ],
+      "score": 0.26,
+      "hidden": 0.03,
+      "causal_drop": 0.23,
+      "overlap": 0.05420666290231508,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        518,
+        0,
+        137,
+        137
+      ],
+      "coarse": [
+        562,
+        11,
+        48,
+        76
+      ],
+      "support": 1,
+      "proposal": [
+        566,
+        5,
+        42,
+        70
+      ],
+      "score": 0.55,
+      "hidden": 0.02,
+      "causal_drop": 0.53,
+      "overlap": 0.6892307692307692,
+      "causal_passed": true,
+      "accepted": true,
+      "estimate": [
+        564,
+        8,
+        45,
+        73
+      ],
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        60,
+        340,
+        83,
+        83
+      ],
+      "coarse": [
+        84,
+        359,
+        34,
+        46
+      ],
+      "support": 1,
+      "proposal": [
+        106,
+        342,
+        17,
+        54
+      ],
+      "score": 0.2,
+      "hidden": 0.02,
+      "causal_drop": 0.18,
+      "overlap": 0.21786064769381747,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        637,
+        371,
+        58,
+        58
+      ],
+      "coarse": [
+        653,
+        384,
+        26,
+        32
+      ],
+      "support": 1,
+      "proposal": [
+        656,
+        373,
+        13,
+        24
+      ],
+      "score": 0.13,
+      "hidden": 0.02,
+      "causal_drop": 0.11,
+      "overlap": 0.17333333333333334,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        244,
+        244,
+        196,
+        196
+      ],
+      "coarse": [
+        306,
+        288,
+        72,
+        109
+      ],
+      "support": 1,
+      "proposal": [
+        311,
+        293,
+        17,
+        39
+      ],
+      "score": 0.24,
+      "hidden": 0.02,
+      "causal_drop": 0.22,
+      "overlap": 0.08448012232415902,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "green dinosaur",
+      "category_index": 1
+    },
+    {
+      "box_xywh": [
+        312,
+        514,
+        40,
+        40
+      ],
+      "coarse": [
+        326,
+        523,
+        13,
+        22
+      ],
+      "support": 1,
+      "proposal": [
+        325,
+        527,
+        10,
+        13
+      ],
+      "score": 0.74,
+      "hidden": 0.03,
+      "causal_drop": 0.71,
+      "overlap": 0.391304347826087,
+      "causal_passed": true,
+      "accepted": true,
+      "estimate": [
+        325,
+        525,
+        12,
+        18
+      ],
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        711,
+        525,
+        113,
+        113
+      ],
+      "coarse": [
+        736,
+        588,
+        63,
+        42
+      ],
+      "support": 1,
+      "proposal": [
+        749,
+        562,
+        11,
+        15
+      ],
+      "score": 0.41,
+      "hidden": 0.03,
+      "causal_drop": 0.38,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        656,
+        454,
+        184,
+        184
+      ],
+      "coarse": [
+        733,
+        530,
+        30,
+        102
+      ],
+      "support": 1,
+      "proposal": [
+        776,
+        557,
+        20,
+        61
+      ],
+      "score": 0.17,
+      "hidden": 0.03,
+      "causal_drop": 0.14,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        319,
+        135,
+        131,
+        131
+      ],
+      "coarse": [
+        381,
+        164,
+        7,
+        73
+      ],
+      "support": 1,
+      "proposal": [
+        348,
+        194,
+        14,
+        12
+      ],
+      "score": 0.38,
+      "hidden": 0.06,
+      "causal_drop": 0.32,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        176,
+        434,
+        155,
+        155
+      ],
+      "coarse": [
+        211,
+        486,
+        86,
+        52
+      ],
+      "support": 1,
+      "proposal": [
+        264,
+        487,
+        16,
+        29
+      ],
+      "score": 0.4,
+      "hidden": 0.03,
+      "causal_drop": 0.37,
+      "overlap": 0.1037567084078712,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        401,
+        501,
+        58,
+        58
+      ],
+      "coarse": [
+        414,
+        514,
+        32,
+        32
+      ],
+      "support": 1,
+      "proposal": [
+        432,
+        526,
+        8,
+        7
+      ],
+      "score": 0.53,
+      "hidden": 0.02,
+      "causal_drop": 0.51,
+      "overlap": 0.0546875,
+      "causal_passed": true,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        839,
+        100,
+        124,
+        124
+      ],
+      "coarse": [
+        882,
+        128,
+        38,
+        69
+      ],
+      "support": 1,
+      "proposal": null,
+      "score": 0.22,
+      "hidden": 0.03,
+      "causal_drop": 0.19,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        378,
+        454,
+        126,
+        126
+      ],
+      "coarse": [
+        408,
+        482,
+        66,
+        70
+      ],
+      "support": 1,
+      "proposal": [
+        444,
+        507,
+        5,
+        6
+      ],
+      "score": 0.54,
+      "hidden": 0.02,
+      "causal_drop": 0.52,
+      "overlap": 0.006493506493506494,
+      "causal_passed": true,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        608,
+        288,
+        178,
+        178
+      ],
+      "coarse": [
+        680,
+        327,
+        35,
+        99
+      ],
+      "support": 1,
+      "proposal": [
+        669,
+        366,
+        17,
+        18
+      ],
+      "score": 0.37,
+      "hidden": 0.02,
+      "causal_drop": 0.35,
+      "overlap": 0.029484029484029485,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        180,
+        270,
+        360,
+        360
+      ],
+      "coarse": [
+        343,
+        350,
+        35,
+        200
+      ],
+      "support": 1,
+      "proposal": [
+        414,
+        432,
+        40,
+        36
+      ],
+      "score": 0.29,
+      "hidden": 0.03,
+      "causal_drop": 0.26,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        241,
+        0,
+        268,
+        268
+      ],
+      "coarse": [
+        372,
+        15,
+        6,
+        149
+      ],
+      "support": 1,
+      "proposal": null,
+      "score": 0.41,
+      "hidden": 0.24,
+      "causal_drop": 0.17,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        674,
+        333,
+        131,
+        131
+      ],
+      "coarse": [
+        718,
+        362,
+        44,
+        73
+      ],
+      "support": 1,
+      "proposal": [
+        719,
+        340,
+        11,
+        52
+      ],
+      "score": 0.27,
+      "hidden": 0.02,
+      "causal_drop": 0.25,
+      "overlap": 0.09554140127388536,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        354,
+        151,
+        59,
+        59
+      ],
+      "coarse": [
+        381,
+        164,
+        4,
+        33
+      ],
+      "support": 1,
+      "proposal": [
+        386,
+        153,
+        13,
+        55
+      ],
+      "score": 0.08,
+      "hidden": 0.03,
+      "causal_drop": 0.05,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        853,
+        310,
+        130,
+        130
+      ],
+      "coarse": [
+        882,
+        353,
+        72,
+        44
+      ],
+      "support": 1,
+      "proposal": [
+        882,
+        316,
+        15,
+        52
+      ],
+      "score": 0.21,
+      "hidden": 0.02,
+      "causal_drop": 0.19,
+      "overlap": 0.060435132957292505,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        82,
+        483,
+        68,
+        68
+      ],
+      "coarse": [
+        97,
+        508,
+        38,
+        18
+      ],
+      "support": 1,
+      "proposal": null,
+      "score": 0.17,
+      "hidden": 0.04,
+      "causal_drop": 0.13,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        688,
+        329,
+        77,
+        77
+      ],
+      "coarse": [
+        713,
+        346,
+        28,
+        43
+      ],
+      "support": 1,
+      "proposal": [
+        706,
+        331,
+        15,
+        33
+      ],
+      "score": 0.29,
+      "hidden": 0.02,
+      "causal_drop": 0.27,
+      "overlap": 0.09260450160771704,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        568,
+        162,
+        158,
+        158
+      ],
+      "coarse": [
+        646,
+        197,
+        3,
+        88
+      ],
+      "support": 1,
+      "proposal": [
+        658,
+        247,
+        33,
+        3
+      ],
+      "score": 0.35,
+      "hidden": 0.3,
+      "causal_drop": 0.05,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        164,
+        96,
+        131,
+        131
+      ],
+      "coarse": [
+        214,
+        125,
+        32,
+        73
+      ],
+      "support": 1,
+      "proposal": [
+        236,
+        142,
+        3,
+        25
+      ],
+      "score": 0.34,
+      "hidden": 0.03,
+      "causal_drop": 0.31,
+      "overlap": 0.03210616438356165,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        842,
+        100,
+        79,
+        79
+      ],
+      "coarse": [
+        879,
+        117,
+        6,
+        44
+      ],
+      "support": 1,
+      "proposal": [
+        877,
+        104,
+        2,
+        32
+      ],
+      "score": 0.17,
+      "hidden": 0.03,
+      "causal_drop": 0.14,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        421,
+        35,
+        603,
+        603
+      ],
+      "coarse": [
+        722,
+        288,
+        31,
+        335
+      ],
+      "support": 1,
+      "proposal": [
+        614,
+        228,
+        72,
+        66
+      ],
+      "score": 0.25,
+      "hidden": 0.05,
+      "causal_drop": 0.2,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        364,
+        28,
+        610,
+        610
+      ],
+      "coarse": [
+        655,
+        284,
+        29,
+        339
+      ],
+      "support": 1,
+      "proposal": [
+        614,
+        217,
+        67,
+        67
+      ],
+      "score": 0.27,
+      "hidden": 0.04,
+      "causal_drop": 0.23,
+      "overlap": 0.0,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        227,
+        174,
+        58,
+        58
+      ],
+      "coarse": [
+        240,
+        201,
+        32,
+        3
+      ],
+      "support": 1,
+      "proposal": [
+        247,
+        201,
+        7,
+        28
+      ],
+      "score": 0.21,
+      "hidden": 0.06,
+      "causal_drop": 0.15,
+      "overlap": 0.07749077490774908,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        415,
+        512,
+        36,
+        36
+      ],
+      "coarse": [
+        423,
+        520,
+        20,
+        20
+      ],
+      "support": 1,
+      "proposal": [
+        436,
+        513,
+        13,
+        19
+      ],
+      "score": 0.07,
+      "hidden": 0.03,
+      "causal_drop": 0.04,
+      "overlap": 0.1492007104795737,
+      "causal_passed": false,
+      "accepted": false,
+      "recentered": true,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        410,
+        479,
+        68,
+        68
+      ],
+      "coarse": [
+        426,
+        494,
+        36,
+        38
+      ],
+      "support": 1,
+      "proposal": [
+        446,
+        480,
+        9,
+        29
+      ],
+      "score": 0.36,
+      "hidden": 0.02,
+      "causal_drop": 0.34,
+      "overlap": 0.09036144578313253,
+      "causal_passed": false,
+      "accepted": false,
+      "recentered": true,
+      "category": "people wearing red and white stripes",
+      "category_index": 2
+    },
+    {
+      "box_xywh": [
+        500,
+        0,
+        131,
+        131
+      ],
+      "coarse": [
+        548,
+        15,
+        35,
+        73
+      ],
+      "support": 1,
+      "proposal": [
+        559,
+        7,
+        26,
+        62
+      ],
+      "score": 0.06,
+      "hidden": 0.02,
+      "causal_drop": 0.04,
+      "overlap": 0.45141065830721006,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        182,
+        339,
+        131,
+        131
+      ],
+      "coarse": [
+        215,
+        368,
+        66,
+        73
+      ],
+      "support": 1,
+      "proposal": [
+        212,
+        370,
+        26,
+        28
+      ],
+      "score": 0.07,
+      "hidden": 0.02,
+      "causal_drop": 0.05,
+      "overlap": 0.131374949000408,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        150,
+        119,
+        124,
+        124
+      ],
+      "coarse": [
+        177,
+        161,
+        69,
+        40
+      ],
+      "support": 1,
+      "proposal": [
+        207,
+        125,
+        10,
+        51
+      ],
+      "score": 0.1,
+      "hidden": 0.02,
+      "causal_drop": 0.08,
+      "overlap": 0.04807692307692308,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        898,
+        0,
+        79,
+        79
+      ],
+      "coarse": [
+        920,
+        11,
+        34,
+        44
+      ],
+      "support": 1,
+      "proposal": [
+        902,
+        3,
+        38,
+        39
+      ],
+      "score": 0.06,
+      "hidden": 0.02,
+      "causal_drop": 0.04,
+      "overlap": 0.26293469041560646,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        500,
+        332,
+        131,
+        131
+      ],
+      "coarse": [
+        548,
+        361,
+        35,
+        73
+      ],
+      "support": 1,
+      "proposal": [
+        559,
+        339,
+        12,
+        53
+      ],
+      "score": 0.07,
+      "hidden": 0.02,
+      "causal_drop": 0.05,
+      "overlap": 0.1319616885420362,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        797,
+        325,
+        144,
+        144
+      ],
+      "coarse": [
+        853,
+        357,
+        32,
+        80
+      ],
+      "support": 1,
+      "proposal": [
+        860,
+        332,
+        31,
+        42
+      ],
+      "score": 0.06,
+      "hidden": 0.02,
+      "causal_drop": 0.04,
+      "overlap": 0.12365434972359617,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "purple elephant",
+      "category_index": 3
+    },
+    {
+      "box_xywh": [
+        388,
+        0,
+        268,
+        268
+      ],
+      "coarse": [
+        508,
+        15,
+        28,
+        149
+      ],
+      "support": 1,
+      "proposal": [
+        535,
+        11,
+        3,
+        53
+      ],
+      "score": 0.07,
+      "hidden": 0.02,
+      "causal_drop": 0.05,
+      "overlap": 0.011443250817375059,
+      "causal_passed": false,
+      "accepted": false,
+      "category": "purple elephant",
+      "category_index": 3
+    }
+  ],
+  "model": "jev-1.14.0",
+  "metrics": {
+    "requests": 75,
+    "retries": 0,
+    "upload_bytes": 19186155,
+    "input_tokens": 243587,
+    "waves": 4
+  },
+  "requested_mode": "find",
+  "size_wh": [
+    1024,
+    638
+  ],
+  "search_ms": 3242.6,
+  "center_xy": [
+    652,
+    158
+  ]
+}

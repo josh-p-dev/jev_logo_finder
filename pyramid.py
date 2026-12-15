@@ -18,6 +18,13 @@ REFINE_CHUNK_SIZE = 6
 VERIFY_CHUNK_SIZE = 6
 MIN_SCREEN_SCORE = 0.12
 MIN_COARSE_SCORE = 0.2
+SUBDIVIDE_MIN_SCREEN_SCORE = 0.25
+SUBDIVIDE_MIN_TILE_SIDE = 500
+SUBDIVIDE_WEAK_CONF = 0.25
+SUBDIVIDE_WEAK_SCORE = 0.45
+SUBDIVIDE_MAX_TILES = 4
+SUBDIVIDE_MAX_LOCATE = 6
+MAX_BATCH_CATEGORIES = 12
 IOR_MIN_SCORE = 0.45
 IOR_PROBE_ONE_MIN_SCORE = 0.6
 IOR_MAX_PER_TILE = 4
@@ -31,6 +38,58 @@ STRONG_CAUSAL_MAX_AREA_FRAC = 0.6
 DOMINANCE_MIN_SHOW_GAP = 0.2
 DOMINANCE_MIN_DROP_GAP = 0.2
 NEUTRAL_MASK_VALUE = 128
+
+
+_CLAUSE_PREFIXES = (
+    "and ",
+    "or ",
+    "but ",
+    "with ",
+    "without ",
+    "wearing ",
+    "holding ",
+    "carrying ",
+    "standing ",
+    "sitting ",
+    "near ",
+    "next to ",
+    "in ",
+    "on ",
+    "under ",
+    "who ",
+    "that ",
+    "which ",
+)
+
+
+def parse_find_queries(raw):
+    """Split a comma-separated --find string into unique trimmed categories in order.
+
+    Preserves single descriptive sentences that use commas for Oxford-comma attribute
+    lists or modifier clauses (e.g. 'a figure in a striped shirt, hat, and glasses')
+    instead of splitting them into broken fragment categories like 'and glasses'.
+    """
+    if not isinstance(raw, str):
+        return []
+    stripped = raw.strip()
+    if not stripped:
+        return []
+    parts = [part.strip() for part in stripped.split(",") if part.strip()]
+    if not parts:
+        return []
+    if len(parts) >= 2 and any(
+        p.lower().startswith(_CLAUSE_PREFIXES) for p in parts[1:]
+    ):
+        return [stripped]
+    seen = set()
+    queries = []
+    for cleaned in parts:
+        key = cleaned.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        queries.append(cleaned)
+    return queries
 
 
 def iou(a, b):
@@ -152,7 +211,8 @@ def cluster(regions, iou_threshold=0.3):
 
     def strength(r):
         conf = r["confidence"]
-        return r["score"] * (conf if conf is not None else 0.5)
+        weight = max(0.25, conf) if conf is not None else 0.5
+        return r["score"] * weight
 
     groups = []
     for r in sorted(regions, key=strength, reverse=True):
@@ -392,7 +452,7 @@ def _screen_query_tiles(client, board, query, tiles, *, emit=None):
 
     if len(chunks) == 1:
         return run_chunk(chunks[0])
-    with ThreadPoolExecutor(min(8, len(chunks))) as pool:
+    with ThreadPoolExecutor(min(4, len(chunks))) as pool:
         return [item for part in pool.map(run_chunk, chunks) for item in part]
 
 
@@ -621,7 +681,7 @@ def _locate_tile_with_ior(
     return detections
 
 
-def refine_query(client, board, query, candidates, *, emit=None):
+def refine_query(client, board, query, candidates, *, single_instance=False, emit=None):
     """Wave 2: zoom into padded windows around top-K coarse boxes in <= 6-item requests."""
     if not candidates:
         return []
@@ -637,23 +697,24 @@ def refine_query(client, board, query, candidates, *, emit=None):
             region = zoom(box, board.shape, 3.0)
             tag = f"img-zoom-{local_i}"
             images[tag], trans = frame(cut(board, region), 560, jpeg=True)
+            if single_instance:
+                q_text = "Is an instance of `target` clearly visible inside `crop`?"
+                c_true = "At least one clear instance of `target` is visible inside `crop`."
+                c_false = "No instance of `target` appears inside `crop` (only unrelated objects or weak lookalikes)."
+                b_task = "Tightly bound one clear instance of `target` inside `crop`."
+            else:
+                q_text = "Is `target` clearly visible inside `crop`?"
+                c_true = "The requested `target` is clearly visible inside `crop`."
+                c_false = "The requested `target` is absent from `crop` or only a weak lookalike appears."
+                b_task = "Tightly bound `target` inside `crop`."
             questions[f"present{local_i}"] = {
                 "type": "noul",
-                "instructions": {
-                    "question": "Is `target` clearly visible inside `crop`?",
-                    "crop": tag,
-                },
-                "criteria": {
-                    "true": "The requested `target` is clearly visible inside `crop`.",
-                    "false": "The requested `target` is absent from `crop` or only a weak lookalike appears.",
-                },
+                "instructions": {"question": q_text, "crop": tag},
+                "criteria": {"true": c_true, "false": c_false},
             }
             questions[f"box{local_i}"] = {
                 "type": "box",
-                "instructions": {
-                    "task": "Tightly bound `target` inside `crop`.",
-                    "crop": tag,
-                },
+                "instructions": {"task": b_task, "crop": tag},
             }
             entries.append(
                 (
@@ -733,13 +794,15 @@ def verify_query(
             images[control], _ = frame(masked, 448, jpeg=True)
             for kind, tag in (("show", name), ("hide", control)):
                 if center_focus:
-                    q_text = "Is `target` clearly visible at the center of `closeup`?"
+                    q_text = (
+                        "Is an instance of `target` clearly visible at the center of `closeup`?"
+                    )
                     crit_true = (
-                        "The requested `target` is clearly visible right at the center of `closeup`."
+                        "A clear instance of `target` is visible right at the center of `closeup`."
                     )
                     crit_false = (
                         "The center of `closeup` is erased, masked out with gray, or does not "
-                        "contain `target` (ignore other copies near the borders)."
+                        "contain an instance of `target` (ignore other copies near the borders)."
                     )
                 else:
                     q_text = "Is `target` clearly visible in `closeup`?"
@@ -887,10 +950,10 @@ def _dedupe_hits(hits, max_matches):
     return kept
 
 
-def _format_match(hit):
+def _format_match(hit, *, category=None, category_index=None, category_rank=None):
     est = list(hit["estimate"])
     x, y, w, h = est
-    return {
+    out = {
         "box_xywh": est,
         "center_xy": [x + w // 2, y + h // 2],
         "score": hit["score"],
@@ -899,37 +962,60 @@ def _format_match(hit):
         "overlap": hit["overlap"],
         "support": hit["support"],
     }
+    if category is not None:
+        out["category"] = category
+    if category_index is not None:
+        out["category_index"] = category_index
+    if category_rank is not None:
+        out["category_rank"] = category_rank
+    return out
 
 
-def search_query(
+def _search_single_query(
     client,
     board,
     query,
     *,
     find_all=False,
     max_matches=24,
-    on_event=None,
+    emit=None,
+    emit_lifecycle=True,
+    category_index=0,
 ):
-    """Reference-free hierarchical beam search + zoom-refine + causal deletion verification."""
-    emit = _make_emitter(on_event)
+    """Run reference-free search for one normalized query string."""
+    emit = emit or (lambda _payload: None)
     h, w = board.shape[:2]
-    emit(
-        {
-            "type": "init",
-            "mode": "find_all" if find_all else "find",
-            "query": query,
-            "size_wh": [w, h],
-            "stage_label": (
-                "Scanning overlapping tiles for all matches..."
-                if find_all
-                else "Scanning overlapping tiles..."
-            ),
-        }
-    )
+    if emit_lifecycle:
+        emit(
+            {
+                "type": "init",
+                "mode": "find_all" if find_all else "find",
+                "query": query,
+                "size_wh": [w, h],
+                "stage_label": (
+                    "Scanning overlapping tiles for all matches..."
+                    if find_all
+                    else "Scanning overlapping tiles..."
+                ),
+            }
+        )
 
     def _finish(result):
         if find_all:
-            emitted_matches = result.get("matches") or []
+            matches = result.get("matches") or []
+            cat_entry = {
+                "index": category_index,
+                "query": query,
+                "status": result["status"],
+                "decision": result["decision"],
+                "count": len(matches),
+                "peak_visible": result["peak_visible"],
+                "matches": matches,
+            }
+            result.setdefault("categories", [cat_entry])
+            result.setdefault("category_counts", {query: len(matches)})
+            result.setdefault("total_count", len(matches))
+            emitted_matches = matches
         elif result["box_xywh"] is not None:
             emitted_matches = [
                 {
@@ -939,23 +1025,32 @@ def search_query(
                         result["box_xywh"][1] + result["box_xywh"][3] // 2,
                     ],
                     "score": result["presence"],
+                    "hidden": result.get("hidden"),
                     "causal_drop": result["causal_drop"],
                 }
             ]
         else:
             emitted_matches = []
-        emit(
-            {
+        if emit_lifecycle:
+            payload = {
                 "type": "complete",
                 "status": result["status"],
                 "decision": result["decision"],
                 "match_count": len(emitted_matches),
                 "matches": emitted_matches,
             }
-        )
+            if find_all:
+                payload.update(
+                    total_count=result["total_count"],
+                    categories=result["categories"],
+                    category_counts=result["category_counts"],
+                )
+            emit(payload)
         return result
 
-    hot_tile_cap = min(MAX_SCREEN_TILES, max(MAX_TILES, max_matches)) if find_all else MAX_TILES
+    hot_tile_cap = (
+        min(MAX_SCREEN_TILES, max(MAX_TILES, max_matches)) if find_all else MAX_TILES
+    )
     tiles, levels = frontier_query(
         client, board, query, max_hot_tiles=hot_tile_cap, emit=emit
     )
@@ -971,6 +1066,7 @@ def search_query(
             "decision": "no_coarse_match",
             "box_xywh": None,
             "presence": None,
+            "hidden": None,
             "causal_drop": None,
             "peak_visible": peak_coarse,
             "waves": len(levels),
@@ -983,7 +1079,7 @@ def search_query(
             res.update(find_all=True, matches=[], match_count=0)
         return _finish(res)
 
-    with ThreadPoolExecutor(min(12, len(tiles))) as pool:
+    with ThreadPoolExecutor(min(6, len(tiles))) as pool:
         nested = list(
             pool.map(
                 lambda region: _locate_tile_with_ior(
@@ -994,6 +1090,75 @@ def search_query(
         )
     regions = [det for group in nested for det in group]
     waves = len(levels) + 1
+
+    # General 4K micro-target recovery (#55 Finding 1): if Wave 0 flagged large hot
+    # tiles (>= 500 px) whose Wave 1 box was low-confidence or weak, subdivide the
+    # top <= 2 hot tiles 2x2 (<= 8 extra tiles) so tiny 30-50 px targets grow ~4x in area.
+    if levels:
+        screen_scores = {tuple(n["box_xywh"]): n["score"] for n in levels[-1]}
+        has_confident_hit = (not find_all) and any(
+            r["score"] >= 0.7 and (r.get("confidence") or 0.0) >= 0.6 for r in regions
+        )
+        if not has_confident_hit:
+            weak_hot = []
+            for r in regions:
+                if r.get("ior_round"):
+                    continue
+                t = tuple(r["box_xywh"])
+                s_score = screen_scores.get(t, 0.0)
+                conf = r.get("confidence")
+                if (
+                    s_score >= SUBDIVIDE_MIN_SCREEN_SCORE
+                    and max(t[2:]) >= SUBDIVIDE_MIN_TILE_SIDE
+                    and (
+                        conf is None
+                        or conf < SUBDIVIDE_WEAK_CONF
+                        or r["score"] < SUBDIVIDE_WEAK_SCORE
+                    )
+                ):
+                    weak_hot.append((s_score, t))
+            weak_hot.sort(key=lambda item: -item[0])
+            sub_tiles = []
+            seen_sub = set()
+            for _, tile_box in weak_hot[:SUBDIVIDE_MAX_TILES]:
+                for sub in split(tile_box, 384):
+                    if sub not in seen_sub:
+                        seen_sub.add(sub)
+                        sub_tiles.append(sub)
+            if len(sub_tiles) > 4:
+                sub_scored = _screen_query_tiles(
+                    client, board, query, sub_tiles, emit=emit
+                )
+                levels.append(
+                    [{"box_xywh": list(b), "score": s} for b, s in sub_scored]
+                )
+                waves += 1
+                hot_subs = sorted(
+                    ((b, s) for b, s in sub_scored if s >= MIN_COARSE_SCORE),
+                    key=lambda p: -p[1],
+                )
+                sub_tiles = [b for b, _ in hot_subs[:SUBDIVIDE_MAX_LOCATE]]
+            if sub_tiles:
+                with ThreadPoolExecutor(min(4, len(sub_tiles))) as pool:
+                    sub_nested = list(
+                        pool.map(
+                            lambda region: _locate_tile_with_ior(
+                                client,
+                                board,
+                                query,
+                                region,
+                                find_all=find_all,
+                                emit=emit,
+                            ),
+                            sub_tiles,
+                        )
+                    )
+                for group in sub_nested:
+                    for det in group:
+                        det["subdivided"] = True
+                        regions.append(det)
+                waves += 1
+
     peak_coarse = max((r["score"] for r in regions), default=0.0)
     if peak_coarse < MIN_COARSE_SCORE:
         res = {
@@ -1003,6 +1168,7 @@ def search_query(
             "decision": "no_coarse_match",
             "box_xywh": None,
             "presence": None,
+            "hidden": None,
             "causal_drop": None,
             "peak_visible": peak_coarse,
             "waves": waves,
@@ -1021,7 +1187,9 @@ def search_query(
     else:
         coarse_beam = list(cluster(regions))[:4]
     refinements = (
-        refine_query(client, board, query, coarse_beam, emit=emit)
+        refine_query(
+            client, board, query, coarse_beam, single_instance=find_all, emit=emit
+        )
         if coarse_beam
         else []
     )
@@ -1037,7 +1205,9 @@ def search_query(
     cluster_iou = 0.35 if find_all else 0.3
     pool_limit = max_matches if find_all else 4
     verify_pool = []
-    for box, sup in list(cluster(stable_refined, iou_threshold=cluster_iou))[:pool_limit]:
+    for box, sup in list(cluster(stable_refined, iou_threshold=cluster_iou))[
+        :pool_limit
+    ]:
         # Preserve multi-tile Wave 1 support across clustered refinements.
         best_sup = max(
             (
@@ -1102,21 +1272,30 @@ def search_query(
 
     if find_all:
         unique_hits = _dedupe_hits(hits, max_matches)
-        matches = [_format_match(h) for h in unique_hits]
+        matches = [
+            _format_match(
+                hit,
+                category=query,
+                category_index=category_index,
+                category_rank=rank,
+            )
+            for rank, hit in enumerate(unique_hits, start=1)
+        ]
         if matches:
             decision = "causal_verified_all"
             box = matches[0]["box_xywh"]
             presence = matches[0]["score"]
+            hidden = matches[0]["hidden"]
             causal_drop = matches[0]["causal_drop"]
         elif any(c.get("causal_passed") for c in checks):
             decision = "overlap_veto"
-            box = presence = causal_drop = None
+            box = presence = hidden = causal_drop = None
         elif any(c["score"] > CAUSAL_MIN_SHOW for c in checks):
             decision = "causal_veto"
-            box = presence = causal_drop = None
+            box = presence = hidden = causal_drop = None
         else:
             decision = "no_verified_match"
-            box = presence = causal_drop = None
+            box = presence = hidden = causal_drop = None
         return _finish(
             {
                 "mode": "find",
@@ -1128,6 +1307,7 @@ def search_query(
                 "matches": matches,
                 "match_count": len(matches),
                 "presence": presence,
+                "hidden": hidden,
                 "causal_drop": causal_drop,
                 "peak_visible": peak_visible,
                 "waves": waves,
@@ -1158,6 +1338,7 @@ def search_query(
             "decision": decision,
             "box_xywh": box,
             "presence": winner["score"] if winner is not None else None,
+            "hidden": winner["hidden"] if winner is not None else None,
             "causal_drop": winner["causal_drop"] if winner is not None else None,
             "peak_visible": peak_visible,
             "waves": waves,
@@ -1166,4 +1347,217 @@ def search_query(
             "refinements": refinements,
             "checks": checks,
         }
+    )
+
+
+def search_queries(
+    client,
+    board,
+    queries,
+    *,
+    max_matches=24,
+    on_event=None,
+):
+    """Run concurrent multi-category --find --all search with per-category counts."""
+    normalized = (
+        parse_find_queries(queries)
+        if isinstance(queries, str)
+        else parse_find_queries(",".join(queries))
+    )
+    if not normalized:
+        raise ValueError("Provide at least one non-empty search category")
+    if len(normalized) == 1:
+        return search_query(
+            client,
+            board,
+            normalized[0],
+            find_all=True,
+            max_matches=max_matches,
+            on_event=on_event,
+        )
+
+    emit = _make_emitter(on_event)
+    h, w = board.shape[:2]
+    total_cats = len(normalized)
+    combined_query = ", ".join(normalized)
+    emit(
+        {
+            "type": "init",
+            "mode": "find_batch",
+            "query": combined_query,
+            "queries": list(normalized),
+            "total_categories": total_cats,
+            "size_wh": [w, h],
+            "stage_label": f"Scanning {total_cats} categories in parallel...",
+        }
+    )
+
+    def run_category(item):
+        cat_idx, cat_query = item
+        emit(
+            {
+                "type": "category_start",
+                "category": cat_query,
+                "category_index": cat_idx,
+                "total_categories": total_cats,
+            }
+        )
+
+        def cat_emit(payload):
+            emit({**payload, "category": cat_query, "category_index": cat_idx})
+
+        cat_res = _search_single_query(
+            client,
+            board,
+            cat_query,
+            find_all=True,
+            max_matches=max_matches,
+            emit=cat_emit,
+            emit_lifecycle=False,
+            category_index=cat_idx,
+        )
+        cat_matches = cat_res.get("matches") or []
+        emit(
+            {
+                "type": "category_done",
+                "category": cat_query,
+                "category_index": cat_idx,
+                "status": cat_res["status"],
+                "decision": cat_res["decision"],
+                "count": len(cat_matches),
+                "peak_visible": cat_res["peak_visible"],
+                "matches": cat_matches,
+            }
+        )
+        return cat_idx, cat_query, cat_res
+
+    indexed_queries = list(enumerate(normalized))
+    cat_workers = min(2 if max(w, h) >= 2000 else 4, total_cats)
+    with ThreadPoolExecutor(cat_workers) as pool:
+        cat_runs = list(pool.map(run_category, indexed_queries))
+    cat_runs.sort(key=lambda item: item[0])
+
+    categories = []
+    category_counts = {}
+    matches = []
+    all_regions = []
+    all_refinements = []
+    all_checks = []
+    all_levels = []
+    for cat_idx, cat_query, cat_res in cat_runs:
+        cat_matches = cat_res.get("matches") or []
+        categories.append(
+            {
+                "index": cat_idx,
+                "query": cat_query,
+                "status": cat_res["status"],
+                "decision": cat_res["decision"],
+                "count": len(cat_matches),
+                "peak_visible": cat_res["peak_visible"],
+                "matches": cat_matches,
+            }
+        )
+        category_counts[cat_query] = len(cat_matches)
+        matches.extend(cat_matches)
+        for row in cat_res.get("regions") or []:
+            all_regions.append({**row, "category": cat_query, "category_index": cat_idx})
+        for row in cat_res.get("refinements") or []:
+            all_refinements.append(
+                {**row, "category": cat_query, "category_index": cat_idx}
+            )
+        for row in cat_res.get("checks") or []:
+            all_checks.append({**row, "category": cat_query, "category_index": cat_idx})
+        for lvl in cat_res.get("levels") or []:
+            all_levels.append(
+                [{**n, "category": cat_query, "category_index": cat_idx} for n in lvl]
+            )
+
+    total_count = len(matches)
+    peak_visible = max((c["peak_visible"] for c in categories), default=0.0)
+    waves = max((r["waves"] for _, _, r in cat_runs), default=1)
+    if total_count > 0:
+        status = "found"
+        decision = "causal_verified_batch"
+        box = matches[0]["box_xywh"]
+        presence = matches[0]["score"]
+        hidden = matches[0]["hidden"]
+        causal_drop = matches[0]["causal_drop"]
+    else:
+        status = "uncertain"
+        if all(r["decision"] == "no_coarse_match" for _, _, r in cat_runs):
+            decision = "no_coarse_match"
+        elif any(r["decision"] == "overlap_veto" for _, _, r in cat_runs):
+            decision = "overlap_veto"
+        elif any(r["decision"] == "causal_veto" for _, _, r in cat_runs):
+            decision = "causal_veto"
+        else:
+            decision = "no_verified_match"
+        box = presence = hidden = causal_drop = None
+
+    result = {
+        "mode": "find",
+        "find_query": combined_query,
+        "find_all": True,
+        "status": status,
+        "decision": decision,
+        "box_xywh": box,
+        "presence": presence,
+        "hidden": hidden,
+        "causal_drop": causal_drop,
+        "peak_visible": peak_visible,
+        "categories": categories,
+        "category_counts": category_counts,
+        "total_count": total_count,
+        "match_count": total_count,
+        "matches": matches,
+        "waves": waves,
+        "levels": all_levels,
+        "regions": all_regions,
+        "refinements": all_refinements,
+        "checks": all_checks,
+    }
+    emit(
+        {
+            "type": "complete",
+            "status": status,
+            "decision": decision,
+            "match_count": total_count,
+            "total_count": total_count,
+            "categories": categories,
+            "category_counts": category_counts,
+            "matches": matches,
+        }
+    )
+    return result
+
+
+def search_query(
+    client,
+    board,
+    query,
+    *,
+    find_all=False,
+    max_matches=24,
+    on_event=None,
+):
+    """Reference-free hierarchical beam search + zoom-refine + causal deletion verification."""
+    parsed = parse_find_queries(query)
+    if len(parsed) >= 2:
+        return search_queries(
+            client,
+            board,
+            parsed,
+            max_matches=max_matches,
+            on_event=on_event,
+        )
+    target = parsed[0] if parsed else query.strip()
+    return _search_single_query(
+        client,
+        board,
+        target,
+        find_all=find_all,
+        max_matches=max_matches,
+        emit=_make_emitter(on_event),
+        emit_lifecycle=True,
+        category_index=0,
     )
