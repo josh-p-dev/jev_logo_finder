@@ -11,3 +11,12 @@ blind_exam/replay/
 blind_exam/fresh/
 blind_exam/*.jsonl
 blind_exam/*.html
+rust/jev_fast/target/
+rust/jev_fast/Cargo.lock
+*.dll
+*.so
+*.dylib
+*.pdb
+*.lib
+*.exp
+

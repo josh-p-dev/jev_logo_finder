@@ -22,6 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2 as cv
 import numpy as np
 
+import jev_fast
+
 _ARANGE256 = np.arange(256, dtype=np.int16)
 _BINS256 = np.arange(256, dtype=np.float64)
 _LARGE_PIXELS = 600_000
@@ -53,6 +55,90 @@ def _iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
     )
     denom = w * h + s * t - overlap
     return overlap / denom if denom > 0 else 0.0
+
+
+def nms_xywh(
+    boxes: list[tuple[float, float, float, float]] | np.ndarray,
+    scores: list[float] | np.ndarray,
+    *,
+    iou_threshold: float = 0.5,
+    max_keep: int = 0,
+) -> list[int]:
+    """Score-sorted greedy IoU non-maximum suppression over `(x, y, w, h)` boxes.
+
+    Uses the native Rust kernel when `jev_fast` is available, with an exact
+    pure-Python fallback otherwise.
+    """
+    n = len(scores)
+    if n == 0:
+        return []
+    if jev_fast.available():
+        kept = jev_fast.nms_xywh(
+            boxes,
+            scores,
+            iou_threshold=iou_threshold,
+            max_keep=max_keep,
+        )
+        if kept is not None:
+            return [int(i) for i in kept.tolist()]
+
+    scores_f = [float(s) for s in scores]
+    boxes_t = [
+        (float(b[0]), float(b[1]), max(0.0, float(b[2])), max(0.0, float(b[3])))
+        for b in boxes
+    ]
+    order = sorted(
+        range(n),
+        key=lambda i: (math.isnan(scores_f[i]), -scores_f[i] if not math.isnan(scores_f[i]) else 0.0, i),
+    )
+    cap = n if max_keep <= 0 else min(n, int(max_keep))
+    kept_idx: list[int] = []
+    kept_boxes: list[tuple[float, float, float, float, float]] = []
+    for idx in order:
+        x0, y0, w, h = boxes_t[idx]
+        x1, y1 = x0 + w, y0 + h
+        area = w * h
+        suppressed = False
+        for kx0, ky0, kx1, ky1, karea in kept_boxes:
+            if x0 >= kx1 or kx0 >= x1 or y0 >= ky1 or ky0 >= y1:
+                continue
+            inter = (min(x1, kx1) - max(x0, kx0)) * (min(y1, ky1) - max(y0, ky0))
+            denom = area + karea - inter
+            if denom > 0.0 and (inter / denom) > iou_threshold:
+                suppressed = True
+                break
+        if not suppressed:
+            kept_idx.append(idx)
+            kept_boxes.append((x0, y0, x1, y1, area))
+            if len(kept_idx) >= cap:
+                break
+    return kept_idx
+
+
+def ink_layers_bgr(
+    image: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Extract `(chroma, dark_ink, bright_ink)` uint8 maps from a BGR24 image.
+
+    Uses the single-pass native Rust kernel when `jev_fast` is available, with an
+    exact pure-NumPy fallback otherwise.
+    """
+    arr = np.ascontiguousarray(image, dtype=np.uint8)
+    if arr.ndim != 3 or arr.shape[2] != 3 or arr.shape[0] <= 0 or arr.shape[1] <= 0:
+        raise ValueError(f"Expected non-empty (H, W, 3) BGR uint8 image, got {arr.shape}")
+    if jev_fast.available():
+        rust_out = jev_fast.ink_layers_bgr(arr)
+        if rust_out is not None:
+            return rust_out
+    cmax = arr.max(axis=2)
+    cmin = arr.min(axis=2)
+    chroma = (cmax - cmin).astype(np.uint8)
+    b = arr[:, :, 0].astype(np.uint32)
+    g = arr[:, :, 1].astype(np.uint32)
+    r = arr[:, :, 2].astype(np.uint32)
+    bright_ink = ((29 * b + 150 * g + 77 * r + 128) >> 8).astype(np.uint8)
+    dark_ink = (255 - bright_ink).astype(np.uint8)
+    return chroma, dark_ink, bright_ink
 
 
 def _otsu_noise_from_ink(ink_sub: np.ndarray) -> tuple[int, float, float]:
@@ -1069,15 +1155,29 @@ def ink_layers(image: np.ndarray):
     use_strips = h >= 8 and (h * w) >= _PARALLEL_FG_PIXELS
     cuts = np.linspace(0, h, 5, dtype=int) if use_strips else None
 
+    transforms: list[np.ndarray] = []
     for _ in range(residual.shape[1]):
         direction = residual[int(np.argmax(np.linalg.norm(residual, axis=1)))]
         length = float(np.linalg.norm(direction))
         if length < 1e-6:
-            return
+            break
         direction = direction / length
         weights = whiten @ direction
         gain = 255.0 / max(1e-6, float((sample @ weights).max()))
-        transform = np.r_[weights, -background @ weights][None, :] * gain
+        transforms.append((np.r_[weights, -background @ weights] * gain).astype(np.float32))
+        residual -= (residual @ direction)[:, None] * direction
+
+    if not transforms:
+        return
+
+    if jev_fast.available() and image.shape[2] == 3:
+        planes = jev_fast.project_bgr_planes(image, np.stack(transforms, axis=0))
+        if planes is not None:
+            yield from planes
+            return
+
+    for row in transforms:
+        transform = row[None, :]
         if use_strips and cuts is not None:
             plane = np.empty((h, w), dtype=np.uint8)
 
@@ -1091,7 +1191,6 @@ def ink_layers(image: np.ndarray):
             yield plane
         else:
             yield cv.transform(image, transform)
-        residual -= (residual @ direction)[:, None] * direction
 
 
 def windows(
@@ -1262,21 +1361,27 @@ def proposals(
                 for k in range(4 if qt else 1):
                     for sc, box in windows(plane, np.rot90(ref, k), limit=limit // 2):
                         dense.append((sc, box, k, float(k * 90), channel))
-        for sc, box, k, ang, channel in sorted(dense, reverse=True):
-            if any(_iou(c["box_xywh"], box) > 0.5 for c in items):
-                continue
-            item = {
-                "correlation": sc,
-                "box_xywh": box,
-                "source": "window",
-                "turns_ccw": k,
-                "layer": channel,
-            }
-            if aa:
-                item["angle_deg"] = ang
-            items.append(item)
-            if len(items) >= limit // 2:
-                break
+        dense.sort(reverse=True)
+        max_win = limit // 2
+        if dense and max_win > 0:
+            kept_idx = nms_xywh(
+                [entry[1] for entry in dense],
+                [entry[0] for entry in dense],
+                iou_threshold=0.5,
+                max_keep=max_win,
+            )
+            for di in kept_idx:
+                sc, box, k, ang, channel = dense[di]
+                item = {
+                    "correlation": sc,
+                    "box_xywh": box,
+                    "source": "window",
+                    "turns_ccw": k,
+                    "layer": channel,
+                }
+                if aa:
+                    item["angle_deg"] = ang
+                items.append(item)
     else:
         layers = [ink]
 

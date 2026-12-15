@@ -3,6 +3,7 @@
 import cv2 as cv
 import numpy as np
 
+import jev_fast
 from jev import encode
 
 CANVAS = 64
@@ -15,9 +16,13 @@ CONTEXT_MAX_ASPECT = 1.5
 ELIGIBLE_THRESHOLD = 0.5
 
 
-def _shape(ink, fit):
+def _mask(ink, fit):
     canvas = fit(ink, CANVAS, 4)
-    mask = np.uint8(canvas > 0.5 * canvas.max())
+    return np.uint8(canvas > 0.5 * canvas.max())
+
+
+def _shape(ink, fit):
+    mask = _mask(ink, fit)
     # OpenCV measures distances to zeros. Invert to measure distance to ink.
     return mask, cv.distanceTransform(1 - mask, cv.DIST_L2, 5)
 
@@ -29,6 +34,18 @@ def _distance(a, b):
     if not (x.any() and y.any()):
         return float(CANVAS)
     return float(max((x * dy).max(), (y * dx).max()))
+
+
+def _stroke_distances(ref, patches, fit):
+    """Compute symmetric Hausdorff stroke distances using Rust FH EDT when available."""
+    if patches and jev_fast.available():
+        ref_mask = _mask(ref, fit)
+        cand_masks = np.stack([_mask(p, fit) for p in patches], axis=0)
+        dists = jev_fast.hausdorff_l2_masks(ref_mask, cand_masks)
+        if dists is not None:
+            return [float(d) for d in dists]
+    target = _shape(ref, fit)
+    return [_distance(target, _shape(patch, fit)) for patch in patches]
 
 
 def board_position(box, shape):
@@ -276,7 +293,7 @@ def decide(screen):
 
 def search(client, ref, patches, items, board_shape, where, *, fit, tile, board=None):
     """Keep distances for the full pool so the no-Jev control is auditable."""
-    target = _shape(ref, fit)
+    distances = _stroke_distances(ref, patches, fit)
     use_context = bool(where and board is not None)
     if use_context:
         pos_details = [board_position(c["box_xywh"], board_shape) for c in items]
@@ -313,11 +330,11 @@ def search(client, ref, patches, items, board_shape, where, *, fit, tile, board=
         bool(need_position_p > ELIGIBLE_THRESHOLD) if use_context else False
     )
     screen = []
-    for i, (candidate, patch) in enumerate(zip(items, patches, strict=True)):
+    for i, (candidate, dist) in enumerate(zip(items, distances, strict=True)):
         item = {
             **candidate,
             "score": answers[str(i)]["noul"],
-            "stroke_distance": _distance(target, _shape(patch, fit)),
+            "stroke_distance": dist,
         }
         if use_context:
             quadrant = pos_details[i]["quadrant"]
