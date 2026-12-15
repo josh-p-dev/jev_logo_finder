@@ -10,10 +10,19 @@ from jev import encode
 
 REF = "img-reference"
 MAX_TILES = 12
+MAX_SCREEN_TILES = 36
+SCREEN_CHUNK_SIZE = 4
+MIN_SCREEN_SCORE = 0.12
 MIN_COARSE_SCORE = 0.2
 CAUSAL_MIN_SHOW = 0.5
 CAUSAL_MAX_HIDE = 0.5
 CAUSAL_MIN_DROP = 0.25
+STRONG_CAUSAL_MIN_SHOW = 0.7
+STRONG_CAUSAL_MAX_HIDE = 0.25
+STRONG_CAUSAL_MIN_DROP = 0.45
+STRONG_CAUSAL_MAX_AREA_FRAC = 0.6
+DOMINANCE_MIN_SHOW_GAP = 0.2
+DOMINANCE_MIN_DROP_GAP = 0.2
 NEUTRAL_MASK_VALUE = 128
 
 
@@ -303,8 +312,52 @@ def search(client, board, reference):
     }
 
 
+def _screen_query_tiles(client, board, query, tiles):
+    """Score overlapping tiles in parallel batches of <= SCREEN_CHUNK_SIZE."""
+    chunks = [
+        tiles[i : i + SCREEN_CHUNK_SIZE]
+        for i in range(0, len(tiles), SCREEN_CHUNK_SIZE)
+    ]
+
+    def run_chunk(chunk):
+        questions, images = {}, {}
+        for i, region in enumerate(chunk):
+            tag = f"img-region-{i}"
+            # Keep 2K-5K tiles at 1:1 native detail (capped at 1024 px) so tiny targets stay sharp.
+            side = min(1024, max(560, max(region[2:])))
+            images[tag], _ = frame(cut(board, region), side, jpeg=True)
+            questions[str(i)] = {
+                "type": "noul",
+                "instructions": {
+                    "question": (
+                        "Is `target` visible anywhere inside `tile`? "
+                        "Answer yes even if the subject is small or partially occluded."
+                    ),
+                    "tile": tag,
+                },
+                "criteria": {
+                    "true": "A plausible visual match for `target` appears inside `tile`.",
+                    "false": "Only unrelated people, objects, symbols, or background appear in `tile`.",
+                },
+            }
+        ans = client.ask({"target": query}, questions, images)["answers"]
+        return [(region, ans[str(i)]["noul"]) for i, region in enumerate(chunk)]
+
+    if len(chunks) == 1:
+        return run_chunk(chunks[0])
+    with ThreadPoolExecutor(min(8, len(chunks))) as pool:
+        return [item for part in pool.map(run_chunk, chunks) for item in part]
+
+
 def frontier_query(client, board, query):
-    """Prune a coarse overlapping pyramid for reference-free natural-language search."""
+    """Prune or screen a coarse overlapping pyramid for reference-free search.
+
+    Standard boards (<= 1920x1080) tile directly into <= MAX_TILES (12) tiles.
+    Large 2K-5K boards (e.g. 3840x2160 spreads) screen all overlapping native-res
+    tiles (<= MAX_SCREEN_TILES = 36) in one parallel batched wave so tiny 30-60 px
+    subjects are never blurred away by quadrant downscaling. Boards larger than 5K
+    prune coarse 2x2 quadrants at 1024 px until the native screen fits <= 36 tiles.
+    """
     h, w = board.shape[:2]
     beam = [((0, 0, w, h), 1.0)]
     levels = []
@@ -313,33 +366,31 @@ def frontier_query(client, board, query):
             tiles = [b for region, _ in beam for b in split(region, side)]
             if len(tiles) <= MAX_TILES:
                 return tiles, levels
+        for side in (672, 840, 960):
+            tiles = [b for region, _ in beam for b in split(region, side)]
+            if len(tiles) <= MAX_SCREEN_TILES:
+                scored = _screen_query_tiles(client, board, query, tiles)
+                levels.append(
+                    [{"box_xywh": list(b), "score": s} for b, s in scored]
+                )
+                hot = sorted(
+                    ((b, s) for b, s in scored if s >= MIN_SCREEN_SCORE),
+                    key=lambda p: -p[1],
+                )
+                return [b for b, _ in hot[:MAX_TILES]], levels
         nodes = []
         for (x, y, a, b), prior in beam:
-            for left, width in spans(a, 2 if a > 672 else 1):
-                for top, height in spans(b, 2 if b > 672 else 1):
+            for left, width in spans(a, 2 if a > 960 else 1):
+                for top, height in spans(b, 2 if b > 960 else 1):
                     nodes.append(((x + left, y + top, width, height), prior))
-        questions, images = {}, {}
-        for i, (region, _) in enumerate(nodes):
-            tag = f"img-region-{i}"
-            images[tag], _ = frame(cut(board, region), 672, jpeg=True)
-            questions[str(i)] = {
-                "type": "noul",
-                "instructions": (
-                    f"Could `target` appear anywhere inside {tag}? "
-                    "Answer yes even if the subject is small, partially occluded, or stylized."
-                ),
-            }
-        ans = client.ask({"target": query}, questions, images)["answers"]
-        beam = [
-            (b, prior * max(0.001, ans[str(i)]["noul"]))
-            for i, (b, prior) in enumerate(nodes)
-        ]
-        levels.append(
-            [
-                {"box_xywh": list(b), "score": ans[str(i)]["noul"]}
-                for i, (b, _) in enumerate(nodes)
-            ]
+        scored_nodes = _screen_query_tiles(
+            client, board, query, [b for b, _ in nodes]
         )
+        beam = [
+            (b, prior * max(0.001, s))
+            for (_, prior), (b, s) in zip(nodes, scored_nodes, strict=True)
+        ]
+        levels.append([{"box_xywh": list(b), "score": s} for b, s in scored_nodes])
         beam = sorted(beam, key=lambda p: -p[1])[:2]
 
 
@@ -468,33 +519,103 @@ def verify_query(client, board, query, candidates):
     answers = client.ask({"target": query}, questions, images)["answers"]
     for i, c in enumerate(checks):
         trans = c.pop("transform")
-        box = unmap(answers[f"box{i}"]["box"], trans, tuple(c["box_xywh"]))
+        coarse = tuple(c["coarse"])
+        region = tuple(c["box_xywh"])
+        box = unmap(answers[f"box{i}"]["box"], trans, region)
         score = answers[f"show{i}"]["noul"]
         hidden = answers[f"hide{i}"]["noul"]
-        drop = score - hidden
-        agreement = iou(box, tuple(c["coarse"])) if box else 0.0
-        accepted = (
+        drop = round(score - hidden, 4)
+        agreement = iou(box, coarse) if box else 0.0
+        causal_ok = (
             score > CAUSAL_MIN_SHOW
             and hidden <= CAUSAL_MAX_HIDE
             and drop >= CAUSAL_MIN_DROP
-            and agreement >= 0.2
         )
+        area_frac = (coarse[2] * coarse[3]) / max(1, region[2] * region[3])
+        strong_causal = (
+            score >= STRONG_CAUSAL_MIN_SHOW
+            and hidden <= STRONG_CAUSAL_MAX_HIDE
+            and drop >= STRONG_CAUSAL_MIN_DROP
+            and area_frac <= STRONG_CAUSAL_MAX_AREA_FRAC
+        )
+        accepted = causal_ok and (agreement >= 0.2 or strong_causal)
         c.update(
             proposal=list(box) if box is not None else None,
             score=score,
             hidden=hidden,
-            causal_drop=round(drop, 4),
+            causal_drop=drop,
             overlap=agreement,
+            causal_passed=causal_ok,
             accepted=accepted,
         )
         if accepted:
-            c["estimate"] = list(midpoint(tuple(c["coarse"]), box, board.shape))
+            if agreement >= 0.2 and box is not None:
+                c["estimate"] = list(midpoint(coarse, box, board.shape))
+            else:
+                # Overwhelming causal deletion proved the masked coarse box directly.
+                c["estimate"] = list(coarse)
+                c["causal_override"] = True
     return checks
+
+
+def _stabilize_refined(entry, board_shape):
+    """Guard multi-tile Wave 1 consensus against low-confidence Wave 2 box stretch."""
+    coarse = tuple(entry["coarse"])
+    prop = entry["proposal"]
+    conf = entry.get("confidence")
+    if prop is None:
+        return list(coarse)
+    prop_t = tuple(prop)
+    if conf is not None and conf < 0.5 and iou(prop_t, coarse) < 0.45:
+        if entry.get("support", 1) >= 2 or iou(prop_t, coarse) <= 0:
+            return list(coarse)
+        return list(midpoint(coarse, prop_t, board_shape))
+    return list(prop_t)
+
+
+def _select_dominant_hit(hits):
+    """Accept a single causal hit, agreeing hits, or a leader clearly dominating runners-up."""
+    if not hits:
+        return None
+    leader = hits[0]
+    leader_box = tuple(leader["estimate"])
+    distinct = [
+        c for c in hits[1:] if iou(tuple(c["estimate"]), leader_box) <= 0.3
+    ]
+    if not distinct:
+        return leader
+    if all(
+        round(leader["score"] - r["score"], 4) >= DOMINANCE_MIN_SHOW_GAP
+        and round(leader["causal_drop"] - r["causal_drop"], 4) >= DOMINANCE_MIN_DROP_GAP
+        for r in distinct
+    ):
+        return leader
+    return None
 
 
 def search_query(client, board, query):
     """Reference-free hierarchical beam search + zoom-refine + causal deletion verification."""
     tiles, levels = frontier_query(client, board, query)
+    if not tiles:
+        peak_coarse = max(
+            (n["score"] for level in levels for n in level),
+            default=0.0,
+        )
+        return {
+            "mode": "find",
+            "find_query": query,
+            "status": "uncertain",
+            "decision": "no_coarse_match",
+            "box_xywh": None,
+            "presence": None,
+            "causal_drop": None,
+            "peak_visible": peak_coarse,
+            "waves": len(levels),
+            "levels": levels,
+            "regions": [],
+            "refinements": [],
+            "checks": [],
+        }
     with ThreadPoolExecutor(len(tiles)) as pool:
         regions = list(
             pool.map(lambda region: locate_query(client, board, query, region), tiles)
@@ -523,9 +644,24 @@ def search_query(client, board, query):
     if refinements:
         waves += 1
 
-    verify_pool = list(
-        cluster([r for r in refinements if r["score"] >= MIN_COARSE_SCORE])
-    )[:4]
+    stable_refined = []
+    for entry in refinements:
+        if entry["score"] >= MIN_COARSE_SCORE:
+            stable_refined.append(
+                {**entry, "proposal": _stabilize_refined(entry, board.shape)}
+            )
+    verify_pool = []
+    for box, sup in list(cluster(stable_refined))[:4]:
+        # Preserve multi-tile Wave 1 support across clustered refinements.
+        best_sup = max(
+            (
+                e["support"]
+                for e in stable_refined
+                if e["proposal"] and iou(tuple(e["proposal"]), box) >= 0.3
+            ),
+            default=sup,
+        )
+        verify_pool.append((box, max(sup, best_sup)))
     if not verify_pool and coarse_beam:
         verify_pool = coarse_beam[:2]
     checks = verify_query(client, board, query, verify_pool) if verify_pool else []
@@ -533,16 +669,32 @@ def search_query(client, board, query):
         waves += 1
 
     hits = [c for c in checks if c["accepted"]]
-    hits.sort(key=lambda c: c["score"] - c["hidden"], reverse=True)
-    unique = bool(hits) and all(
-        iou(tuple(c["proposal"]), tuple(hits[0]["proposal"])) > 0.3 for c in hits[1:]
-    )
-    box = hits[0]["estimate"] if unique else None
+    # If causal deletion passed moderately but Wave 3's tight box drifted slightly,
+    # recenter once on the fused box (mirroring pyramid.search's recenter retry).
+    if not hits:
+        retry = [
+            (fuse([tuple(c["coarse"]), tuple(c["proposal"])]), c["support"])
+            for c in checks
+            if c.get("causal_passed") and c["proposal"] is not None and c["overlap"] > 0
+        ]
+        if retry:
+            again = verify_query(client, board, query, retry)
+            for c in again:
+                c["recentered"] = True
+            checks.extend(again)
+            hits = [c for c in again if c["accepted"]]
+            waves += 1
+
+    hits.sort(key=lambda c: (c["score"] - c["hidden"], c["score"]), reverse=True)
+    winner = _select_dominant_hit(hits)
+    box = winner["estimate"] if winner is not None else None
     peak_visible = max((c["score"] for c in checks), default=peak_coarse)
     if box is not None:
         decision = "causal_verified"
-    elif hits and not unique:
+    elif hits and winner is None:
         decision = "ambiguous_match"
+    elif any(c.get("causal_passed") for c in checks):
+        decision = "overlap_veto"
     elif any(c["score"] > CAUSAL_MIN_SHOW for c in checks):
         decision = "causal_veto"
     else:
@@ -553,8 +705,8 @@ def search_query(client, board, query):
         "status": "found" if box is not None else "uncertain",
         "decision": decision,
         "box_xywh": box,
-        "presence": hits[0]["score"] if unique else None,
-        "causal_drop": hits[0]["causal_drop"] if unique else None,
+        "presence": winner["score"] if winner is not None else None,
+        "causal_drop": winner["causal_drop"] if winner is not None else None,
         "peak_visible": peak_visible,
         "waves": waves,
         "levels": levels,

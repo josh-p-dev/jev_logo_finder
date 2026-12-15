@@ -458,6 +458,456 @@ class FindAnythingTests(unittest.TestCase):
                 finder.find(self.scene[:120, :120], **call)
         self.ask.assert_not_called()
 
+    def test_strong_causal_deletion_accepts_coarse_box_when_wave3_box_drifts(self):
+        # Crowded closeup where Wave 3 box0 drifts onto a bystander (overlap < 0.2),
+        # yet masking the coarse box produces overwhelming causal deletion (0.91 -> 0.07).
+        board = np.zeros((832, 1248, 3), dtype=np.uint8)
+        coarse = (902, 496, 29, 71)
+
+        def drifted_box_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            return {
+                "answers": {
+                    "show0": {"noul": 0.91},
+                    "hide0": {"noul": 0.07},
+                    "box0": {"box": _norm_box(0.55, 0.04, 0.67, 0.56)},
+                }
+            }
+
+        self.ask.side_effect = drifted_box_jev
+        checks = pyramid.verify_query(
+            finder.Jev("mock-key"), board, "striped figure", [(coarse, 4)]
+        )
+        self.assertEqual(len(checks), 1)
+        check = checks[0]
+        self.assertLess(check["overlap"], 0.2)
+        self.assertTrue(check["causal_passed"])
+        self.assertTrue(check["accepted"])
+        self.assertTrue(check["causal_override"])
+        self.assertAlmostEqual(check["causal_drop"], 0.84)
+        self.assertEqual(check["estimate"], list(coarse))
+
+        # Guard against trivial full-frame masking: area_frac > 0.60 must NOT override.
+        small = np.zeros((100, 100, 3), dtype=np.uint8)
+        full_box = (5, 5, 90, 90)
+        self.ask.side_effect = lambda s, q, a: {
+            "answers": {
+                "show0": {"noul": 0.95},
+                "hide0": {"noul": 0.02},
+                "box0": {"box": _norm_box(0.0, 0.0, 0.04, 0.04)},
+            }
+        }
+        guarded = pyramid.verify_query(
+            finder.Jev("mock-key"), small, "giant mask", [(full_box, 1)]
+        )
+        self.assertTrue(guarded[0]["causal_passed"])
+        self.assertFalse(guarded[0]["accepted"])
+        self.assertNotIn("estimate", guarded[0])
+
+    def test_moderate_causal_with_drift_recenters_and_reports_overlap_veto(self):
+        board = np.zeros((280, 280, 3), dtype=np.uint8)
+
+        def make_mock(succeed_on_recenter):
+            verify_calls = {"count": 0}
+
+            def mock_jev(state, questions, assets):
+                self._validate_wire_contract(state, questions, assets)
+                if "tile" in state:
+                    return {
+                        "answers": {
+                            "present": {"noul": 0.72},
+                            "locate": {
+                                "box": _norm_box(0.4, 0.4, 0.55, 0.55),
+                                "confidence": 0.85,
+                            },
+                        }
+                    }
+                answers = {}
+                if any(q.startswith("show") for q in questions):
+                    verify_calls["count"] += 1
+                    aligned = succeed_on_recenter and verify_calls["count"] >= 2
+                    for qid in questions:
+                        if qid.startswith("show"):
+                            answers[qid] = {"noul": 0.62}
+                        elif qid.startswith("hide"):
+                            answers[qid] = {"noul": 0.28}
+                        elif qid.startswith("box"):
+                            # First pass: partial overlap (~0.08 < 0.20); second pass aligns or keeps drifting.
+                            answers[qid] = {
+                                "box": _norm_box(0.30, 0.30, 0.70, 0.70)
+                                if aligned
+                                else _norm_box(0.05, 0.05, 0.42, 0.42)
+                            }
+                    return {"answers": answers}
+                for qid in questions:
+                    if qid.startswith("present"):
+                        answers[qid] = {"noul": 0.7}
+                    elif qid.startswith("box"):
+                        answers[qid] = {
+                            "box": _norm_box(0.35, 0.35, 0.65, 0.65),
+                            "confidence": 0.8,
+                        }
+                return {"answers": answers}
+
+            return mock_jev
+
+        # Case A: recenter retry aligns and verifies on wave 4.
+        self.ask.side_effect = make_mock(succeed_on_recenter=True)
+        found = finder.find_anything(board, "off-center mark", "mock-key")
+        self.assertEqual(found["status"], "found")
+        self.assertEqual(found["decision"], "causal_verified")
+        self.assertEqual(found["metrics"]["waves"], 4)
+        self.assertTrue(any(c.get("recentered") for c in found["checks"]))
+
+        # Case B: recenter retry still fails geometric overlap -> overlap_veto (not causal_veto).
+        self.ask.side_effect = make_mock(succeed_on_recenter=False)
+        vetoed = finder.find_anything(board, "off-center mark", "mock-key")
+        self.assertEqual(vetoed["status"], "uncertain")
+        self.assertEqual(vetoed["decision"], "overlap_veto")
+        self.assertIsNone(vetoed["box_xywh"])
+        self.assertEqual(vetoed["metrics"]["waves"], 4)
+        self.assertTrue(any(c.get("recentered") for c in vetoed["checks"]))
+        self.assertTrue(all(c["causal_passed"] for c in vetoed["checks"]))
+
+    def test_dominant_causal_hit_beats_weak_decoy_while_close_hits_abstain(self):
+        # Leader dominates distinct decoy by >= 0.20 in BOTH show and causal_drop -> accepted.
+        leader = {
+            "estimate": [100, 100, 24, 30],
+            "score": 0.90,
+            "hidden": 0.08,
+            "causal_drop": 0.82,
+        }
+        weak_decoy = {
+            "estimate": [400, 100, 24, 30],
+            "score": 0.60,
+            "hidden": 0.04,
+            "causal_drop": 0.56,
+        }
+        self.assertIs(pyramid._select_dominant_hit([leader, weak_decoy]), leader)
+
+        # Close runner-up (+0.13 show, +0.12 drop) -> must abstain as ambiguous.
+        close_leader = {
+            "estimate": [100, 100, 24, 30],
+            "score": 0.85,
+            "hidden": 0.07,
+            "causal_drop": 0.78,
+        }
+        close_runner = {
+            "estimate": [400, 100, 24, 30],
+            "score": 0.72,
+            "hidden": 0.06,
+            "causal_drop": 0.66,
+        }
+        self.assertIsNone(pyramid._select_dominant_hit([close_leader, close_runner]))
+
+        # Sufficient show gap (+0.25) but insufficient causal_drop gap (+0.08) -> must abstain.
+        weak_drop_leader = {
+            "estimate": [100, 100, 24, 30],
+            "score": 0.90,
+            "hidden": 0.22,
+            "causal_drop": 0.68,
+        }
+        strong_drop_runner = {
+            "estimate": [400, 100, 24, 30],
+            "score": 0.65,
+            "hidden": 0.05,
+            "causal_drop": 0.60,
+        }
+        self.assertIsNone(
+            pyramid._select_dominant_hit([weak_drop_leader, strong_drop_runner])
+        )
+
+        # End-to-end check on a two-candidate board where check0 dominates check1.
+        board = np.zeros((500, 500, 3), dtype=np.uint8)
+
+        def dominant_two_hits(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                return {
+                    "answers": {
+                        "present": {"noul": 0.9},
+                        "locate": {
+                            "box": _norm_box(0.1, 0.1, 0.25, 0.25),
+                            "confidence": 0.9,
+                        },
+                    }
+                }
+            answers = {}
+            for qid in questions:
+                idx = int(qid[-1])
+                if qid.startswith("present"):
+                    answers[qid] = {"noul": 0.9 if idx == 0 else 0.55}
+                elif qid.startswith("box"):
+                    answers[qid] = {
+                        "box": _norm_box(0.35, 0.35, 0.65, 0.65),
+                        "confidence": 0.9,
+                    }
+                elif qid.startswith("show"):
+                    answers[qid] = {"noul": 0.90 if idx == 0 else 0.60}
+                elif qid.startswith("hide"):
+                    answers[qid] = {"noul": 0.08 if idx == 0 else 0.04}
+            return {"answers": answers}
+
+        self.ask.side_effect = dominant_two_hits
+        result = finder.find_anything(board, "distinct icon with weak decoy", "mock-key")
+        self.assertEqual(result["status"], "found")
+        self.assertEqual(result["decision"], "causal_verified")
+        self.assertAlmostEqual(result["presence"], 0.90)
+        self.assertAlmostEqual(result["causal_drop"], 0.82)
+
+    def test_low_confidence_wave2_stretch_preserves_high_support_wave1_consensus(self):
+        board_shape = (832, 1248, 3)
+        # Wave 1 support=4 consensus vs Wave 2 low-confidence (0.33) 2x vertical stretch.
+        entry_multi = {
+            "coarse": [909, 500, 38, 59],
+            "proposal": [914, 446, 27, 117],
+            "confidence": 0.33,
+            "support": 4,
+        }
+        self.assertEqual(
+            pyramid._stabilize_refined(entry_multi, board_shape), [909, 500, 38, 59]
+        )
+
+        # Single-tile Wave 1 support with overlapping low-confidence Wave 2 blends via midpoint.
+        entry_single = {**entry_multi, "support": 1}
+        blended = pyramid._stabilize_refined(entry_single, board_shape)
+        self.assertEqual(
+            blended,
+            list(pyramid.midpoint((909, 500, 38, 59), (914, 446, 27, 117), board_shape)),
+        )
+
+        # High-confidence Wave 2 refinement is trusted as-is.
+        entry_confident = {**entry_multi, "confidence": 0.82}
+        self.assertEqual(
+            pyramid._stabilize_refined(entry_confident, board_shape),
+            [914, 446, 27, 117],
+        )
+
+        # End-to-end: verify Wave 1 multi-tile support survives Wave 2 clustering into checks.
+        board = np.zeros((760, 1000, 3), dtype=np.uint8)
+        target_xywh = (480, 360, 40, 60)
+
+        def multi_support_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                # Every tile proposes the exact same box near the center if it overlaps.
+                answers = {
+                    "present": {"noul": 0.85},
+                    "locate": {
+                        "box": _norm_box(0.45, 0.45, 0.55, 0.55),
+                        "confidence": 0.8,
+                    },
+                }
+                return {"answers": answers}
+            answers = {}
+            for qid in questions:
+                if qid.startswith("present"):
+                    answers[qid] = {"noul": 0.89}
+                elif qid.startswith("box"):
+                    answers[qid] = {
+                        "box": _norm_box(0.35, 0.35, 0.65, 0.65),
+                        "confidence": 0.85,
+                    }
+                elif qid.startswith("show"):
+                    answers[qid] = {"noul": 0.90}
+                elif qid.startswith("hide"):
+                    answers[qid] = {"noul": 0.06}
+            return {"answers": answers}
+
+        with (
+            patch.object(
+                pyramid,
+                "cluster",
+                side_effect=[
+                    iter([(target_xywh, 4)]),
+                    iter([(target_xywh, 1)]),
+                ],
+            ),
+            patch.object(self.ask, "side_effect", None),
+        ):
+            self.ask.side_effect = multi_support_jev
+            res = pyramid.search_query(finder.Jev("mock-key"), board, "consensus figure")
+        self.assertEqual(res["checks"][0]["support"], 4)
+
+    def test_replay_find_mode_exports_check_causal_drop_and_neutral_gray_mask(self):
+        report = {
+            "mode": "find",
+            "requested_mode": "find",
+            "find_query": "striped pedestrian",
+            "status": "uncertain",
+            "decision": "overlap_veto",
+            "size_wh": [1000, 760],
+            "box_xywh": None,
+            "center_xy": None,
+            "presence": None,
+            "causal_drop": None,
+            "regions": [],
+            "checks": [
+                {
+                    "box_xywh": [680, 450, 84, 84],
+                    "coarse": self.target_box,
+                    "proposal": [690, 460, 20, 30],
+                    "score": 0.71,
+                    "hidden": 0.17,
+                    "causal_drop": 0.54,
+                    "overlap": 0.11,
+                    "accepted": False,
+                }
+            ],
+            "metrics": {"requests": 14, "input_tokens": 22759, "waves": 3},
+            "model": "jev-1.14.0",
+            "search_ms": 973.1,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            scene_path = Path(td) / "scene.png"
+            cv.imwrite(str(scene_path), self.scene)
+            html = replay.render(scene_path, None, report)
+        data, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
+        self.assertEqual(data["checks"][0]["causal_drop"], 0.54)
+        self.assertEqual(data["decision"], "overlap_veto")
+        self.assertIn("data.mode==='find'?'#808080'", html)
+        self.assertIn("neutral gray", html)
+        self.assertIn("overlap_veto:'Geometric overlap vetoed'", html)
+
+    def test_4k_spread_screens_native_res_tiles_and_finds_tiny_target_without_downscaling(
+        self,
+    ):
+        board_4k = np.full((2160, 3840, 3), (45, 52, 60), dtype=np.uint8)
+        target_4k = [2610, 1420, 30, 45]
+        tx, ty, tw, th = target_4k
+        board_4k[ty : ty + th, tx : tx + tw] = (245, 245, 245)
+        for dy in range(0, th, 6):
+            board_4k[ty + dy : ty + min(th, dy + 3), tx : tx + tw] = (25, 25, 235)
+
+        screen_dims = []
+
+        def mock_4k_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                raw = assets[state["tile"]].data
+                pixels = cv.imdecode(np.frombuffer(raw, np.uint8), cv.IMREAD_COLOR)
+                detected = _find_red_striped_target(pixels)
+                if detected is not None:
+                    return {
+                        "answers": {
+                            "present": {"noul": 0.86},
+                            "locate": {"box": detected, "confidence": 0.88},
+                        }
+                    }
+                return {
+                    "answers": {
+                        "present": {"noul": 0.04},
+                        "locate": {
+                            "box": _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.1,
+                        },
+                    }
+                }
+            answers = {}
+            for qid, q in questions.items():
+                if qid.isdigit():
+                    tag = q["instructions"]["tile"]
+                    _, w, h = jev.validate_image_bytes(assets[tag].data)
+                    screen_dims.append((w, h))
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    hit = _find_red_striped_target(pixels) is not None
+                    answers[qid] = {"noul": 0.84 if hit else 0.04}
+                elif qid.startswith("present"):
+                    tag = q["instructions"]["crop"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    hit = _find_red_striped_target(pixels) is not None
+                    answers[qid] = {"noul": 0.90 if hit else 0.04}
+                elif qid.startswith("box"):
+                    inst = q["instructions"]
+                    tag = inst.get("crop") or inst.get("closeup")
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    detected = _find_red_striped_target(pixels) or _norm_box(
+                        0.4, 0.4, 0.6, 0.6
+                    )
+                    answers[qid] = {"box": detected, "confidence": 0.92}
+                elif qid.startswith("show"):
+                    tag = q["instructions"]["closeup"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    hit = _find_red_striped_target(pixels) is not None
+                    answers[qid] = {"noul": 0.92 if hit else 0.05}
+                elif qid.startswith("hide"):
+                    tag = q["instructions"]["closeup"]
+                    pixels = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    hit = _find_red_striped_target(pixels) is not None
+                    answers[qid] = {"noul": 0.85 if hit else 0.05}
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_4k_jev
+        result = finder.find_anything(
+            board_4k, "tiny red-and-white striped figure", "mock-key"
+        )
+        self.assertEqual(result["status"], "found")
+        self.assertEqual(result["decision"], "causal_verified")
+        self.assertGreaterEqual(pyramid.iou(result["box_xywh"], target_4k), 0.75)
+        self.assertEqual(len(result["levels"]), 1)
+        self.assertEqual(len(result["levels"][0]), 32)
+        self.assertTrue(1 <= len(result["regions"]) <= pyramid.MAX_TILES)
+        # Verify 1:1 native-res screening (615x665 tiles sent un-downscaled, never 3x squashed).
+        self.assertEqual(len(screen_dims), 32)
+        self.assertTrue(all(w == 615 and h == 665 for w, h in screen_dims))
+
+    def test_4k_absent_target_abstains_after_screen_wave_without_locate_calls(self):
+        board_4k = np.zeros((2160, 3840, 3), dtype=np.uint8)
+        saw_locate = False
+
+        def absent_4k_jev(state, questions, assets):
+            nonlocal saw_locate
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                saw_locate = True
+            return {"answers": {q: {"noul": 0.06} for q in questions}}
+
+        self.ask.side_effect = absent_4k_jev
+        result = finder.find_anything(
+            board_4k, "bright yellow school bus", "mock-key"
+        )
+        self.assertFalse(saw_locate)
+        self.assertEqual(result["status"], "uncertain")
+        self.assertEqual(result["decision"], "no_coarse_match")
+        self.assertIsNone(result["box_xywh"])
+        self.assertAlmostEqual(result["peak_visible"], 0.06)
+        self.assertEqual(result["metrics"]["waves"], 1)
+        self.assertEqual(result["regions"], [])
+        self.assertEqual(result["checks"], [])
+
+    def test_8k_board_prunes_coarse_quadrants_at_1024px_before_native_screen(self):
+        board_8k = np.zeros((4320, 7680, 3), dtype=np.uint8)
+        seen_max_sides = []
+
+        def mock_8k_jev(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            self.assertLessEqual(len(questions), pyramid.SCREEN_CHUNK_SIZE)
+            for img in assets.values():
+                _, w, h = jev.validate_image_bytes(img.data)
+                seen_max_sides.append(max(w, h))
+            return {"answers": {q: {"noul": 0.55} for q in questions}}
+
+        self.ask.side_effect = mock_8k_jev
+        tiles, levels = pyramid.frontier_query(
+            finder.Jev("mock-key"), board_8k, "tiny striped wizard"
+        )
+        # Coarse 2x2 quadrants at 1024 px prune down until native screen fits <= MAX_SCREEN_TILES.
+        self.assertGreaterEqual(len(levels), 2)
+        self.assertEqual(len(levels[0]), 4)
+        self.assertLessEqual(len(levels[-1]), pyramid.MAX_SCREEN_TILES)
+        self.assertTrue(1 <= len(tiles) <= pyramid.MAX_TILES)
+        self.assertEqual(seen_max_sides[:4], [1024, 1024, 1024, 1024])
+
     def test_cli_exits_1_when_both_reference_and_find_are_omitted(self):
         with tempfile.TemporaryDirectory() as td:
             scene_path = Path(td) / "scene.png"

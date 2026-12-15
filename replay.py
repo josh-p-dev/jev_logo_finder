@@ -68,6 +68,7 @@ def evidence(result):
                     "correlation",
                     "coarse",
                     "hidden",
+                    "causal_drop",
                     "overlap",
                     "accepted",
                     "estimate",
@@ -268,7 +269,7 @@ function draw(canvas,box,mask,exact=false) {
     else ctx.drawImage(board,dx,dy,W*k,H*k);
     if(mask) {
         const [l,t,a,b]=mask;
-        ctx.fillStyle='#000'; ctx.fillRect(dx+l*k,dy+t*k,a*k,b*k);
+        ctx.fillStyle=data.mode==='find'?'#808080':'#000'; ctx.fillRect(dx+l*k,dy+t*k,a*k,b*k);
     }
 }
 function comparison(check,last) {
@@ -281,6 +282,7 @@ function comparison(check,last) {
         element('span',row,fmt(n));
         charts.push(row);
     }
+    if(check.causal_drop!=null) receipt('Causal drop (show - hide)',fmt(check.causal_drop));
     if(check.overlap!=null) receipt('Coarse vs. refined IoU',fmt(check.overlap));
     if(!last) receipt('Check',check.accepted?'Passed':'Rejected');
     function mask(on) {
@@ -288,8 +290,9 @@ function comparison(check,last) {
         button.textContent=on?'Restore source pixels':'Hide the predicted region';
         charts.forEach((c,i)=>c.classList.toggle('selected',i===Number(on)));
         const [l,t,w,h]=check.coarse;
+        const fillColor=data.mode==='find'?'#808080':'black';
         if(on) {
-            shape('rect',{id:'mask',x:l,y:t,width:w,height:h,fill:'black',stroke:'#79efbf','stroke-dasharray':'3 2'});
+            shape('rect',{id:'mask',x:l,y:t,width:w,height:h,fill:fillColor,stroke:'#79efbf','stroke-dasharray':'3 2'});
             draw($('zoom'),check.box_xywh,check.coarse,true);
             $('zoomLabel').textContent='Masked control';
         } else {
@@ -297,7 +300,7 @@ function comparison(check,last) {
             draw($('zoom'),check.box_xywh,null,true);
             $('zoomLabel').textContent='Source context';
         }
-        $('explain').textContent='Jev scored the same close-up twice. The second view hid the first prediction behind a black rectangle.';
+        $('explain').textContent='Jev scored the same close-up twice. The second view hid the first prediction behind a '+(data.mode==='find'?'neutral gray':'black')+' rectangle.';
     }
     button.onclick=()=>mask(button.getAttribute('aria-pressed')!=='true');
     mask(false);
@@ -371,10 +374,11 @@ function select(i) {
         if(data.decision) receipt('Decision',({
             verified_rank:'Verified match',no_verified_match:'No verified match',ambiguous_rank:'Verified crops tied',
             causal_verified:'Causal deletion verified',causal_veto:'Causal deletion vetoed',
+            overlap_veto:'Geometric overlap vetoed',
             no_coarse_match:'No coarse tile match',ambiguous_match:'Multiple distinct targets',
             clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'
         })[data.decision]||data.decision);
-        if(data.causal_drop!=null) receipt('Causal drop (show - hide)',fmt(data.causal_drop));
+        if(data.causal_drop!=null && !hasMask) receipt('Causal drop (show - hide)',fmt(data.causal_drop));
         if(!ranked && !hasMask && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
         if(data.fallback) receipt('Decision stage','Tile search');
     }
