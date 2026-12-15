@@ -27,3 +27,4 @@ Before writing, reviewing, or debugging any Jev request or visual search pipelin
 6. **Batch questions over shared `state`:** Output tokens are free; parallel questions in one call pay for `state` once.
 7. **Zero overfitting & honest evals:** Never hardcode colors, coordinates, scales, or fixture quirks. Evaluate on blind unseen boards and target-absent controls.
 8. **Secret hygiene:** Never read, print, log, or commit `typesafeAPI_key.txt` or `.env*`.
+9. **Issues, feature-branch PRs, and green CI only (never direct-push to `main`):** Track every `main` change in a GitHub Issue, implement on a dedicated feature/fix branch, open a Pull Request (`gh pr create --base main`) linking the issue, wait for all GitHub Actions CI checks to pass (plus `python jev_gate.py --base origin/main` PR integrity check where applicable) and peer review, and land cleanly via `gh pr merge`.
