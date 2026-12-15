@@ -39,12 +39,18 @@ INPUT_USD_PER_MILLION = 0.042
 
 SCORE_RUBRIC_LEVELS: tuple[str, str, str, str] = (
     "Unrelated symbol whose silhouette and interior strokes clearly do not match reference.",
-    "Similar outer outline to reference, but internal stroke layout, hole count, or "
-    "junction geometry disagrees (topological near-miss decoy).",
-    "Exact structural match to reference across visible strokes and junctions, degraded "
-    "by blur, JPEG compression, or partial occlusion.",
-    "Crisp, unmistakable structural match to reference across both outer silhouette and "
-    "all internal stroke junctions.",
+    (
+        "Similar outer outline to reference, but internal stroke layout, hole count, or "
+        "junction geometry disagrees (topological near-miss decoy)."
+    ),
+    (
+        "Exact structural match to reference across visible strokes and junctions, degraded "
+        "by blur, JPEG compression, or partial occlusion."
+    ),
+    (
+        "Crisp, unmistakable structural match to reference across both outer silhouette and "
+        "all internal stroke junctions."
+    ),
 )
 
 
