@@ -4,6 +4,8 @@ Find one reference symbol in a crowd of tiny icons. OpenCV narrows the search. J
 
 **Recorded run** · [1,486 proposals → 4 finalists → 4 concurrent Jev requests](example/run.json). All four Box predictions and all four Choice answers selected the same glyph. The search took **415 ms** on this run, including 82 ms for local retrieval. Timings exclude Python startup, file decoding and saving.
 
+![Jev found the same symbol at (1186, 614) in four layouts. Each green rectangle is a returned Box.](example/proof.png)
+
 ## Run it
 
 Use Python 3.10+ and either set `TYPESAFE_API_KEY` or put the key on one line in the ignored file `typesafeAPI_key.txt`. Live inference sends the normalized reference and the four rearranged grids to TypeSafe. It can incur API charges.
@@ -16,6 +18,12 @@ python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png
 Swap the two paths for any board and reference. Use `--key-file PATH` for another key file, `--out DIR` for another output directory, or `--offline` to see the highest-scoring local proposal without contacting Jev.
 
 The CLI writes `results/result.json` with the shortlist, grid layouts, model answers and timings. A hit also produces `marked.jpg` and an enlarged `crop.png`. Coordinates are zero-based from the upper left. Boxes use `[x, y, width, height]`. Exit code 2 means no candidates or insufficient agreement. An API failure exits with an error.
+
+To reconstruct the four grids and overlay the actual Jev boxes from the saved run, no key required, run
+
+```sh
+python proof.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/run.json proof.png
+```
 
 ## Why shuffle the grid?
 
