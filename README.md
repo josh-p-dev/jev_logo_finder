@@ -5,9 +5,19 @@
 
 Find a tiny logo in a crowded image. In rank mode, local code proposes the locations, [TypeSafe’s Jev](https://docs.typesafe.ai/images) ranks the crops, and a stroke check lets the solver say “no match.”
 
-**[Interactive showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Try the two-copy demo](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Same-pixels.html)** · **[Replay the one miss](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html)** · [Rescore all 144 queries (ZIP)](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip)
+**[Watch the Nightmix Director's Cut](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Try the two-copy demo live](https://josh-p-dev.github.io/jev_logo_finder/intent.html)** · **[Interactive showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Replay the one miss](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Rank-five.html)** · [Rescore all 144 queries (ZIP)](https://github.com/josh-p-dev/jev_logo_finder/releases/download/blind-exam-v2-rc1/Jev-Round-2.zip)
 
-The two-copy demo and the miss replay are standalone HTML files. Download and open them locally. No API key or install needed.
+Zero setup required: watch the interactive Director's Cut or toggle the two-copy intent experiment directly in your browser, or download the 60 fps MP4 masters ([35.5s master](https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix.mp4) · [15s hype cut](https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Nightmix-15s.mp4) · [offline player](https://github.com/josh-p-dev/jev_logo_finder/releases/download/nightmix-film-v1/Find-this-Replay.html)) from Release [`nightmix-film-v1`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/nightmix-film-v1).
+
+<p align="center">
+  <a href="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
+    <img src="https://josh-p-dev.github.io/jev_logo_finder/nightmix-cover.jpg" alt="Watch Find This! Jev Nightmix — 60 fps beat-synced Director's Cut with interactive evidence pauses" width="460">
+  </a>
+</p>
+
+<p align="center">
+  <em>Click the poster to open the interactive Director's Cut (pause on all 5 recorded receipts or scrub at 0.5× speed — bright flashes &amp; fast cuts).</em>
+</p>
 
 ## Where did the logo go?
 
