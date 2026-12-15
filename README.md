@@ -47,3 +47,21 @@ python -m unittest discover -s tests -v
 Tests generate unrelated symbols across positions, scales, colors, contrast reversals and JPEG compression. A mocked HTTP test decodes the outgoing PNGs, requires four simultaneous workers, and forces the third-ranked candidate to win.
 
 Designed for separated symbols on a mostly flat background. The default assumes upright icons. Touching icons can merge, disconnected marks can split, and a target outside the top four cannot be recovered by Jev. Offline mode always reports a proposal when one exists and does not test presence.
+
+## Agent-native Jev docs
+
+This repo includes a distilled, agent-native reference for **TypeSafe's Jev (`jev-1.14.0`) System One API**—pulled from the live [docs index](https://docs.typesafe.ai/llms.txt), [OpenAPI 3.1.0 schema](https://api.typesafe.ai/openapi.json), and official [`typesafe-ai/skills`](https://github.com/typesafe-ai/skills)—so both coding agents and engineers can build idiomatic System One workflows directly from the repo.
+
+Start at [`AGENTS.md`](AGENTS.md) or [`docs/jev/README.md`](docs/jev/README.md):
+
+| Doc | Contents |
+| - | - |
+| [`docs/jev/README.md`](docs/jev/README.md) | 60-second Jev 1.14 cheat sheet and progressive-disclosure index |
+| [`docs/jev/api-reference.md`](docs/jev/api-reference.md) | Endpoints, Danger-Zone headers, multipart vs base64, gzip/zstd, pricing, context limits, error codes |
+| [`docs/jev/primitives-and-confidence.md`](docs/jev/primitives-and-confidence.md) | `noul`, `choice`, `score`, and `box` schemas, structured criteria, exact confidence formulas, gating rules |
+| [`docs/jev/images-and-box.md`](docs/jev/images-and-box.md) | Composable images in `state`/`instructions`/`criteria`, `280–1568 px` & `32 MiB` bounds, box unmapping |
+| [`docs/jev/patterns-and-cookbooks.md`](docs/jev/patterns-and-cookbooks.md) | All 7 official System One patterns + vision, beam-search, parallel-question, and zoom-refine recipes |
+| [`docs/jev/jaggedness-and-craft.md`](docs/jev/jaggedness-and-craft.md) | All 9 documented failure modes & workarounds, prompt-gymnastics flags, anti-benchmaxxing eval discipline |
+| [`docs/jev/python-sdk.md`](docs/jev/python-sdk.md) | `typesafe-sdk` async/multipart/zstd/retry usage and high-concurrency tuning |
+| [`docs/jev/vision-search-playbook.md`](docs/jev/vision-search-playbook.md) | High-leverage Jev 1.14 visual search designs (Pure-Jev tile beam search, images-in-criteria, single-request Noul fan-out) |
+| [`docs/jev/official-skill.md`](docs/jev/official-skill.md) · [`openapi.json`](docs/jev/openapi.json) · [`llms.txt`](docs/jev/llms.txt) | Verbatim upstream TypeSafe skill (MIT), OpenAPI spec, and 155-page URL index |
