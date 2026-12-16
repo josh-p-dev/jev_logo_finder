@@ -16,17 +16,17 @@
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
-    <img src="assets/readme/typesafe-logo-hero.webp" alt="Live 60 FPS studio demo hunting the pink TypeSafe 3D cube logo: 1-call 361.1 ms $0.000040 lock on [1176, 599, 21x30], Causal Erase 85% to 4%, Decoy Veto 11% exit 2, and 47/48 Blind Exam with 0 false alarms" width="100%">
+    <img src="assets/readme/typesafe-logo-hero.webp" alt="Real app finding TypeSafe's tiny pink 3D cube logo out of 1,486 lookalikes: [L] LIVE [LOGO MATCH], 1-call 361 ms / $0.00004 lock on [1176, 599], and [TAB] macro zoom onto the pink 3D cube" width="100%">
   </a>
 </p>
 
 <p align="center">
-  <em>1-call TypeSafe pink 3D cube lock (<code>361.1 ms · $0.000040</code>) → Causal Erase (<code>85% → 4%</code>) → Decoy Veto (<code>11% · exit 2</code>) → <code>47/48</code> Blind Exam (<code>0</code> false alarms) — click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> · <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">60 FPS Walkthrough</a>.</em>
+  <em>Real app finding TypeSafe's tiny pink 3D cube out of 1,486 lookalikes in 1 Jev call (361 ms, $0.00004) and zooming straight onto the lock — click for the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Showcase</a> · <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">60 FPS Walkthrough</a>.</em>
 </p>
 
-## Hunt Anything With Jev in 10 Seconds
+## Try It Live With Jev in 10 Seconds
 
-Drop in your `TYPESAFE_API_KEY` (as an env var or pasted straight into `[L] LIVE` → **`RUN LIVE JEV`**, localhost-only) and run live on any image for **`$0.00004`** per logo lock *(recorded contest replays are bundled too for instant preview)*:
+Plug in your `TYPESAFE_API_KEY` (env var or pasted straight into `[L] LIVE` → **RUN LIVE JEV**, localhost-only) and hunt on any image for **$0.00004** per logo lock *(bundled replays included for instant preview)*:
 
 - **Windows 1-click:** Download [`typesafe-logo-finder-v1.0.0.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0), unzip, and double-click `run-windows.bat`, or run:
   ```powershell
@@ -48,21 +48,21 @@ Drop in your `TYPESAFE_API_KEY` (as an env var or pasted straight into `[L] LIVE
 
 ## Why This Thing Hits Different
 
-### 1. One Call (`$0.00004`) + Refuses to Hallucinate (`47/48` Blind, `0` FA)
+### 1. One Call, Four Thousandths of a Cent — and Zero Hallucinations
 
 <p align="center">
   <img src="assets/readme/abstention-proof.svg" alt="Three recorded jev-1.14.0 proofs: Blind Round 2 clears 47/48 unseen boards with 0 false alarms, decoy veto overrules 6/8 forced votes at 0.11, and erasing the predicted box drops confidence 0.85 to 0.04" width="100%">
 </p>
 
-Normal detectors panic and pick the closest lookalike when the target isn't there. Even when forced voting piles **`6/8` votes** onto a decoy on an erased board, Jev's built-in vibe check slams the brakes at **`0.11`** (`NO MATCH`, `exit 2`) — and erasing its own predicted box tanks confidence **`0.85 → 0.04`**, proving it actually saw the real pink 3D cube.
+Normal detectors panic and pick the closest lookalike when a logo isn't there. Even when forced voting piles 6 out of 8 guesses onto a fake, Jev's built-in vibe check slams the brakes and returns a clean **NO MATCH** — clearing **47/48 unseen blind boards with zero false alarms**, and erasing its own locked box drops confidence from 85% to 4% to prove it really saw the cube.
 
 <p align="center">
   <img src="assets/readme/packing-law.svg" alt="Jev 1.14.0 shared-state packing: reference sent once in state across parallel questions with $0.00 output tokens, hitting 361.1 ms and $0.000040" width="100%">
 </p>
 
-Send the reference logo **once** in Jev's shared `state` and ask every question in parallel with **`$0.00` output tokens** — instant lock in **`361 ms`** for **`$0.00004`** (`33×` fewer tokens than a brute-force sweep). Under the hood, our zero-dependency **Rust** accelerator (`rust/jev_fast/`) makes 4K ink extraction **`77×` faster**, halftone dithering **`18.6×` faster**, box dedupe **`23.9×` faster**, and terminal Sixel **`5.6×` faster** — falling back cleanly to Python if you don't compile it.
+Send the reference logo once in Jev's shared state and run every candidate check in parallel with free output tokens — locking the target in **361 ms for $0.00004** (33× fewer tokens than a brute-force sweep). Under the hood, our zero-dependency native Rust engine speeds up 4K image preprocessing by up to **77×** and auto-falls back to pure Python if uncompiled.
 
-### 2. Wait — Skip the Logo File Completely (`--find --all` & 60 FPS Studio)
+### 2. Plot Twist — Throw Away the Logo File and Type Anything
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
@@ -70,9 +70,9 @@ Send the reference logo **once** in Jev's shared `state` and ask every question 
   </a>
 </p>
 
-No reference PNG needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. Every candidate has to survive Jev's full **4-primitive close-up audit** (`noul` erase check + exact-vs-decoy `choice` + `0–3` `score` + tight `box`): on our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch pulled **`9/9` zero-FP hits** in `19.88 s` (`887` calls, `$0.1195`, [PR #84](https://github.com/josh-p-dev/jev_logo_finder/pull/84)) — the **`1` green 1-eyed octopus** (`0.92 → 0.02`, `2.82/3`, rejecting a brown bear), **`8` red-and-white striped people** (`2.37–2.95/3` incl. Waldo, ship-rail climbers & slide puppet, rejecting X-strap redcoats & a robot), and **`0` school buses** (`peak 0.18`, [`toys_batch.json`](example/toys_batch.json)). On a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking `36×49 px` occluded Odlaw (`0.88 → 0.09`). *(Zero-shot, never tuned on vague 1-word `"robots, dinosaurs"`: robots `18/24` at `42.9%` precision, dinosaurs `4/4` at `26.7%` — specific descriptions like the `9/9` run stay clean.)*
-
-Pop open `launch.py` (`RiveR - Solo` bumping, `[M]` to mute), paste your key into `[L] LIVE` → **`RUN LIVE JEV`** on any image you want (or inspect the bundled **`9/9` Toys spread**), hit **`[G]` Arrangement Mode** with **`[I]` tight isolated specimen cards**, click any card to zoom straight in, and tap **`[←]` / `[→]`** for locked 60 FPS non-linear whip-snap.
+- **Comma batches with counts:** Type `"octopus, people wearing red and white stripes, bright yellow school bus"` on the [giant toy store spread](assets/toys_spread.jpg) → **1 octopus, 8 striped people (including Waldo), and 0 school buses** — zero false alarms.
+- **Scales up to 4K crowds:** Same code, zero tweaks on a real 8-megapixel Where's Waldo page — even catching a tiny half-hidden Odlaw. *(Tip: specific descriptions keep false alarms at zero; vague one-word queries like `"robots"` pull in lookalikes.)*
+- **Built to actually play with:** Fire up `launch.py` (`RiveR - Solo` bumping, `[M]` to mute), drop in any photo, hit `[G]` for the isolated specimen board, flip `[I]` between tight cutouts and full context, click any hit to dive straight in, and tap `[←]` / `[→]` to whip-snap across matches at locked 60 FPS.
 
 ## Want the PhD Math, Full Receipts & Source Code?
 
