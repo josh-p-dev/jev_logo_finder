@@ -273,7 +273,13 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertEqual(resp.status, 200)
                     self.assertIn(DEFAULT_YOUTUBE_ID, html)
                     self.assertIn("RiveR - Solo", html)
-                    self.assertIn("[1] AUTO", html)
+                    self.assertIn("Logo Match", html)
+                    self.assertIn("Run with Jev", html)
+                    self.assertIn("Run Offline Logo Match", html)
+                    self.assertIn("TypeSafe Board", html)
+                    self.assertIn("Toys Spread", html)
+                    self.assertNotIn("Quick Fun Presets", html)
+                    self.assertNotIn("WATCH LIVE HUNT (0-KEY)", html)
 
                 with urllib.request.urlopen(url + "api/board", timeout=3) as resp:
                     board_raw = resp.read()
@@ -642,10 +648,12 @@ class TestLauncherTui(unittest.TestCase):
             self.assertEqual(m_done["metrics"]["requests"], 8)
             self.assertEqual(m_done["metrics"]["input_tokens"], 10300)
 
-            # 3. Arrangement Mode, Tight Isolated Specimen ([I]) & Whip-Snap HTML/JS presence check
+            # 3. Match Grid, Tight Crops ([I]) & Non-Linear Camera Seek HTML/JS presence check
             with urllib.request.urlopen(url, timeout=3) as h_resp:
                 html = h_resp.read().decode("utf-8")
-            self.assertIn("[G] ARRANGE", html)
+            self.assertIn("[G] MATCH GRID", html)
+            self.assertIn("ORDER: L->R [O]", html)
+            self.assertNotIn("WHIP-SNAP", html)
             self.assertIn("renderHuntArrange", html)
             self.assertIn("ISOLATE: ON [I]", html)
             self.assertIn("toggleArrangeIsolate", html)
@@ -1124,6 +1132,97 @@ class TestLauncherTui(unittest.TestCase):
                         self.assertEqual(resp.status, 200)
                         resp.read()
             self.assertEqual(seen_caps, [48, 64, 64])
+        finally:
+            srv.stop()
+
+    def test_offline_local_logo_match_stream_runs_real_solver(self) -> None:
+        """Issue #97: offline local logo match runs real Rust/OpenCV solver and locks exact TypeSafe box."""
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        try:
+            req = urllib.request.Request(
+                url + "api/search/stream",
+                data=json.dumps({"offline": True, "mode": "logo", "use_sample": True}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                self.assertEqual(resp.status, 200)
+                raw = resp.read().decode("utf-8")
+            events = [json.loads(ln[6:]) for ln in raw.splitlines() if ln.startswith("data: ")]
+            self.assertEqual(events[0]["type"], "init")
+            self.assertTrue(events[0]["offline"])
+            self.assertEqual(events[-1]["type"], "complete")
+            self.assertEqual(events[-1]["status"], "found")
+            self.assertEqual(events[-1]["box_xywh"], [1176, 599, 21, 30])
+            self.assertEqual(events[-1]["match_count"], 1)
+            self.assertLess(events[-1]["matches"][0]["score"], 0.99)
+            self.assertGreater(events[-1]["matches"][0]["score"], 0.90)
+            self.assertGreater(events[-1]["proposals"], 1000)
+        finally:
+            srv.stop()
+
+    def test_live_logo_match_handles_tuple_box_xywh_from_real_finder(self) -> None:
+        """Regression guard: real finder.find() returns tuple box_xywh; SSE stream must emit match_count=1."""
+        from jev_finder import finder
+
+        def _fake_real_shape_find(board_cv, ref_cv, key, *, mode="auto", where=None, **_kwargs):
+            self.assertEqual(mode, "auto")
+            self.assertIsNone(where)
+            return {
+                "mode": "hybrid",
+                "decision": "clear_pair",
+                "proposals": 1479,
+                "local_ms": 14.2,
+                "status": "found",
+                "presence": 0.82,
+                "box_xywh": (1176, 599, 21, 30),
+                "screen": [
+                    {"box_xywh": (1176, 599, 21, 30), "correlation": 0.98, "score": 0.82},
+                    {"box_xywh": (336, 851, 22, 26), "correlation": 0.85, "score": 0.02},
+                ],
+                "model": "jev-1.14.0",
+                "metrics": {"requests": 1, "input_tokens": 955},
+                "search_ms": 145.7,
+            }
+
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        try:
+            with mock.patch.object(finder, "find", side_effect=_fake_real_shape_find):
+                req = urllib.request.Request(
+                    url + "api/search/stream",
+                    data=json.dumps(
+                        {
+                            "demo": False,
+                            "offline": False,
+                            "mode": "logo",
+                            "use_sample": True,
+                            "logo_name": "typesafeLogo.png",
+                            "query": "",
+                            "where": "",
+                            "api_key": "placeholder-live-logo-tuple",
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    raw = resp.read().decode("utf-8")
+            events = [json.loads(ln[6:]) for ln in raw.splitlines() if ln.startswith("data: ")]
+            done = [e for e in events if e["type"] == "complete"][-1]
+            self.assertEqual(done["status"], "found")
+            self.assertEqual(done["match_count"], 1)
+            self.assertEqual(done["box_xywh"], [1176, 599, 21, 30])
+            self.assertEqual(done["matches"][0]["box_xywh"], [1176, 599, 21, 30])
+            self.assertEqual(done["matches"][0]["match_kind"], "logo_rank")
+            self.assertAlmostEqual(done["matches"][0]["score"], 0.82, places=2)
+            self.assertAlmostEqual(done["matches"][0]["runner_up"], 0.02, places=2)
+            checks = [e for e in events if e["type"] == "causal_check"]
+            self.assertEqual(len(checks), 2)
+            self.assertTrue(checks[0]["accepted"])
+            self.assertFalse(checks[1]["accepted"])
         finally:
             srv.stop()
 

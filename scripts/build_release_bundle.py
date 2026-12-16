@@ -26,7 +26,7 @@ from pathlib import Path, PurePosixPath
 
 DETERMINISTIC_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 BUNDLE_NAME_PREFIX = "typesafe-logo-finder"
-DEFAULT_VERSION = "1.1.1"
+DEFAULT_VERSION = "1.1.2"
 
 RUST_MANIFEST_REL = PurePosixPath("rust/jev_fast/Cargo.toml")
 ALLOWED_RUST_LIB_NAMES = frozenset(
