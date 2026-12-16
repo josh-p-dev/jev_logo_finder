@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoOwner = 'josh-p-dev'
 $RepoName = 'jev_logo_finder'
-$DefaultReleaseZipUrl = "https://github.com/$RepoOwner/$RepoName/releases/latest/download/typesafe-logo-finder-v1.0.0.zip"
+$DefaultReleaseZipUrl = "https://github.com/$RepoOwner/$RepoName/releases/latest/download/typesafe-logo-finder-v1.1.0.zip"
 $DefaultMainZipUrl = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/main.zip"
 
 function Write-Banner {
