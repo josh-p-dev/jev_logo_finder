@@ -12,16 +12,16 @@
 
 **It find typesafe logo fast — and now it finds literally anything else, too.** Drop in a massive cluttered image + tiny logo, *or* skip the logo file completely and just type what you want: every striped umbrella, every fake Waldo, or one weirdly specific viking under an umbrella. Powered by [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images) — stupid fast, fractions of a penny, and refuses to lie when nothing's there.
 
-**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Download & Run (v1.0.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** · **[Video Status (New Clip Incoming)](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
+**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Download & Run (v1.0.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** · **[60 FPS Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
-    <img src="assets/readme/live-studio-demo.webp" alt="Live 60 FPS studio demo on the 2560x1595 Toys spread: 7/7 zero-FP Tight Isolated Specimen Arrangement Board (1 octopus, 6 red-and-white striped people, 0 school buses), [I] Isolate/Context toggle, #2 Octopus zoom dive, and non-linear horizontal whip-snap across #3, #4 (Waldo), and #5" width="100%">
+    <img src="assets/readme/live-studio-demo.webp" alt="Live 60 FPS studio demo on the 2560x1595 Toys spread: 9/9 zero-FP Tight Isolated Specimen Arrangement Board (1 octopus, 8 red-and-white striped people, 0 school buses), [I] Isolate/Context toggle, Octopus zoom dive, and non-linear horizontal whip-snap across Waldo and friends" width="100%">
   </a>
 </p>
 
 <p align="center">
-  <em>Real 7/7 zero-FP Toys batch in the 60 FPS Studio: Tight Isolated Specimen Arrangement Board → [I] Isolate/Context flip → #2 Octopus zoom dive → non-linear [←]/[→] whip-snap across Waldo &amp; friends (click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> · see <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">Video Status</a>).</em>
+  <em>Real 9/9 zero-FP Toys batch in the 60 FPS Studio: Tight Isolated Specimen Arrangement Board → [I] Isolate/Context flip → Octopus zoom dive → non-linear [←]/[→] whip-snap across Waldo &amp; friends (click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> · <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">60 FPS Walkthrough</a>).</em>
 </p>
 
 ## Try It in 10 Seconds (Zero API Key Needed)
@@ -47,11 +47,11 @@
 
 ### Find Literally Anything — Or *Everything* (`--find` & `--find --all`)
 
-No reference logo needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. Every candidate has to survive Jev's full **4-primitive close-up audit** (`noul` erase check + exact-vs-decoy `choice` + `0–3` `score` + tight `box`): on our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch command pulled **`7/7` zero-FP hits** in `12.83 s` (`218` calls, `$0.0276`) — keeping the **`1` green 1-eyed octopus** (`0.91 → 0.02`, `2.73/3`, kicking out a brown bear decoy), **`6` red-and-white striped people** (`2.03–2.83/3` incl. Waldo, rejecting X-strap redcoats & a robot), and **`0` school buses** (`peak 0.19`, [`toys_batch.json`](example/toys_batch.json); multi-pass recall expansion tracked in [#74](https://github.com/josh-p-dev/jev_logo_finder/issues/74)). On a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking even microscopic `36×49 px` occluded Odlaw (`0.88 → 0.09`).
+No reference logo needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. Every candidate has to survive Jev's full **4-primitive close-up audit** (`noul` erase check + exact-vs-decoy `choice` + `0–3` `score` + tight `box`): on our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch command pulled **`9/9` zero-FP hits** in `19.88 s` (`887` calls, `$0.1195`, [PR #84](https://github.com/josh-p-dev/jev_logo_finder/pull/84)) — locking the **`1` green 1-eyed octopus** (`0.92 → 0.02`, `2.82/3`, kicking out a brown bear decoy), **`8` red-and-white striped people** (`2.37–2.95/3` incl. Waldo, ship-rail climbers & slide puppet, rejecting X-strap redcoats & a robot), and **`0` school buses** (`peak 0.18`, [`toys_batch.json`](example/toys_batch.json)). On a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking even microscopic `36×49 px` occluded Odlaw (`0.88 → 0.09`).
 
 ### Watch Jev Hunt Live at 60 FPS (`launch.py`)
 
-Pop open the 60 FPS GPU studio with `RiveR - Solo` bumping (`[M]` to mute) and explore the real **`7/7` zero-FP Toys spread** or **0-key Demo Hunt** with no API key at all — or drop in any image of your own. Watch neon radar tiles sweep and erase boxes live, hit **`[G]` Arrangement Mode** with **`[I]` tight isolated specimen cards** and per-category counts, click any card or box to zoom straight in, and tap **`[←]` / `[→]`** for non-linear whip-snap across hits at locked 60 FPS.
+Pop open the 60 FPS GPU studio with `RiveR - Solo` bumping (`[M]` to mute) and explore the real **`9/9` zero-FP Toys spread** or **0-key Demo Hunt** with no API key at all — or drop in any image of your own. Watch neon radar tiles sweep and erase boxes live, hit **`[G]` Arrangement Mode** with **`[I]` tight isolated specimen cards** and per-category counts, click any card or box to zoom straight in, and tap **`[←]` / `[→]`** for non-linear whip-snap across hits at locked 60 FPS.
 
 ### Refuses to Hallucinate (`47/48` Blind, `0` False Alarms)
 
@@ -95,7 +95,7 @@ Send the reference logo **once** in Jev's shared `state` and ask every question 
 | **`--find` Waldo (120+ crowd)** | `542.9 ms` | `14` | `22,759` (`$0.000956`) | `[906, 481, 40, 76]` (`support=4`, erase `0.75 → 0.06`) · [PR #40](https://github.com/josh-p-dev/jev_logo_finder/pull/40) |
 | **`--find --all` Market Canopies** | `1,557.6 ms` | `30` | `80,902` (`$0.003398`) | `4/4` canopies (`6` IOR gray-mask rounds, `0` FP) · [PR #49](https://github.com/josh-p-dev/jev_logo_finder/pull/49) |
 | **`--find --all` Absent Vikings** | `402.0 ms` | `12` | `14,940` (`$0.000627`) | `0` hits, clean `exit 2` (`peak_visible 0.08`) · [PR #49](https://github.com/josh-p-dev/jev_logo_finder/pull/49) |
-| **Multi-cat Toys (`2560×1595`)** | `12.83 s` | `218` | `657,336` (`$0.027608`) | `7/7` zero-FP (`octopus: 1` `0.91→0.02`/`0.63 ex`/`2.73/3`, `striped: 6` `2.03–2.83/3`, `bus: 0` `peak 0.19`) · [`toys_batch.json`](example/toys_batch.json) |
+| **Multi-cat Toys (`2560×1595`)** | `19.88 s` | `887` | `2,845,969` (`$0.119531`) | `9/9` zero-FP (`octopus: 1` `0.92→0.02`/`0.88 ex`/`2.82/3`, `striped: 8` `2.37–2.95/3`, `bus: 0` `peak 0.18`) · [`toys_batch.json`](example/toys_batch.json) · [PR #84](https://github.com/josh-p-dev/jev_logo_finder/pull/84) |
 | **4K Waldo Odlaw (`3564×2256`)** | `6,393.2 ms` | `33` | `109,289` (`$0.004590`) | `36×49` occluded Odlaw (`0.88 → 0.09`, `exact 0.51`, `2.43/3`) · [PR #69](https://github.com/josh-p-dev/jev_logo_finder/pull/69) |
 
 *Snapshot note:* Blind Round 2's 144 live queries (`47/48`, `95/96` present, `48/48` absent, `$0.02047`) ran on the archived Round 2 solver snapshot ([reproduce offline](blind_exam/README.md#reproduce-round-2)); current `main` keeps exact Rank `#1` `[1176, 599, 21, 30]` parity with `jev_finder/fast_cv.py` (`1,479` hero proposals).
