@@ -60,7 +60,7 @@ from jev_finder.tui.shaders import (
     render_glitch_wipe_transition,
     spring_step,
 )
-from jev_finder.tui.web_preview import WebPreviewServer
+from jev_finder.tui.web_preview import WebPreviewServer, _decode_image_bgr
 
 
 def _make_sample_wav_bytes(*, sample_rate: int = 16000, duration_s: float = 0.25) -> bytes:
@@ -1378,6 +1378,27 @@ class TestLauncherTui(unittest.TestCase):
             finally:
                 srv2.stop()
 
+    def test_uploaded_png_preserves_silhouettes_encoded_in_alpha(self) -> None:
+        for mode, edge, fill in (
+            ("RGBA", (0, 0, 0, 128), (0, 0, 0, 255)),
+            ("LA", (0, 128), (0, 255)),
+            ("P", 1, 2),
+        ):
+            with self.subTest(mode=mode):
+                image = Image.new(mode, (16, 12), 0)
+                if mode == "P":
+                    image.putpalette([0, 0, 0] * 3)
+                    image.info["transparency"] = bytes([0, 128, 255])
+                image.paste(fill, (4, 3, 12, 9))
+                image.putpixel((4, 2), edge)
+                buf = io.BytesIO()
+                image.save(buf, format="PNG")
+                decoded = _decode_image_bgr(buf.getvalue())
+                self.assertEqual(decoded.shape, (12, 16, 3))
+                self.assertEqual(decoded[0, 0].tolist(), [255] * 3)
+                self.assertEqual(decoded[2, 4].tolist(), [127] * 3)
+                self.assertEqual(decoded[5, 6].tolist(), [0] * 3)
+
     def test_multimodal_target_image_ui_persistence_and_stream_wiring(self) -> None:
         """Issue #103: Target Image (optional) / Target Image/s (optional) UI, persistence, and reference_images wiring."""
         import urllib.error
@@ -1418,6 +1439,8 @@ class TestLauncherTui(unittest.TestCase):
                     "Target Logo",
                     "Target Image (optional)",
                     "Target Image/s (optional)",
+                    "Describe a target in plain English, select a Target Image, or combine both.",
+                    "Enter comma-separated targets in plain English, select Target Image/s, or combine both.",
                     "+ Add Target Logo",
                     "+ Add Target Image",
                     "Optional reference image to guide Jev alongside your text (or search by image alone).",

@@ -43,6 +43,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from jev_finder.imaging import read_pil_bgr
 from jev_finder.tui.audio import DEFAULT_YOUTUBE_ID, discover_local_audio
 from jev_finder.tui.compositor import DEFAULT_CONTEST_BOARD, DEFAULT_LOGO
 from jev_finder.tui.engine import (
@@ -3807,7 +3808,9 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "#E8EEF8";
     const hintLine = huntMode === "logo"
       ? "Click Run with Jev (live jev-1.16.0) or Run Offline Logo Match (Rust + OpenCV, no key)."
-      : "Type plain-English targets in the Search panel (comma-separated for counts) and click Run with Jev.";
+      : huntMode === "find"
+        ? "Describe a target in plain English, select a Target Image, or combine both. Click Run with Jev."
+        : "Enter comma-separated targets in plain English, select Target Image/s, or combine both. Click Run with Jev.";
     ctx.fillText(hintLine, 466, H - 28);
   }}
 
@@ -5185,20 +5188,15 @@ def _parse_find_queries(raw: str) -> list[str]:
 
 
 def _decode_image_bgr(raw: bytes) -> np.ndarray:
-    """Decode raw image bytes to OpenCV BGR (with PIL fallback for GIF/WebP/animated images)."""
-    buf_arr = np.frombuffer(raw, dtype=np.uint8)
-    bgr = cv2.imdecode(buf_arr, cv2.IMREAD_COLOR)
-    if bgr is not None:
-        return bgr
+    """Use the same alpha-aware PNG decoder as file-based searches."""
+    if raw and not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        bgr = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if bgr is not None:
+            return bgr
     try:
-        with Image.open(io.BytesIO(raw)) as pil_im:
-            rgb_arr = np.asarray(pil_im.convert("RGB"), dtype=np.uint8)
-            bgr = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
+        return read_pil_bgr(io.BytesIO(raw))
     except Exception as exc:
         raise ValueError("Could not decode uploaded image.") from exc
-    if bgr is None or bgr.size == 0:
-        raise ValueError("Could not decode uploaded image.")
-    return bgr
 
 
 def _decode_data_url_bytes(data_url: str, fallback_ext: str = ".jpg") -> tuple[bytes, str, str]:

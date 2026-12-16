@@ -161,12 +161,19 @@ def _default_ref_query(ref_state):
     return "the subject shown in reference_image"
 
 
+def _ref_match_clause(ref_key, *, mismatch=False):
+    # A match needs one relevant example. A visual mismatch must rule out all of them.
+    if ref_key == "reference_images":
+        quantifier = "every" if mismatch else "any"
+        return f"{quantifier} relevant example in `reference_images`"
+    return "`reference_image`"
+
+
 def _ref_guidance(ref_key):
     if ref_key == "reference_images":
         return (
-            "Match using BOTH the text description in `target` and the visual examples in "
-            "`reference_images` (allow scale, pose, lighting, or background variation "
-            "while preserving exact identity)."
+            "One matching example is sufficient. Ignore examples for other targets. "
+            "Allow scale, pose, lighting, or background variation while preserving exact identity."
         )
     return (
         "Match using BOTH the text description in `target` and the visual example in "
@@ -176,20 +183,22 @@ def _ref_guidance(ref_key):
 
 
 def _id_choice_criteria_for_ref(ref_key):
+    example = _ref_match_clause(ref_key)
+    all_examples = _ref_match_clause(ref_key, mismatch=True)
     fwd = {
         "wrong_object": (
             f"Completely wrong category of person, creature, symbol, or object compared "
-            f"to `target` and `{ref_key}`, background clutter, an unrelated prop or "
+            f"to `target` and {all_examples}, background clutter, an unrelated prop or "
             f"accessory, or a tiny unidentifiable fragment."
         ),
         "similar_decoy": (
             f"A lookalike decoy that contradicts `target` or differs in identity, key "
-            f"shape, or distinguishing visual features from `{ref_key}`, or a "
+            f"shape, or distinguishing visual features from {all_examples}, or a "
             f"disembodied limb/scrap without a recognizable subject."
         ),
         "exact_match": (
             f"Recognizable centered subject faithfully matching BOTH `target` and the "
-            f"visual identity shown in `{ref_key}` (scale, pose, lighting, background "
+            f"visual identity shown in {example} (scale, pose, lighting, background "
             f"variation, small scale, minor blur, or partial foreground occlusion is fine)."
         ),
     }
@@ -570,6 +579,7 @@ def _screen_query_tiles(
     """Score overlapping tiles in parallel batches of <= SCREEN_CHUNK_SIZE."""
     ref_state, ref_images, has_refs = _resolve_ref_assets(ref_assets, reference_images)
     ref_key = _ref_state_key(ref_state) if has_refs else None
+    example = _ref_match_clause(ref_key) if has_refs else None
     chunks = [
         tiles[i : i + SCREEN_CHUNK_SIZE]
         for i in range(0, len(tiles), SCREEN_CHUNK_SIZE)
@@ -582,11 +592,11 @@ def _screen_query_tiles(
         if masked:
             q_text = (
                 f"Ignoring any solid gray masked-out boxes, is ANY OTHER unmasked instance "
-                f"matching `target` and `{ref_key}` visible anywhere inside `tile`? "
+                f"matching `target` and {example} visible anywhere inside `tile`? "
                 f"{guide} Answer yes even if the subject is small or partially occluded."
             )
             c_true = (
-                f"At least one unmasked visual match for `target` and `{ref_key}` "
+                f"At least one unmasked visual match for `target` and {example} "
                 f"still appears inside `tile`."
             )
             c_false = (
@@ -595,11 +605,11 @@ def _screen_query_tiles(
             )
         else:
             q_text = (
-                f"Is a subject matching `target` and `{ref_key}` visible anywhere inside "
+                f"Is a subject matching `target` and {example} visible anywhere inside "
                 f"`tile`? {guide} Answer yes even if the subject is small or partially occluded."
             )
             c_true = (
-                f"A plausible visual match for `target` and `{ref_key}` appears inside `tile`."
+                f"A plausible visual match for `target` and {example} appears inside `tile`."
             )
             c_false = "Only unrelated people, objects, symbols, or background appear in `tile`."
     elif masked:
@@ -769,6 +779,7 @@ def locate_query(
     """Score one overlapping tile for presence (Noul), location (Box), and optional multiplicity."""
     ref_state, ref_images, has_refs = _resolve_ref_assets(ref_assets, reference_images)
     ref_key = _ref_state_key(ref_state) if has_refs else None
+    example = _ref_match_clause(ref_key) if has_refs else None
     pixels = cut(board, region)
     if mask_boxes:
         pixels = pixels.copy()
@@ -795,21 +806,21 @@ def locate_query(
                     "type": "box",
                     "instructions": (
                         f"Tightly bound another unmasked instance matching `target` and "
-                        f"`{ref_key}` inside `tile`, ignoring any solid gray masked-out "
+                        f"{example} inside `tile`, ignoring any solid gray masked-out "
                         f"rectangles. {guide}"
                     ),
                 },
                 "present": {
                     "type": "noul",
                     "instructions": (
-                        f"Is another unmasked instance matching `target` and `{ref_key}` "
+                        f"Is another unmasked instance matching `target` and {example} "
                         f"clearly visible anywhere inside `tile` (ignoring solid gray "
                         f"masked-out rectangles)? {guide}"
                     ),
                     "criteria": {
                         "true": (
                             f"Another distinct unmasked visual match for `target` and "
-                            f"`{ref_key}` appears inside `tile`."
+                            f"{example} appears inside `tile`."
                         ),
                         "false": (
                             "Only unrelated people, objects, background, or already-masked gray rectangles "
@@ -823,19 +834,19 @@ def locate_query(
                 "locate": {
                     "type": "box",
                     "instructions": (
-                        f"Tightly bound the subject matching `target` and `{ref_key}` "
+                        f"Tightly bound the subject matching `target` and {example} "
                         f"inside `tile`. {guide}"
                     ),
                 },
                 "present": {
                     "type": "noul",
                     "instructions": (
-                        f"Is a subject matching `target` and `{ref_key}` clearly visible "
+                        f"Is a subject matching `target` and {example} clearly visible "
                         f"anywhere inside `tile`? {guide}"
                     ),
                     "criteria": {
                         "true": (
-                            f"A clear visual match for `target` and `{ref_key}` appears "
+                            f"A clear visual match for `target` and {example} appears "
                             f"inside `tile`."
                         ),
                         "false": "Only unrelated people, objects, symbols, or background appear in `tile`.",
@@ -846,24 +857,24 @@ def locate_query(
             questions["multi"] = {
                 "type": "choice",
                 "instructions": (
-                    f"How many distinct unmasked instances matching `target` and `{ref_key}` "
+                    f"How many distinct unmasked instances matching `target` and {example} "
                     f"are visible in `tile`? {guide}"
                     if is_masked
-                    else f"How many distinct instances matching `target` and `{ref_key}` "
+                    else f"How many distinct instances matching `target` and {example} "
                     f"are visible in `tile`? {guide}"
                 ),
                 "criteria": {
                     "none": (
-                        f"No clear unmasked instance matching `target` and `{ref_key}` "
+                        f"No clear unmasked instance matching `target` and {example} "
                         f"is visible in `tile`."
                     ),
                     "one": (
                         f"Exactly one distinct unmasked instance matching `target` and "
-                        f"`{ref_key}` is visible in `tile`."
+                        f"{example} is visible in `tile`."
                     ),
                     "several": (
                         f"Two or more separate distinct unmasked instances matching "
-                        f"`target` and `{ref_key}` are visible in `tile`."
+                        f"`target` and {example} are visible in `tile`."
                     ),
                 },
             }
@@ -1056,6 +1067,7 @@ def refine_query(
         return []
     ref_state, ref_images, has_refs = _resolve_ref_assets(ref_assets, reference_images)
     ref_key = _ref_state_key(ref_state) if has_refs else None
+    example = _ref_match_clause(ref_key) if has_refs else None
     all_peer_boxes = [tuple(box) for box, _ in candidates]
     if sibling_boxes:
         all_peer_boxes.extend(tuple(b) for b in sibling_boxes)
@@ -1098,37 +1110,37 @@ def refine_query(
                 guide = _ref_guidance(ref_key)
                 if single_instance:
                     q_text = (
-                        f"Is a recognizable instance matching `target` and `{ref_key}` "
+                        f"Is a recognizable instance matching `target` and {example} "
                         f"clearly visible near the center of `crop`? {guide}"
                     )
                     c_true = (
-                        f"A recognizable instance matching `target` and `{ref_key}` "
+                        f"A recognizable instance matching `target` and {example} "
                         f"is clearly visible in `crop`."
                     )
                     c_false = (
-                        f"No instance matching `target` and `{ref_key}` appears in `crop` "
+                        f"No instance matching `target` and {example} appears in `crop` "
                         f"(only unrelated objects, solid gray masked boxes, or weak lookalikes)."
                     )
                     b_task = (
                         f"Tightly bound the COMPLETE single centered subject matching `target` "
-                        f"and `{ref_key}` inside `crop` (including full visible extent, "
+                        f"and {example} inside `crop` (including full visible extent, "
                         f"ignoring any solid gray masked-out boxes). {guide}"
                     )
                 else:
                     q_text = (
-                        f"Is a subject matching `target` and `{ref_key}` clearly visible "
+                        f"Is a subject matching `target` and {example} clearly visible "
                         f"inside `crop`? {guide}"
                     )
                     c_true = (
-                        f"The requested subject matching `target` and `{ref_key}` "
+                        f"The requested subject matching `target` and {example} "
                         f"is clearly visible inside `crop`."
                     )
                     c_false = (
-                        f"No subject matching `target` and `{ref_key}` appears in `crop`, "
+                        f"No subject matching `target` and {example} appears in `crop`, "
                         f"or only a weak lookalike appears."
                     )
                     b_task = (
-                        f"Tightly bound ONLY the exact subject matching `target` and `{ref_key}` "
+                        f"Tightly bound ONLY the exact subject matching `target` and {example} "
                         f"inside `crop`, excluding adjacent bystanders and background. {guide}"
                     )
             elif single_instance:
@@ -1290,6 +1302,13 @@ def verify_query(
     ref_state, ref_images, has_refs = _resolve_ref_assets(ref_assets, reference_images)
     ref_key = _ref_state_key(ref_state) if has_refs else None
     if has_refs:
+        example = _ref_match_clause(ref_key)
+        all_examples = _ref_match_clause(ref_key, mismatch=True)
+        identity = (
+            f"the identity shown in {all_examples}"
+            if ref_key == "reference_images"
+            else "`reference_image`'s identity"
+        )
         choice_criteria_fwd, choice_criteria_rev = _id_choice_criteria_for_ref(ref_key)
     else:
         choice_criteria_fwd, choice_criteria_rev = (
@@ -1362,29 +1381,29 @@ def verify_query(
                 if has_refs:
                     if use_center_prompt:
                         q_text = (
-                            f"Is an instance matching `target` and `{ref_key}` clearly "
+                            f"Is an instance matching `target` and {example} clearly "
                             f"visible at the center of `closeup`? {guide}"
                         )
                         crit_true = (
-                            f"A clear instance matching `target` and `{ref_key}` is "
+                            f"A clear instance matching `target` and {example} is "
                             f"visible right at the center of `closeup`."
                         )
                         crit_false = (
                             f"The center of `closeup` is erased, masked out with gray, or "
-                            f"does not contain an instance matching `target` and `{ref_key}` "
+                            f"does not contain an instance matching `target` and {example} "
                             f"(ignore other copies near the borders)."
                         )
                     else:
                         q_text = (
-                            f"Is a subject matching `target` and `{ref_key}` clearly "
+                            f"Is a subject matching `target` and {example} clearly "
                             f"visible in `closeup`? {guide}"
                         )
                         crit_true = (
-                            f"A subject matching `target` and `{ref_key}` is clearly "
+                            f"A subject matching `target` and {example} is clearly "
                             f"visible and recognizable in `closeup`."
                         )
                         crit_false = (
-                            f"No subject matching `target` and `{ref_key}` is visible in "
+                            f"No subject matching `target` and {example} is visible in "
                             f"`closeup` (missing, erased, masked out, or unrelated)."
                         )
                 elif use_center_prompt:
@@ -1413,10 +1432,10 @@ def verify_query(
                 }
             if has_refs:
                 box_task = (
-                    f"Tightly bound the central instance matching `target` and `{ref_key}` "
+                    f"Tightly bound the central instance matching `target` and {example} "
                     f"inside `closeup`. {guide}"
                     if use_center_prompt
-                    else f"Tightly bound the subject matching `target` and `{ref_key}` "
+                    else f"Tightly bound the subject matching `target` and {example} "
                     f"inside `closeup`. {guide}"
                 )
             else:
@@ -1437,7 +1456,7 @@ def verify_query(
                         f"Inspect the primary subject near the center of `specimen` "
                         f"(ignoring background clutter or foreground bystanders). Does it "
                         f"faithfully match BOTH `target` and the visual identity shown in "
-                        f"`{ref_key}`? {guide}"
+                        f"{example}? {guide}"
                     ),
                     "specimen": spec_tag,
                 }
@@ -1464,24 +1483,27 @@ def verify_query(
             if has_refs:
                 id_score_q = (
                     f"Rate how strictly the single centered subject inside `specimen` "
-                    f"matches BOTH `target` and the visual identity in `{ref_key}`. {guide}"
+                    f"matches BOTH `target` and the visual identity in {example}. {guide}"
                 )
                 id_score_criteria = [
                     (
                         f"Wrong category, background surface, unrelated prop/accessory, or "
-                        f"tiny unidentifiable fragment unlike `target` and `{ref_key}`."
+                        f"tiny unidentifiable fragment unlike `target` and {all_examples}."
                     ),
                     (
                         f"Superficial lookalike decoy that contradicts `target` or has a "
-                        f"different identity, structure, or key visual features from `{ref_key}`."
+                        f"different identity, structure, or key visual features from {all_examples}."
                     ),
                     (
-                        f"Ambiguous or questionable match where visible unoccluded attributes "
-                        f"conflict with or fail to confirm `target` and `{ref_key}`."
+                        "Ambiguous match. Visible attributes do not clearly establish "
+                        f"a match to `target` and {example}."
+                        if ref_key == "reference_images"
+                        else "Ambiguous or questionable match where visible unoccluded attributes "
+                        f"conflict with or fail to confirm `target` and {example}."
                     ),
                     (
                         f"Clear faithful match of a recognizable subject matching BOTH `target` "
-                        f"and the visual identity in `{ref_key}` (scale, pose, lighting, "
+                        f"and the visual identity in {example} (scale, pose, lighting, "
                         f"background variation, small scale, or partial foreground occlusion is fine)."
                     ),
                 ]
@@ -1511,7 +1533,7 @@ def verify_query(
                     "instructions": {
                         "question": (
                             f"Does the main centered entity in `specimen` form a whole "
-                            f"recognizable subject matching `target` and `{ref_key}` on its "
+                            f"recognizable subject matching `target` and {example} on its "
                             f"own body/form (NOT merely a disconnected fragment/limb, NOT a "
                             f"lone empty accessory without the subject, and NOT an unrelated "
                             f"bystander)? {guide}"
@@ -1520,7 +1542,7 @@ def verify_query(
                     },
                     "criteria": {
                         "true": (
-                            f"A recognizable whole subject matching `target` and `{ref_key}` "
+                            f"A recognizable whole subject matching `target` and {example} "
                             f"appears clearly as the main centered entity."
                         ),
                         "false": (
@@ -1535,7 +1557,7 @@ def verify_query(
                         "question": (
                             f"Ignoring foreground props, background, lighting, pose, or scale "
                             f"differences, does the centered subject faithfully match the "
-                            f"distinguishing visual features in `{ref_key}` and every named "
+                            f"distinguishing visual features in {example} and every named "
                             f"color or attribute in `target`?"
                         ),
                         "specimen": spec_tag,
@@ -1543,11 +1565,11 @@ def verify_query(
                     "criteria": {
                         "true": (
                             f"The centered subject faithfully matches the visual identity in "
-                            f"`{ref_key}` and every named color or attribute in `target` "
+                            f"{example} and every named color or attribute in `target` "
                             f"(scale, pose, lighting, or background differences are fine)."
                         ),
                         "false": (
-                            f"The centered subject contradicts `{ref_key}`'s identity or "
+                            f"The centered subject contradicts {identity} or "
                             f"misses/swaps a named color or visual attribute in `target`."
                         ),
                     },
@@ -1646,7 +1668,7 @@ def verify_query(
             if has_refs:
                 tight_task = (
                     f"Tightly bound the COMPLETE single centered subject matching `target` "
-                    f"and `{ref_key}` inside `specimen` (full visible subject without "
+                    f"and {example} inside `specimen` (full visible subject without "
                     f"slicing off parts or merging adjacent separate objects), excluding "
                     f"neighboring clutter. {guide}"
                 )

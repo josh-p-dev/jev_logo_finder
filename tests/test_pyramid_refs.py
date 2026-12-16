@@ -371,7 +371,6 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
         # Encoded ONCE per reference image (2 total), shared across all categories & waves.
         self.assertEqual(len(ref_frame_calls), 2)
         self.assertTrue(seen_prompts)
-        self.assertTrue(all("`reference_images`" in text for text in seen_prompts))
 
         # Also verify Wave 0 screen directly with multiple references.
         seen_screen = []
@@ -390,7 +389,25 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
             reference_images=refs,
         )
         self.assertEqual(len(seen_screen), 1)
-        self.assertIn("`reference_images`", seen_screen[0][1]["0"]["instructions"]["question"])
+        seen_prompts.append(seen_screen[0][1]["0"]["instructions"]["question"])
+        for prompt in seen_prompts:
+            self.assertIn("`target`", prompt)
+            self.assertIn("any relevant example in `reference_images`", prompt)
+
+    def test_reference_generator_survives_validation(self):
+        board = np.zeros((280, 280, 3), dtype=np.uint8)
+        ref = _make_ref_patch()
+        self.ask.return_value = {
+            "answers": {
+                "present": {"noul": 0.01},
+                "locate": {"box": _norm_box(0.1, 0.1, 0.2, 0.2), "confidence": 0.01},
+            }
+        }
+        result = finder.find_anything(
+            board, "striped figure", "mock-key", reference_images=(img for img in [ref])
+        )
+        self.assertEqual(result.get("reference_count"), 1)
+        self._validate_multimodal_wire(*self.ask.call_args.args, expected_ref_count=1)
 
     def test_image_only_search_allows_blank_query_and_defaults_target_cleanly(self):
         board = np.full((280, 280, 3), (45, 52, 60), dtype=np.uint8)

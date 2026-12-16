@@ -414,7 +414,8 @@ def find(
     any_angle=False,
     compress="none",
 ):
-    has_find_refs = bool(pyramid._extract_valid_reference_arrays(reference_images))
+    # Keep the validated list for search, including when the caller passed a generator.
+    reference_images = pyramid._extract_valid_reference_arrays(reference_images)
     screen = validate_options(
         mode,
         screen,
@@ -425,7 +426,7 @@ def find(
         find_all=find_all,
         max_matches=max_matches,
         has_reference=reference is not None,
-        has_find_refs=has_find_refs,
+        has_find_refs=bool(reference_images),
         any_angle=any_angle,
         compress=compress,
     )
@@ -497,14 +498,12 @@ def find_anything(
     reference_images=None,
 ):
     """Plain-English and/or reference-image visual search via Jev 1.16."""
-    has_refs = bool(pyramid._extract_valid_reference_arrays(reference_images))
-    effective_query = "" if (query is None and has_refs) else query
     return find(
         board,
         None,
         key,
         mode="find",
-        find_query=effective_query,
+        find_query="" if query is None else query,
         find_all=find_all,
         max_matches=max_matches,
         on_event=on_event,
