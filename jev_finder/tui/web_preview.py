@@ -22,6 +22,7 @@ import contextlib
 import inspect
 import io
 import json
+import logging
 import mimetypes
 import os
 import tempfile
@@ -54,6 +55,8 @@ from jev_finder.tui.engine import (
     run_live_search,
 )
 from jev_finder.tui.library_store import LibraryStore
+
+_LOG = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOYS_BOARD_PATH = REPO_ROOT / "assets" / "toys_spread.jpg"
@@ -153,6 +156,7 @@ _HTML_PAGE = f"""<!doctype html>
   #search-panel > * {{ flex-shrink: 0; }}
   #search-panel.collapsed {{ display: none; }}
   .panel-section {{ display: flex; flex-direction: column; gap: 6px; }}
+  .panel-section > * {{ flex-shrink: 0; }}
   .panel-label {{
     color: #00F0FF; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase;
   }}
@@ -167,7 +171,15 @@ _HTML_PAGE = f"""<!doctype html>
   .mode-btn.sel-all {{ background: #CCFF00; border-color: #FFFFFF; color: #06060A; }}
 
   .panel-head {{
-    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  }}
+  .panel-head-actions {{
+    display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }}
+  .sel-count-badge {{
+    color: #CCFF00; background: rgba(204, 255, 0, 0.12);
+    border: 1px solid rgba(204, 255, 0, 0.55);
+    padding: 1px 6px; font-size: 10px; font-weight: 800; white-space: nowrap;
   }}
   .link-btn {{
     background: none; border: none; color: #8F9DB6; font: inherit; font-size: 10.5px;
@@ -214,7 +226,7 @@ _HTML_PAGE = f"""<!doctype html>
   #drop-zone strong {{ color: #00F0FF; }}
   .file-hidden {{ display: none; }}
 
-  .logo-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; max-height: 112px; overflow-y: auto; }}
+  .logo-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; max-height: 136px; overflow-y: auto; }}
   .logo-card {{
     position: relative;
     background: #0D101B; border: 1px solid rgba(234, 240, 248, 0.24);
@@ -223,10 +235,12 @@ _HTML_PAGE = f"""<!doctype html>
   }}
   .logo-card:hover {{ border-color: #00F0FF; }}
   .logo-card.active {{ border-color: #FF1E8A; box-shadow: 0 0 0 1px #FF1E8A inset; background: #160D19; }}
+  .logo-card.active-all {{ border-color: #CCFF00; box-shadow: 0 0 0 1px #CCFF00 inset; background: #141D0F; }}
   .logo-card img {{
-    width: 30px; height: 30px; object-fit: contain; background: #FF1E8A;
-    border: 1px solid #FFFFFF; padding: 2px; flex-shrink: 0;
+    width: 30px; height: 30px; object-fit: contain; background: #0A0D16;
+    border: 1px solid rgba(255, 255, 255, 0.45); padding: 2px; flex-shrink: 0;
   }}
+  .logo-card.is-default img {{ background: #FF1E8A; border-color: #FFFFFF; }}
   .logo-card-name {{
     font-size: 10.5px; font-weight: 700; color: #FFFFFF;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -385,11 +399,16 @@ _HTML_PAGE = f"""<!doctype html>
 
       <div id="logo-field" class="panel-section">
         <div class="panel-head">
-          <span class="panel-label">Target Logo</span>
-          <button id="btn-restore-logos" type="button" class="link-btn" style="display:none;" onclick="restoreDefaults('logos')">Restore default</button>
+          <span id="logo-field-lbl" class="panel-label">Target Logo</span>
+          <div class="panel-head-actions">
+            <span id="logo-sel-badge" class="sel-count-badge" style="display:none;"></span>
+            <button id="btn-clear-refs" type="button" class="link-btn" style="display:none;" onclick="clearTargetRefs()">Clear</button>
+            <button id="btn-restore-logos" type="button" class="link-btn" style="display:none;" onclick="restoreDefaults('logos')">Restore default</button>
+          </div>
         </div>
         <div id="logo-grid" class="logo-grid"></div>
-        <button type="button" class="mini-btn" onclick="document.getElementById('in-logo').click()">+ Add Target Logo</button>
+        <button id="btn-add-logo" type="button" class="mini-btn" onclick="document.getElementById('in-logo').click()">+ Add Target Logo</button>
+        <div id="logo-field-hint" class="panel-hint" style="display:none;"></div>
         <input id="in-logo" class="file-hidden" type="file" accept="image/*" />
       </div>
 
@@ -470,7 +489,20 @@ _HTML_PAGE = f"""<!doctype html>
   const workspaceImg = new Image();
   let workspaceImgReady = false;
   let workspaceImgLabel = "TypeSafe Board";
-  let libraryState = {{ boards: [], logos: [], runs: [], selected_board_id: "default:typesafe", selected_logo_id: "default:typesafe_logo", has_saved_key: false, saved_key_hint: "", has_env_key: false, has_hidden_defaults: false, has_hidden_default_logos: false }};
+  let libraryState = {{
+    boards: [],
+    logos: [],
+    runs: [],
+    selected_board_id: "default:typesafe",
+    selected_logo_id: "default:typesafe_logo",
+    selected_find_ref_id: "",
+    selected_find_all_ref_ids: [],
+    has_saved_key: false,
+    saved_key_hint: "",
+    has_env_key: false,
+    has_hidden_defaults: false,
+    has_hidden_default_logos: false,
+  }};
   let activeReplayId = "";
   let replayTimer = null;
   let hasEnvKey = false;
@@ -4176,6 +4208,12 @@ _HTML_PAGE = f"""<!doctype html>
   const inBoard = document.getElementById("in-board");
   const inLogo = document.getElementById("in-logo");
   const logoField = document.getElementById("logo-field");
+  const logoFieldLbl = document.getElementById("logo-field-lbl");
+  const logoSelBadge = document.getElementById("logo-sel-badge");
+  const btnClearRefs = document.getElementById("btn-clear-refs");
+  const btnAddLogo = document.getElementById("btn-add-logo");
+  const logoFieldHint = document.getElementById("logo-field-hint");
+  const MAX_FIND_ALL_REFS = 6;
   const promptLbl = document.getElementById("prompt-lbl");
   const keyLbl = document.getElementById("key-lbl");
   const inPrompt = document.getElementById("in-prompt");
@@ -4245,20 +4283,87 @@ _HTML_PAGE = f"""<!doctype html>
     }}).join("");
   }}
 
+  function getActiveTargetRefIds() {{
+    const validIds = new Set((libraryState.logos || []).map(lg => lg.id));
+    if (huntMode === "find") {{
+      const fid = typeof libraryState.selected_find_ref_id === "string" ? libraryState.selected_find_ref_id : "";
+      return fid && validIds.has(fid) ? [fid] : [];
+    }}
+    if (huntMode === "find_all") {{
+      const raw = Array.isArray(libraryState.selected_find_all_ref_ids) ? libraryState.selected_find_all_ref_ids : [];
+      return raw.filter(id => validIds.has(id)).slice(0, MAX_FIND_ALL_REFS);
+    }}
+    const lid = typeof libraryState.selected_logo_id === "string" ? libraryState.selected_logo_id : "";
+    return lid && validIds.has(lid) ? [lid] : [];
+  }}
+
   function renderLogoGrid() {{
     const logos = Array.isArray(libraryState.logos) ? libraryState.logos : [];
+    const validIds = new Set(logos.map(lg => lg.id));
+    const isLogoMode = huntMode === "logo";
+    const isFindOne = huntMode === "find";
+    const isFindAll = huntMode === "find_all";
+    const activeFindId = (typeof libraryState.selected_find_ref_id === "string" && validIds.has(libraryState.selected_find_ref_id))
+      ? libraryState.selected_find_ref_id
+      : "";
+    const activeAllIds = (Array.isArray(libraryState.selected_find_all_ref_ids) ? libraryState.selected_find_all_ref_ids : [])
+      .filter(id => validIds.has(id))
+      .slice(0, MAX_FIND_ALL_REFS);
+    const activeAllSet = new Set(activeAllIds);
+
+    if (logoFieldLbl) {{
+      if (isLogoMode) logoFieldLbl.textContent = "Target Logo";
+      else if (isFindOne) logoFieldLbl.textContent = "Target Image (optional)";
+      else logoFieldLbl.textContent = "Target Image/s (optional)";
+    }}
+    if (btnAddLogo) {{
+      btnAddLogo.textContent = isLogoMode ? "+ Add Target Logo" : "+ Add Target Image";
+    }}
+    if (logoSelBadge) {{
+      if (isFindAll && activeAllIds.length > 0) {{
+        logoSelBadge.textContent = `${{activeAllIds.length}} selected`;
+        logoSelBadge.style.display = "inline-block";
+      }} else {{
+        logoSelBadge.textContent = "";
+        logoSelBadge.style.display = "none";
+      }}
+    }}
+    if (btnClearRefs) {{
+      const showClear = (isFindOne && Boolean(activeFindId)) || (isFindAll && activeAllIds.length > 0);
+      btnClearRefs.style.display = showClear ? "inline" : "none";
+    }}
+    if (logoFieldHint) {{
+      if (isFindOne) {{
+        logoFieldHint.textContent = "Optional reference image to guide Jev alongside your text (or search by image alone).";
+        logoFieldHint.style.display = "block";
+      }} else if (isFindAll) {{
+        logoFieldHint.textContent = "Optional reference image(s) to guide Jev alongside your text (or search by images alone).";
+        logoFieldHint.style.display = "block";
+      }} else {{
+        logoFieldHint.textContent = "";
+        logoFieldHint.style.display = "none";
+      }}
+    }}
     if (btnRestoreLogos) {{
       btnRestoreLogos.style.display = libraryState.has_hidden_default_logos ? "inline" : "none";
     }}
     if (!logos.length) {{
-      logoGridEl.innerHTML = `<div class="empty-note" style="grid-column:1/-1;">No target logo. Add one below or restore default.</div>`;
+      const emptyMsg = isLogoMode
+        ? "No target logo. Add one below or restore default."
+        : "No saved target images. Add one below or restore default.";
+      logoGridEl.innerHTML = `<div class="empty-note" style="grid-column:1/-1;">${{emptyMsg}}</div>`;
       return;
     }}
     logoGridEl.innerHTML = logos.map(lg => {{
-      const isAct = lg.id === libraryState.selected_logo_id;
+      const isAct = isLogoMode
+        ? (lg.id === libraryState.selected_logo_id)
+        : (isFindOne ? (lg.id === activeFindId) : activeAllSet.has(lg.id));
       const safeId = escHtml(lg.id);
-      return `<div class="logo-card${{isAct ? " active" : ""}}" data-id="${{safeId}}" onclick="selectLogoById('${{safeId}}')">`
-        + `<button type="button" class="card-rm" title="Remove logo" aria-label="Remove ${{escHtml(lg.name)}}" onclick="removeLogo('${{safeId}}', event)">&times;</button>`
+      const cls = "logo-card"
+        + (lg.is_default ? " is-default" : "")
+        + (isAct ? (isFindAll ? " active active-all" : " active") : "");
+      return `<div class="${{cls}}" data-id="${{safeId}}" aria-pressed="${{isAct ? "true" : "false"}}" onclick="selectLogoById('${{safeId}}')">`
+        + `<button type="button" class="card-rm" title="Remove target image" aria-label="Remove ${{escHtml(lg.name)}}" onclick="removeLogo('${{safeId}}', event)">&times;</button>`
         + `<img src="${{escHtml(lg.url)}}" alt="${{escHtml(lg.name)}}" />`
         + `<span class="logo-card-name" title="${{escHtml(lg.name)}}">${{escHtml(lg.name)}}</span>`
         + `</div>`;
@@ -4299,13 +4404,15 @@ _HTML_PAGE = f"""<!doctype html>
       const cnt = Number(r.match_count || 0);
       const ms = Math.round(Number(r.search_ms || 0));
       const modeLabel = r.offline ? "OFFLINE" : (r.mode === "logo" ? "LOGO" : (r.mode === "find" ? "FIND ONE" : "FIND ALL"));
+      const refCnt = Number(r.ref_count || 0);
+      const refNote = refCnt > 0 ? ` · ${{refCnt}} IMG` : "";
       const badgeCls = cnt > 0 ? "run-badge" : "run-badge zero";
       const badgeTxt = cnt > 0 ? `${{cnt}} HIT${{cnt === 1 ? "" : "S"}}` : "0 HITS";
       return `<div class="run-item${{isAct ? " active" : ""}}" data-id="${{safeId}}" onclick="replaySavedRun('${{safeId}}')" title="Click to replay this run">`
         + `<img src="${{escHtml(r.board_url)}}" alt="${{escHtml(r.board_name || "Run")}}" />`
         + `<div class="run-meta">`
         + `<span class="run-title">${{escHtml(r.query || r.board_name || "Saved run")}}</span>`
-        + `<span class="run-sub"><span class="${{badgeCls}}">${{badgeTxt}}</span> · ${{modeLabel}} · ${{ms}} ms · ${{escHtml(r.created_label || "")}}</span>`
+        + `<span class="run-sub"><span class="${{badgeCls}}">${{badgeTxt}}</span> · ${{modeLabel}}${{refNote}} · ${{ms}} ms · ${{escHtml(r.created_label || "")}}</span>`
         + `</div>`
         + `<button type="button" class="card-rm" title="Remove saved run" aria-label="Remove saved run" onclick="deleteSavedRun('${{safeId}}', event)">&times;</button>`
         + `</div>`;
@@ -4320,6 +4427,8 @@ _HTML_PAGE = f"""<!doctype html>
       boards: Array.isArray(snap.boards) ? snap.boards : [],
       logos: Array.isArray(snap.logos) ? snap.logos : [],
       runs: Array.isArray(snap.runs) ? snap.runs : [],
+      selected_find_ref_id: typeof snap.selected_find_ref_id === "string" ? snap.selected_find_ref_id : "",
+      selected_find_all_ref_ids: Array.isArray(snap.selected_find_all_ref_ids) ? snap.selected_find_all_ref_ids : [],
     }};
     hasSavedKey = Boolean(libraryState.has_saved_key);
     hasEnvKey = Boolean(libraryState.has_env_key);
@@ -4368,20 +4477,21 @@ _HTML_PAGE = f"""<!doctype html>
     document.getElementById("m-logo").className = "mode-btn" + (m === "logo" ? " sel" : "");
     document.getElementById("m-find").className = "mode-btn" + (m === "find" ? " sel" : "");
     document.getElementById("m-all").className = "mode-btn" + (m === "find_all" ? " sel-all" : "");
-    logoField.style.display = m === "logo" ? "flex" : "none";
+    logoField.style.display = "flex";
     if (m === "logo") {{
       promptLbl.textContent = "Location Filter (optional --where)";
       inPrompt.placeholder = "e.g. left side of the board";
       promptHint.textContent = "Optional spatial hint for Logo Match. Leave blank to find the exact logo anywhere.";
     }} else if (m === "find") {{
       promptLbl.textContent = "What to Find (plain English)";
-      inPrompt.placeholder = "e.g. green cartoon octopus";
-      promptHint.textContent = "Describe a single target in plain English. No reference logo needed.";
+      inPrompt.placeholder = "e.g. green cartoon octopus (or leave blank with target image)";
+      promptHint.textContent = "Describe a target in plain English, select a Target Image above, or combine both.";
     }} else {{
       promptLbl.textContent = "What to Find (comma-separated for counts)";
       inPrompt.placeholder = "e.g. octopus, people wearing red and white stripes";
-      promptHint.textContent = "Separate multiple categories with commas to get counts and browse them in Match Grid [G].";
+      promptHint.textContent = "Separate multiple categories with commas, select Target Image/s above, or combine both.";
     }}
+    renderLogoGrid();
     refreshActionButtons();
   }};
 
@@ -4410,11 +4520,81 @@ _HTML_PAGE = f"""<!doctype html>
 
   window.selectLogoById = async (id) => {{
     sfx.unlock(); sfx.shutterClick(true);
+    if (huntMode === "find") {{
+      const nextId = libraryState.selected_find_ref_id === id ? "" : id;
+      libraryState.selected_find_ref_id = nextId;
+      renderLogoGrid();
+      if (nextId) {{
+        const chosen = (libraryState.logos || []).find(lg => lg.id === nextId);
+        if (chosen) setStatus(`Selected target image: ${{chosen.name}}. Click again to deselect.`);
+      }} else {{
+        setStatus("Cleared optional target image for Find One.");
+      }}
+      try {{
+        await postLibraryJson("/api/library/find-ref/select", {{ id: nextId }});
+      }} catch (err) {{
+        setStatus("Error saving target image: " + err.message, true);
+      }}
+      return;
+    }}
+    if (huntMode === "find_all") {{
+      const cur = Array.isArray(libraryState.selected_find_all_ref_ids) ? [...libraryState.selected_find_all_ref_ids] : [];
+      const idx = cur.indexOf(id);
+      if (idx >= 0) {{
+        cur.splice(idx, 1);
+      }} else {{
+        if (cur.length >= MAX_FIND_ALL_REFS) {{
+          setStatus(`Up to ${{MAX_FIND_ALL_REFS}} target images can be selected in Find All. Deselect one or click Clear first.`, true);
+          return;
+        }}
+        cur.push(id);
+      }}
+      libraryState.selected_find_all_ref_ids = cur;
+      renderLogoGrid();
+      setStatus(
+        cur.length
+          ? `Find All target images: ${{cur.length}} selected.`
+          : "Cleared optional target images for Find All."
+      );
+      try {{
+        await postLibraryJson("/api/library/find-all-refs/set", {{ ids: cur }});
+      }} catch (err) {{
+        setStatus("Error saving target images: " + err.message, true);
+      }}
+      return;
+    }}
     libraryState.selected_logo_id = id;
     renderLogoGrid();
     const chosen = (libraryState.logos || []).find(lg => lg.id === id);
     if (chosen) setStatus(`Selected target logo: ${{chosen.name}}.`);
-    try {{ await postLibraryJson("/api/library/logos/select", {{ id }}); }} catch (_) {{}}
+    try {{
+      await postLibraryJson("/api/library/logos/select", {{ id }});
+    }} catch (err) {{
+      setStatus("Error saving target logo: " + err.message, true);
+    }}
+  }};
+
+  window.clearTargetRefs = async () => {{
+    sfx.unlock(); sfx.shutterClick(false);
+    if (huntMode === "find") {{
+      libraryState.selected_find_ref_id = "";
+      renderLogoGrid();
+      setStatus("Cleared optional target image for Find One.");
+      try {{
+        await postLibraryJson("/api/library/find-ref/select", {{ id: "" }});
+      }} catch (err) {{
+        setStatus("Error clearing target image: " + err.message, true);
+      }}
+    }} else if (huntMode === "find_all") {{
+      libraryState.selected_find_all_ref_ids = [];
+      renderLogoGrid();
+      setStatus("Cleared optional target images for Find All.");
+      try {{
+        await postLibraryJson("/api/library/find-all-refs/set", {{ ids: [] }});
+      }} catch (err) {{
+        setStatus("Error clearing target images: " + err.message, true);
+      }}
+    }}
   }};
 
   window.removeLogo = async (id, ev) => {{
@@ -4422,7 +4602,7 @@ _HTML_PAGE = f"""<!doctype html>
     sfx.unlock(); sfx.shutterClick(false);
     try {{
       await postLibraryJson("/api/library/logos/delete", {{ id }});
-      setStatus("Target logo removed.");
+      setStatus(huntMode === "logo" ? "Target logo removed." : "Target image removed.");
     }} catch (err) {{
       setStatus("Error: " + err.message, true);
     }}
@@ -4484,13 +4664,14 @@ _HTML_PAGE = f"""<!doctype html>
   async function uploadAndSaveLogo(file) {{
     if (!file) return;
     sfx.unlock(); sfx.shutterClick(true);
-    setStatus(`Saving logo ${{file.name}}...`);
+    const kindLbl = huntMode === "logo" ? "target logo" : "target image";
+    setStatus(`Saving ${{kindLbl}} ${{file.name}}...`);
     try {{
       const dataUrl = await readDataURL(file);
-      const res = await postLibraryJson("/api/library/logos", {{ name: file.name, data_url: dataUrl }});
-      setStatus(`Saved target logo ${{res.item?.name || file.name}}. Persists across launches.`);
+      const res = await postLibraryJson("/api/library/logos", {{ name: file.name, data_url: dataUrl, mode: huntMode }});
+      setStatus(`Saved ${{kindLbl}} ${{res.item?.name || file.name}}. Persists across launches & mode swaps.`);
     }} catch (err) {{
-      setStatus("Could not add logo: " + err.message, true);
+      setStatus(`Could not add ${{kindLbl}}: ` + err.message, true);
     }}
   }}
 
@@ -4661,12 +4842,15 @@ _HTML_PAGE = f"""<!doctype html>
         lastBoardViewKey = "";
         lastLoupeCropKey = "";
       }}
+      const fallbackQuery = (Array.isArray(payload.ref_ids) && payload.ref_ids.length)
+        ? (payload.ref_ids.length === 1 ? "Visual target search" : `Visual target search (${{payload.ref_ids.length}} images)`)
+        : "Logo Match";
       resetHuntState({{
         isDemo: Boolean(payload.demo),
         isOffline: Boolean(payload.offline),
         isReplay: false,
         mode: payload.mode || huntMode,
-        query: payload.query || payload.prompt || "Logo Match",
+        query: payload.query || payload.prompt || fallbackQuery,
         useLiveImg: hasCustomBoard,
         autoArrangeOnDone: Boolean(payload.autoArrangeOnDone),
       }});
@@ -4754,8 +4938,9 @@ _HTML_PAGE = f"""<!doctype html>
       return;
     }}
     const promptVal = inPrompt.value.trim();
-    if (huntMode !== "logo" && !promptVal) {{
-      setStatus("Type what you want to find in the query box above (e.g. octopus, people wearing red and white stripes).", true);
+    const activeRefIds = huntMode === "logo" ? [] : getActiveTargetRefIds();
+    if (huntMode !== "logo" && !promptVal && activeRefIds.length === 0) {{
+      setStatus("Enter a query above or select at least one Target Image first.", true);
       inPrompt.focus();
       return;
     }}
@@ -4771,6 +4956,7 @@ _HTML_PAGE = f"""<!doctype html>
         board_name: selBoard.name,
         logo_id: selLogo ? selLogo.id : "",
         logo_name: selLogo ? selLogo.name : "",
+        ref_ids: activeRefIds,
         query: promptVal,
         where: huntMode === "logo" ? promptVal : "",
         api_key: typedKey,
@@ -4850,8 +5036,11 @@ _HTML_PAGE = f"""<!doctype html>
     libraryBoards: (libraryState.boards || []).length,
     libraryLogos: (libraryState.logos || []).length,
     savedRuns: (libraryState.runs || []).length,
+    huntMode,
     selectedBoardId: libraryState.selected_board_id,
     selectedLogoId: libraryState.selected_logo_id,
+    selectedFindRefId: libraryState.selected_find_ref_id || "",
+    selectedFindAllRefIds: Array.isArray(libraryState.selected_find_all_ref_ids) ? [...libraryState.selected_find_all_ref_ids] : [],
     hasSavedKey,
     activeReplayId,
     cardRects: hunt.cardTargets.map(c => ({{ origIdx: c.origIdx, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 }})),
@@ -5344,13 +5533,14 @@ class WebPreviewServer:
         board_bytes: bytes,
         board_ext: str,
         logo_name: str = "",
+        ref_count: int = 0,
         offline: bool = False,
         secret: str = "",
     ) -> None:
         """Auto-record a completed real run into LibraryStore and emit the authoritative `complete` SSE event."""
         ev_to_emit = dict(complete_ev)
         if not ev_to_emit.get("demo") and board_bytes:
-            with contextlib.suppress(OSError, ValueError, TypeError):
+            try:
                 with job.cond:
                     recorded_events = list(job.events)
                 sanitized_complete = _sanitize_hunt_event(ev_to_emit, secret)
@@ -5364,9 +5554,12 @@ class WebPreviewServer:
                     events=recorded_events,
                     complete_event=sanitized_complete,
                     logo_name=logo_name,
+                    ref_count=ref_count,
                     offline=offline,
                 )
                 ev_to_emit["saved_run_id"] = meta["id"]
+            except (OSError, ValueError, TypeError) as exc:
+                _LOG.warning("Could not record completed run replay for mode=%s: %s", mode, exc)
         job.emit(ev_to_emit, secret=secret)
 
     def _create_hunt_job(self, req: dict[str, Any]) -> _HuntJob:
@@ -5436,6 +5629,25 @@ class WebPreviewServer:
                 if resolved_l is not None:
                     predecoded_logo = resolved_l
 
+        predecoded_refs: list[tuple[np.ndarray, str]] = []
+        if mode in ("find", "find_all") and not is_demo:
+            raw_ref_ids = req.get("ref_ids")
+            if isinstance(raw_ref_ids, list):
+                seen_refs: set[str] = set()
+                for raw_rid in raw_ref_ids:
+                    rid = str(raw_rid or "").strip()
+                    if not rid or rid in seen_refs:
+                        continue
+                    seen_refs.add(rid)
+                    resolved_ref = self._store.resolve_logo_bytes(rid)
+                    if resolved_ref is None:
+                        raise ValueError(f"Selected target image '{rid}' was not found in the local library.")
+                    raw_ref, _ref_ext, _ref_ctype, ref_name = resolved_ref
+                    ref_bgr = _decode_image_bgr(raw_ref)
+                    predecoded_refs.append((ref_bgr, ref_name))
+                    if len(predecoded_refs) >= 6:
+                        break
+
         job = _HuntJob(job_id=job_id, has_live_board=has_live_board)
         with self._lock:
             if len(self._jobs) > 24:
@@ -5457,7 +5669,18 @@ class WebPreviewServer:
 
         worker = threading.Thread(
             target=self._run_hunt_job,
-            args=(job, req, mode, is_demo, api_key, predecoded_board, is_offline, predecoded_logo, board_display_name),
+            args=(
+                job,
+                req,
+                mode,
+                is_demo,
+                api_key,
+                predecoded_board,
+                is_offline,
+                predecoded_logo,
+                board_display_name,
+                predecoded_refs,
+            ),
             name=f"jev-hunt-{job.job_id}",
             daemon=True,
         )
@@ -5942,6 +6165,7 @@ class WebPreviewServer:
         is_offline: bool = False,
         predecoded_logo: tuple[bytes, str, str, str] | None = None,
         board_display_name: str = "",
+        predecoded_refs: list[tuple[np.ndarray, str]] | None = None,
     ) -> None:
         """Execute an offline local logo match, demo replay, or real live Jev hunt, streaming SSE events."""
         try:
@@ -5956,6 +6180,10 @@ class WebPreviewServer:
             query = str(req.get("query") or req.get("prompt") or "").strip()
             where = str(req.get("where") or "").strip()
             max_matches = max(1, min(64, int(req.get("max_matches") or 48)))
+            ref_pairs = list(predecoded_refs or [])
+            ref_bgrs = [pair[0] for pair in ref_pairs]
+            ref_names = [pair[1] for pair in ref_pairs]
+            ref_count = len(ref_bgrs)
 
             with tempfile.TemporaryDirectory(prefix="jev_hunt_") as td:
                 tdir = Path(td)
@@ -5973,19 +6201,31 @@ class WebPreviewServer:
                 b_name = board_display_name or bp.name
 
                 if mode in ("find", "find_all"):
-                    if not query:
-                        raise ValueError("Plain-English query required for --find / --find --all.")
+                    if not query and not ref_bgrs:
+                        raise ValueError("Enter a text query or select at least one target image for Find One / Find All.")
                     from jev_finder import finder
 
                     native_multi_cat = hasattr(finder, "parse_find_queries")
-                    queries = finder.parse_find_queries(query) if native_multi_cat else _parse_find_queries(query)
-                    if not queries:
-                        raise ValueError("Plain-English query required for --find / --find --all.")
+                    queries = (
+                        (finder.parse_find_queries(query) if native_multi_cat else _parse_find_queries(query))
+                        if query
+                        else []
+                    )
+                    if not queries and not ref_bgrs:
+                        raise ValueError("Enter a text query or select at least one target image for Find One / Find All.")
+                    if queries:
+                        display_query = query
+                    elif len(ref_names) == 1:
+                        display_query = f"Visual match ({ref_names[0]})"
+                    else:
+                        display_query = f"Visual match ({len(ref_names)} images)"
+                    norm_queries = queries if queries else [display_query]
                     is_multi_cat = len(queries) >= 2
                     effective_find_all = mode == "find_all" or is_multi_cat
                     sig_params = inspect.signature(finder.find_anything).parameters
                     supports_events = "on_event" in sig_params
                     supports_all = "find_all" in sig_params
+                    supports_refs = "reference_images" in sig_params
 
                     if is_multi_cat and not native_multi_cat:
                         # Graceful concurrent multi-category runner when called before #56 merges
@@ -5994,8 +6234,9 @@ class WebPreviewServer:
                                 "type": "init",
                                 "mode": "find_all",
                                 "demo": False,
-                                "query": query,
+                                "query": display_query,
                                 "categories": queries,
+                                "ref_count": ref_count,
                                 "size_wh": [bw, bh],
                                 "stage_label": f"MULTI-CATEGORY BATCH · {len(queries)} TARGETS",
                             },
@@ -6031,6 +6272,8 @@ class WebPreviewServer:
                                 kw["max_matches"] = max_matches
                             if supports_events:
                                 kw["on_event"] = _cat_event
+                            if supports_refs and ref_bgrs:
+                                kw["reference_images"] = ref_bgrs
                             res = finder.find_anything(board_bgr, c_q, api_key, **kw)
                             c_matches = _normalize_matches(res, default_category=c_q, default_category_index=c_idx)
                             job.emit(
@@ -6090,7 +6333,8 @@ class WebPreviewServer:
                                 "status": "found" if matches else "uncertain",
                                 "decision": "causal_verified_batch" if matches else "no_verified_match",
                                 "demo": False,
-                                "query": query,
+                                "query": display_query,
+                                "ref_count": ref_count,
                                 "match_count": len(matches),
                                 "total_count": len(matches),
                                 "matches": matches,
@@ -6101,10 +6345,11 @@ class WebPreviewServer:
                                 "search_ms": elapsed_ms,
                             },
                             mode="find_all",
-                            query=query,
+                            query=display_query,
                             board_name=b_name,
                             board_bytes=raw_board,
                             board_ext=board_ext,
+                            ref_count=ref_count,
                             secret=api_key,
                         )
                         return
@@ -6124,8 +6369,9 @@ class WebPreviewServer:
                                 "type": "init",
                                 "mode": "find_all" if effective_find_all else "find",
                                 "demo": False,
-                                "query": query,
-                                "categories": queries,
+                                "query": display_query,
+                                "categories": norm_queries,
+                                "ref_count": ref_count,
                                 "size_wh": [bw, bh],
                                 "stage_label": "WAVE 1 · SCREENING NATIVE-RES TILES",
                             },
@@ -6150,9 +6396,11 @@ class WebPreviewServer:
                         kwargs["max_matches"] = max_matches
                     if supports_events:
                         kwargs["on_event"] = _on_event
+                    if supports_refs and ref_bgrs:
+                        kwargs["reference_images"] = ref_bgrs
 
                     result = finder.find_anything(board_bgr, query, api_key, **kwargs)
-                    categories, matches, counts = _normalize_categories_and_matches(result, queries)
+                    categories, matches, counts = _normalize_categories_and_matches(result, norm_queries)
                     if not supports_events:
                         for idx, ck in enumerate(result.get("checks") or []):
                             if not isinstance(ck, dict):
@@ -6184,7 +6432,8 @@ class WebPreviewServer:
                             "status": str(result.get("status") or ("found" if matches else "uncertain")),
                             "decision": str(result.get("decision") or ""),
                             "demo": False,
-                            "query": query,
+                            "query": display_query,
+                            "ref_count": ref_count,
                             "match_count": len(matches),
                             "total_count": len(matches),
                             "matches": matches,
@@ -6195,10 +6444,11 @@ class WebPreviewServer:
                             "search_ms": float(result.get("search_ms") or 0.0),
                         },
                         mode="find_all" if effective_find_all else "find",
-                        query=query,
+                        query=display_query,
                         board_name=b_name,
                         board_bytes=raw_board,
                         board_ext=board_ext,
+                        ref_count=ref_count,
                         secret=api_key,
                     )
                 else:
@@ -6589,6 +6839,8 @@ class WebPreviewServer:
                     "/api/library/logos",
                     "/api/library/logos/select",
                     "/api/library/logos/delete",
+                    "/api/library/find-ref/select",
+                    "/api/library/find-all-refs/set",
                     "/api/library/restore-defaults",
                     "/api/saved-key",
                     "/api/saved-key/delete",
@@ -6617,11 +6869,28 @@ class WebPreviewServer:
                                 raise ValueError("Missing logo image payload.")
                             raw_img, ext, _ctype = _decode_data_url_bytes(du, ".png")
                             _decode_image_bgr(raw_img)
-                            resp["item"] = parent._store.add_logo(str(req.get("name") or "logo"), raw_img, ext)
+                            add_mode = str(req.get("mode") or "logo").strip().lower()
+                            resp["item"] = parent._store.add_logo(
+                                str(req.get("name") or "logo"),
+                                raw_img,
+                                ext,
+                                mode=add_mode,
+                            )
                         elif self.path == "/api/library/logos/select":
                             parent._store.select_logo(str(req.get("id") or "").strip())
                         elif self.path == "/api/library/logos/delete":
                             parent._store.remove_logo(str(req.get("id") or "").strip())
+                        elif self.path == "/api/library/find-ref/select":
+                            parent._store.select_find_ref(str(req.get("id") or "").strip())
+                        elif self.path == "/api/library/find-all-refs/set":
+                            raw_ids = req.get("ids")
+                            if raw_ids is None:
+                                ids_list: list[str] = []
+                            elif isinstance(raw_ids, list):
+                                ids_list = [str(item or "").strip() for item in raw_ids]
+                            else:
+                                raise TypeError("Expected 'ids' to be a list of target image IDs.")
+                            parent._store.set_find_all_refs(ids_list)
                         elif self.path == "/api/library/restore-defaults":
                             parent._store.restore_defaults(str(req.get("kind") or "all").strip())
                         elif self.path == "/api/saved-key":

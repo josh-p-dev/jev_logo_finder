@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import logging
 import mimetypes
 import os
 import shutil
@@ -23,10 +24,13 @@ from typing import Any
 
 from PIL import Image
 
+_LOG = logging.getLogger(__name__)
+
 DEFAULT_BOARD_TYPESAFE = "default:typesafe"
 DEFAULT_BOARD_TOYS = "default:toys"
 DEFAULT_LOGO_TYPESAFE = "default:typesafe_logo"
 MAX_SAVED_RUNS = 30
+MAX_FIND_ALL_REFS = 6
 
 _SAFE_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-:")
 
@@ -96,17 +100,44 @@ class LibraryStore:
             "logos": [],
             "selected_board_id": DEFAULT_BOARD_TYPESAFE,
             "selected_logo_id": DEFAULT_LOGO_TYPESAFE,
+            "selected_find_ref_id": "",
+            "selected_find_all_ref_ids": [],
         }
         if not self.state_file.is_file():
             return default_state
         try:
             raw = json.loads(self.state_file.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
+                _LOG.warning(
+                    "Library state at %s is not a JSON object; resetting to defaults.",
+                    self.state_file,
+                )
                 return default_state
-        except (OSError, json.JSONDecodeError, ValueError):
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _LOG.warning(
+                "Could not load library state from %s (%s); resetting to defaults.",
+                self.state_file,
+                exc,
+            )
             return default_state
         for k, v in default_state.items():
             raw.setdefault(k, list(v) if isinstance(v, list) else v)
+        if not isinstance(raw.get("selected_find_ref_id"), str):
+            raw["selected_find_ref_id"] = ""
+        raw_find_all = raw.get("selected_find_all_ref_ids")
+        if isinstance(raw_find_all, list):
+            deduped_refs: list[str] = []
+            seen_refs: set[str] = set()
+            for rid in raw_find_all:
+                s_rid = str(rid or "").strip()
+                if s_rid and _is_safe_id(s_rid) and s_rid not in seen_refs:
+                    seen_refs.add(s_rid)
+                    deduped_refs.append(s_rid)
+                    if len(deduped_refs) >= MAX_FIND_ALL_REFS:
+                        break
+            raw["selected_find_all_ref_ids"] = deduped_refs
+        else:
+            raw["selected_find_all_ref_ids"] = []
         # Drop any custom entries whose underlying file vanished
         raw["boards"] = [
             b for b in raw["boards"]
@@ -176,7 +207,8 @@ class LibraryStore:
                 return ""
             try:
                 return self.key_file.read_text(encoding="utf-8").strip()
-            except OSError:
+            except OSError as exc:
+                _LOG.warning("Could not read saved API key from %s: %s", self.key_file, exc)
                 return ""
 
     def save_api_key(self, raw_key: str) -> bool:
@@ -190,9 +222,12 @@ class LibraryStore:
         return True
 
     def delete_api_key(self) -> None:
-        with self._lock, contextlib.suppress(OSError):
+        with self._lock:
             if self.key_file.is_file():
-                self.key_file.unlink()
+                try:
+                    self.key_file.unlink()
+                except OSError as exc:
+                    _LOG.warning("Could not remove saved API key %s: %s", self.key_file, exc)
 
     def saved_key_summary(self) -> dict[str, Any]:
         key = self.get_saved_api_key()
@@ -245,6 +280,20 @@ class LibraryStore:
             if sel_logo not in logo_ids:
                 sel_logo = logos[0]["id"] if logos else ""
 
+            sel_find_ref = str(st.get("selected_find_ref_id") or "")
+            if sel_find_ref not in logo_ids:
+                sel_find_ref = ""
+
+            sel_find_all_refs: list[str] = []
+            seen_find_all: set[str] = set()
+            for rid in st.get("selected_find_all_ref_ids") or []:
+                s_rid = str(rid or "")
+                if s_rid in logo_ids and s_rid not in seen_find_all:
+                    seen_find_all.add(s_rid)
+                    sel_find_all_refs.append(s_rid)
+                    if len(sel_find_all_refs) >= MAX_FIND_ALL_REFS:
+                        break
+
         key_info = self.saved_key_summary()
         runs = self.list_runs()
         return {
@@ -252,6 +301,8 @@ class LibraryStore:
             "logos": logos,
             "selected_board_id": sel_board,
             "selected_logo_id": sel_logo,
+            "selected_find_ref_id": sel_find_ref,
+            "selected_find_all_ref_ids": sel_find_all_refs,
             "has_hidden_defaults": bool(hidden_b),
             "has_hidden_default_logos": bool(hidden_l),
             "has_saved_key": key_info["has_saved_key"],
@@ -289,11 +340,19 @@ class LibraryStore:
             "url": f"/api/library/image/board/{item_id}",
         }
 
-    def add_logo(self, name: str, raw: bytes, fallback_ext: str = ".png") -> dict[str, Any]:
+    def add_logo(
+        self,
+        name: str,
+        raw: bytes,
+        fallback_ext: str = ".png",
+        *,
+        mode: str = "logo",
+    ) -> dict[str, Any]:
         w, h, ext, _ctype = _guess_image_meta(raw, fallback_ext)
         item_id = f"l_{uuid.uuid4().hex[:10]}"
         filename = f"{item_id}{ext}"
         clean_name = Path(str(name or "uploaded_logo")).name[:64] or f"{item_id}{ext}"
+        active_mode = str(mode or "logo").strip().lower()
         with self._lock:
             (self.logos_dir / filename).write_bytes(raw)
             st = self._load_state_unlocked()
@@ -306,7 +365,19 @@ class LibraryStore:
                 "added_at": datetime.now(timezone.utc).isoformat(),
             }
             st["logos"].insert(0, entry)
-            st["selected_logo_id"] = item_id
+            if active_mode == "find":
+                st["selected_find_ref_id"] = item_id
+            elif active_mode == "find_all":
+                cur_refs = [
+                    str(r)
+                    for r in (st.get("selected_find_all_ref_ids") or [])
+                    if isinstance(r, str) and r
+                ]
+                if item_id not in cur_refs and len(cur_refs) < MAX_FIND_ALL_REFS:
+                    cur_refs.append(item_id)
+                st["selected_find_all_ref_ids"] = cur_refs[:MAX_FIND_ALL_REFS]
+            else:
+                st["selected_logo_id"] = item_id
             self._save_state_unlocked(st)
         return {
             "id": item_id,
@@ -334,6 +405,35 @@ class LibraryStore:
             st["selected_logo_id"] = item_id
             self._save_state_unlocked(st)
 
+    def select_find_ref(self, item_id: str) -> None:
+        """Set or toggle the optional Find One target image ID; passing '' clears it."""
+        clean = str(item_id or "").strip()
+        if clean and not _is_safe_id(clean):
+            return
+        with self._lock:
+            st = self._load_state_unlocked()
+            if not clean or st.get("selected_find_ref_id") == clean:
+                st["selected_find_ref_id"] = ""
+            else:
+                st["selected_find_ref_id"] = clean
+            self._save_state_unlocked(st)
+
+    def set_find_all_refs(self, item_ids: list[str]) -> None:
+        """Persist up to 6 optional Find All target image IDs (order-preserving, deduplicated)."""
+        clean_ids: list[str] = []
+        seen: set[str] = set()
+        for raw_id in item_ids or []:
+            cid = str(raw_id or "").strip()
+            if cid and _is_safe_id(cid) and cid not in seen:
+                seen.add(cid)
+                clean_ids.append(cid)
+                if len(clean_ids) >= MAX_FIND_ALL_REFS:
+                    break
+        with self._lock:
+            st = self._load_state_unlocked()
+            st["selected_find_all_ref_ids"] = clean_ids
+            self._save_state_unlocked(st)
+
     def remove_board(self, item_id: str) -> None:
         if not _is_safe_id(item_id):
             return
@@ -348,10 +448,12 @@ class LibraryStore:
                 kept = []
                 for b in st.get("boards") or []:
                     if b.get("id") == item_id:
-                        with contextlib.suppress(OSError):
-                            p = self.boards_dir / str(b.get("filename") or "")
-                            if p.is_file():
+                        p = self.boards_dir / str(b.get("filename") or "")
+                        if p.is_file():
+                            try:
                                 p.unlink()
+                            except OSError as exc:
+                                _LOG.warning("Could not delete board file %s: %s", p, exc)
                     else:
                         kept.append(b)
                 st["boards"] = kept
@@ -373,15 +475,22 @@ class LibraryStore:
                 kept = []
                 for lg in st.get("logos") or []:
                     if lg.get("id") == item_id:
-                        with contextlib.suppress(OSError):
-                            p = self.logos_dir / str(lg.get("filename") or "")
-                            if p.is_file():
+                        p = self.logos_dir / str(lg.get("filename") or "")
+                        if p.is_file():
+                            try:
                                 p.unlink()
+                            except OSError as exc:
+                                _LOG.warning("Could not delete logo file %s: %s", p, exc)
                     else:
                         kept.append(lg)
                 st["logos"] = kept
             if st.get("selected_logo_id") == item_id:
                 st["selected_logo_id"] = ""
+            if st.get("selected_find_ref_id") == item_id:
+                st["selected_find_ref_id"] = ""
+            cur_all = st.get("selected_find_all_ref_ids") or []
+            if isinstance(cur_all, list) and item_id in cur_all:
+                st["selected_find_all_ref_ids"] = [r for r in cur_all if r != item_id]
             self._save_state_unlocked(st)
 
     def restore_defaults(self, kind: str = "all") -> None:
@@ -449,6 +558,7 @@ class LibraryStore:
         events: list[dict[str, Any]],
         complete_event: dict[str, Any],
         logo_name: str = "",
+        ref_count: int = 0,
         offline: bool = False,
         model: str = "jev-1.16.0",
     ) -> dict[str, Any]:
@@ -466,6 +576,7 @@ class LibraryStore:
             "query": str(query or ""),
             "board_name": str(board_name or "image"),
             "logo_name": str(logo_name or ""),
+            "ref_count": max(0, int(ref_count or 0)),
             "status": str(complete_event.get("status") or "uncertain"),
             "match_count": int(complete_event.get("match_count") or 0),
             "requests": int(metrics.get("requests") or 0),
@@ -492,7 +603,10 @@ class LibraryStore:
             reverse=True,
         )
         for old in dirs[MAX_SAVED_RUNS:]:
-            shutil.rmtree(old, ignore_errors=True)
+            try:
+                shutil.rmtree(old)
+            except OSError as exc:
+                _LOG.warning("Could not prune old run directory %s: %s", old, exc)
 
     def list_runs(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -510,7 +624,8 @@ class LibraryStore:
                     if isinstance(meta, dict) and meta.get("id"):
                         meta.setdefault("board_url", f"/api/runs/{meta['id']}/board")
                         out.append(meta)
-                except (OSError, json.JSONDecodeError, ValueError):
+                except (OSError, json.JSONDecodeError, ValueError) as exc:
+                    _LOG.warning("Skipping unreadable run metadata in %s: %s", d, exc)
                     continue
         return out
 
@@ -525,7 +640,8 @@ class LibraryStore:
         try:
             meta = json.loads(meta_p.read_text(encoding="utf-8"))
             events = json.loads(ev_p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, ValueError):
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _LOG.warning("Could not load saved run %s: %s", run_id, exc)
             return None
         meta.setdefault("board_url", f"/api/runs/{run_id}/board")
         return {"meta": meta, "events": events}
@@ -539,7 +655,8 @@ class LibraryStore:
             return None
         try:
             meta = json.loads(meta_p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, ValueError):
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _LOG.warning("Could not load saved run board metadata %s: %s", run_id, exc)
             return None
         bf = rdir / str(meta.get("board_file") or "board.jpg")
         if not bf.is_file():
@@ -553,6 +670,10 @@ class LibraryStore:
         rdir = self.runs_dir / run_id
         with self._lock:
             if rdir.is_dir():
-                shutil.rmtree(rdir, ignore_errors=True)
+                try:
+                    shutil.rmtree(rdir)
+                except OSError as exc:
+                    _LOG.warning("Could not delete saved run directory %s: %s", rdir, exc)
+                    return False
                 return True
         return False
