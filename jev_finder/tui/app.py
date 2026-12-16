@@ -156,7 +156,7 @@ class AppConfig:
     open_browser: bool = True
     headless: bool = False
     max_frames: int | None = None
-    autoplay_tour: bool = True
+    autoplay_tour: bool = False
     # Optional BYO-Key live search configuration
     live_mode: bool = False
     live_logo: Path | None = None
