@@ -16,12 +16,12 @@
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
-    <img src="assets/readme/live-studio-demo.webp" alt="Live 60 FPS studio demo on the 2560x1595 Toys spread: 9/9 zero-FP Tight Isolated Specimen Arrangement Board (1 octopus, 8 red-and-white striped people, 0 school buses), [I] Isolate/Context toggle, Octopus zoom dive, and non-linear horizontal whip-snap across Waldo and friends" width="100%">
+    <img src="assets/readme/typesafe-logo-hero.webp" alt="Live 60 FPS studio demo hunting the pink TypeSafe 3D cube logo: 1-call 361.1 ms $0.000040 lock on [1176, 599, 21x30], Causal Erase 85% to 4%, Decoy Veto 11% exit 2, and 47/48 Blind Exam with 0 false alarms" width="100%">
   </a>
 </p>
 
 <p align="center">
-  <em>Real 9/9 zero-FP Toys batch in the 60 FPS Studio: Tight Isolated Specimen Arrangement Board → [I] Isolate/Context flip → Octopus zoom dive → non-linear [←]/[→] whip-snap across Waldo &amp; friends (click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> · <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">60 FPS Walkthrough</a>).</em>
+  <em>1-call TypeSafe pink 3D cube lock (<code>361.1 ms · $0.000040</code>) → Causal Erase (<code>85% → 4%</code>) → Decoy Veto (<code>11% · exit 2</code>) → <code>47/48</code> Blind Exam (<code>0</code> false alarms) — click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> · <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">60 FPS Walkthrough</a>.</em>
 </p>
 
 ## Try It in 10 Seconds (Zero API Key Needed)
@@ -37,37 +37,39 @@
 - **Or straight from Python (`3.10+`, set `TYPESAFE_API_KEY` only for live hunts):**
   ```sh
   python launch.py
-  python finder.py assets/toys_spread.jpg \
-    --find "octopus, people wearing red and white stripes" --all --replay
   python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
     --mode auto --replay
+  python finder.py assets/toys_spread.jpg \
+    --find "octopus, people wearing red and white stripes" --all --replay
   ```
 
 ## Why This Thing Hits Different
 
-### Find Literally Anything — Or *Everything* (`--find` & `--find --all`)
-
-No reference logo needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. Every candidate has to survive Jev's full **4-primitive close-up audit** (`noul` erase check + exact-vs-decoy `choice` + `0–3` `score` + tight `box`): on our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch command pulled **`9/9` zero-FP hits** in `19.88 s` (`887` calls, `$0.1195`, [PR #84](https://github.com/josh-p-dev/jev_logo_finder/pull/84)) — locking the **`1` green 1-eyed octopus** (`0.92 → 0.02`, `2.82/3`, kicking out a brown bear decoy), **`8` red-and-white striped people** (`2.37–2.95/3` incl. Waldo, ship-rail climbers & slide puppet, rejecting X-strap redcoats & a robot), and **`0` school buses** (`peak 0.18`, [`toys_batch.json`](example/toys_batch.json)). On a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking even microscopic `36×49 px` occluded Odlaw (`0.88 → 0.09`).
-
-### Watch Jev Hunt Live at 60 FPS (`launch.py`)
-
-Pop open the 60 FPS GPU studio with `RiveR - Solo` bumping (`[M]` to mute) and explore the real **`9/9` zero-FP Toys spread** or **0-key Demo Hunt** with no API key at all — or drop in any image of your own. Watch neon radar tiles sweep and erase boxes live, hit **`[G]` Arrangement Mode** with **`[I]` tight isolated specimen cards** and per-category counts, click any card or box to zoom straight in, and tap **`[←]` / `[→]`** for non-linear whip-snap across hits at locked 60 FPS.
-
-### Refuses to Hallucinate (`47/48` Blind, `0` False Alarms)
+### 1. One Call (`$0.00004`) + Refuses to Hallucinate (`47/48` Blind, `0` FA)
 
 <p align="center">
   <img src="assets/readme/abstention-proof.svg" alt="Three recorded jev-1.14.0 proofs: Blind Round 2 clears 47/48 unseen boards with 0 false alarms, decoy veto overrules 6/8 forced votes at 0.11, and erasing the predicted box drops confidence 0.85 to 0.04" width="100%">
 </p>
 
-Normal detectors panic and pick the closest lookalike when the target isn't there. Even when forced voting piles **`6/8` votes** onto a decoy on an erased board, Jev's built-in vibe check slams the brakes at **`0.11`** (`NO MATCH`, `exit 2`) — and erasing its own predicted box tanks confidence **`0.85 → 0.04`**, proving it actually saw the real thing.
-
-### One Call (`$0.00004`) + Native Rust Engine (`rust/jev_fast/`)
+Normal detectors panic and pick the closest lookalike when the target isn't there. Even when forced voting piles **`6/8` votes** onto a decoy on an erased board, Jev's built-in vibe check slams the brakes at **`0.11`** (`NO MATCH`, `exit 2`) — and erasing its own predicted box tanks confidence **`0.85 → 0.04`**, proving it actually saw the real pink 3D cube.
 
 <p align="center">
   <img src="assets/readme/packing-law.svg" alt="Jev 1.14.0 shared-state packing: reference sent once in state across parallel questions with $0.00 output tokens, hitting 361.1 ms and $0.000040" width="100%">
 </p>
 
-Send the reference logo **once** in Jev's shared `state` and ask every question in parallel with **`$0.00` output tokens** — instant lock in **`361 ms`** for **`$0.00004`** (`33×` fewer tokens than a brute-force sweep). Under the hood, our zero-dependency **Rust** accelerator makes 4K ink extraction **`77×` faster**, halftone dithering **`18.6×` faster**, box dedupe **`23.9×` faster**, and terminal Sixel **`5.6×` faster** — falling back cleanly to Python if you don't compile it.
+Send the reference logo **once** in Jev's shared `state` and ask every question in parallel with **`$0.00` output tokens** — instant lock in **`361 ms`** for **`$0.00004`** (`33×` fewer tokens than a brute-force sweep). Under the hood, our zero-dependency **Rust** accelerator (`rust/jev_fast/`) makes 4K ink extraction **`77×` faster**, halftone dithering **`18.6×` faster**, box dedupe **`23.9×` faster**, and terminal Sixel **`5.6×` faster** — falling back cleanly to Python if you don't compile it.
+
+### 2. Wait — Skip the Logo File Completely (`--find --all` & 60 FPS Studio)
+
+<p align="center">
+  <a href="https://josh-p-dev.github.io/jev_logo_finder/">
+    <img src="assets/readme/live-studio-demo.webp" alt="Live 60 FPS studio demo on the 2560x1595 Toys spread: 9/9 zero-FP Tight Isolated Specimen Arrangement Board (1 octopus, 8 red-and-white striped people, 0 school buses), [I] Isolate/Context toggle, Octopus zoom dive, and non-linear horizontal whip-snap across Waldo and friends" width="100%">
+  </a>
+</p>
+
+No reference PNG needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. Every candidate has to survive Jev's full **4-primitive close-up audit** (`noul` erase check + exact-vs-decoy `choice` + `0–3` `score` + tight `box`): on our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch pulled **`9/9` zero-FP hits** in `19.88 s` (`887` calls, `$0.1195`, [PR #84](https://github.com/josh-p-dev/jev_logo_finder/pull/84)) — the **`1` green 1-eyed octopus** (`0.92 → 0.02`, `2.82/3`, rejecting a brown bear), **`8` red-and-white striped people** (`2.37–2.95/3` incl. Waldo, ship-rail climbers & slide puppet, rejecting X-strap redcoats & a robot), and **`0` school buses** (`peak 0.18`, [`toys_batch.json`](example/toys_batch.json)). On a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking `36×49 px` occluded Odlaw (`0.88 → 0.09`). *(Zero-shot, never tuned on vague 1-word `"robots, dinosaurs"`: robots `18/24` at `42.9%` precision, dinosaurs `4/4` at `26.7%` — specific descriptions like the `9/9` run stay clean.)*
+
+Pop open `launch.py` (`RiveR - Solo` bumping, `[M]` to mute) to explore the real **`9/9` Toys spread** or **0-key Demo Hunt** with no API key, hit **`[G]` Arrangement Mode** with **`[I]` tight isolated specimen cards**, click any card to zoom straight in, and tap **`[←]` / `[→]`** for locked 60 FPS non-linear whip-snap.
 
 ## Want the PhD Math, Full Receipts & Source Code?
 
