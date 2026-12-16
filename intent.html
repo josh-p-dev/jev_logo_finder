@@ -815,7 +815,7 @@ pre.cli {
     </div>
     <div class="sec-body">
       <p class="section-sub">
-        In <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/ranking.py" target="_blank" rel="noopener noreferrer"><code>ranking.py</code></a> (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer"><code>docs/jev/rank.md</code></a>), deterministic code proposes up to 12 contour/window crops and computes the symmetric 64×64 L2 Hausdorff stroke error (<code>&le; 4.0 px</code> gate). On the doubled board, local NCC correlation places the right contour first (<code>0.9802</code> vs <code>0.8998</code>) regardless of intent, while Jev evaluates all candidate <code>noul</code>s plus intent gates in <strong>one</strong> parallel multipart request over shared <code>state</code>.
+        In <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_finder/ranking.py" target="_blank" rel="noopener noreferrer"><code>jev_finder/ranking.py</code></a> (<a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer"><code>docs/jev/rank.md</code></a>), deterministic code proposes up to 12 contour/window crops and computes the symmetric 64×64 L2 Hausdorff stroke error (<code>&le; 4.0 px</code> gate). On the doubled board, local NCC correlation places the right contour first (<code>0.9802</code> vs <code>0.8998</code>) regardless of intent, while Jev evaluates all candidate <code>noul</code>s plus intent gates in <strong>one</strong> parallel multipart request over shared <code>state</code>.
       </p>
       <p class="section-sub">
         Notice that <code>Visual match</code> shifts slightly from <code>0.81 / 0.81</code> (<code>example/left.json</code>) to <code>0.83 / 0.85</code> (<code>example/right.json</code>) across runs on identical pixels due to shared-state <code>noul</code> variance when <code>state</code> changes, while deterministic stroke geometry remains pinned at <code>2.20 px</code> (<code>2.1969 px</code>) on both copies.
@@ -934,7 +934,7 @@ pre.cli {
 
       <div class="cta-row">
         <a class="btn-link primary" href="./challenge.html">Inspect 48-Board Blind Exam (32/48 vs 47/48) →</a>
-        <a class="btn-link rose" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">Round 2 Audit (RESEARCH.md) ↗</a>
+        <a class="btn-link rose" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/RESEARCH.md#blind-round-2" target="_blank" rel="noopener noreferrer">Round 2 Audit (docs/RESEARCH.md) ↗</a>
         <a class="btn-link" href="./walkthrough.html">Video Status →</a>
         <a class="btn-link" href="./">Open Live Showcase →</a>
       </div>
@@ -959,7 +959,7 @@ python finder.py crowd.jpg --find "tiny person in a red-and-white striped shirt 
       <a href="./walkthrough.html">Video Status</a>
       <a href="./challenge.html">48-Board Blind Exam</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub Repo (main)</a>
-      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/RESEARCH.md" target="_blank" rel="noopener noreferrer">RESEARCH.md</a>
+      <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/RESEARCH.md" target="_blank" rel="noopener noreferrer">docs/RESEARCH.md</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a>
       <a href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/</a>
       <a href="https://docs.typesafe.ai" target="_blank" rel="noopener noreferrer">TypeSafe Docs</a>
