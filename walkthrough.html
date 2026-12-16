@@ -472,7 +472,7 @@ h1{
 
         <div class="chapter-hd">
           <span>Chapter Jumps (Click to Seek &amp; Play)</span>
-          <span id="time-readout" class="time-readout">00:00.0 / 15:23.1</span>
+          <span id="time-readout" class="time-readout">00:00.0 / 15:16.8</span>
         </div>
         <div id="chapter-grid" class="chapter-grid" role="group" aria-label="Walkthrough video chapters">
           <button class="chap-btn active" type="button" data-seek="0.00">
@@ -480,33 +480,33 @@ h1{
             <span class="chap-title">48-Hour Contest Dare</span>
             <span class="chap-sub">Zoom 1,486 pink cubes, boot [0] TITLE &amp; 361 ms live [1] AUTO lock</span>
           </button>
-          <button class="chap-btn" type="button" data-seek="121.93">
-            <span class="chap-top"><span>02 · S05–S08</span><span>02:01.9</span></span>
+          <button class="chap-btn" type="button" data-seek="118.60">
+            <span class="chap-top"><span>02 · S05–S08</span><span>01:58.6</span></span>
             <span class="chap-title">What Even IS Jev?</span>
             <span class="chap-sub">0-to-100 API &amp; tokens explainer, chat vs System One, 4 primitives &amp; 33x packing</span>
           </button>
-          <button class="chap-btn" type="button" data-seek="279.08">
-            <span class="chap-top"><span>03 · S09–S13</span><span>04:39.1</span></span>
+          <button class="chap-btn" type="button" data-seek="275.75">
+            <span class="chap-top"><span>03 · S09–S13</span><span>04:35.8</span></span>
             <span class="chap-title">Mode 1 Live Tab Tour</span>
             <span class="chap-sub">[TAB] macro loupe, [2] RANK, [4] ERASE counter-check, [3] VETO &amp; [5] EXAM</span>
           </button>
-          <button class="chap-btn" type="button" data-seek="477.97">
-            <span class="chap-top"><span>04 · S14–S16</span><span>07:58.0</span></span>
+          <button class="chap-btn" type="button" data-seek="472.48">
+            <span class="chap-top"><span>04 · S14–S16</span><span>07:52.5</span></span>
             <span class="chap-title">Mode 2: BYO Key [L] LIVE</span>
             <span class="chap-sub">Delete the logo PNG, paste TYPESAFE_API_KEY &amp; trigger comma-query Live Jev hunt</span>
           </button>
-          <button class="chap-btn" type="button" data-seek="581.25">
-            <span class="chap-top"><span>05 · S17–S20</span><span>09:41.2</span></span>
+          <button class="chap-btn" type="button" data-seek="575.15">
+            <span class="chap-top"><span>05 · S17–S20</span><span>09:35.1</span></span>
             <span class="chap-title">Under the Hood of Mode 2</span>
             <span class="chap-sub">Wave 1 neon radar, IOR gray mask discovery &amp; Causal Courtroom Part 1 &amp; 2</span>
           </button>
-          <button class="chap-btn" type="button" data-seek="749.83">
-            <span class="chap-top"><span>06 · S21–S22</span><span>12:29.8</span></span>
+          <button class="chap-btn" type="button" data-seek="742.40">
+            <span class="chap-top"><span>06 · S21–S22</span><span>12:22.4</span></span>
             <span class="chap-title">60 FPS Studio Tour</span>
             <span class="chap-sub">[G] Arrange 9 cards, category count filters, [I] Isolate flip &amp; [-&gt;] whip-snap to Waldo</span>
           </button>
-          <button class="chap-btn" type="button" data-seek="811.00">
-            <span class="chap-top"><span>07 · S23–S26</span><span>13:31.0</span></span>
+          <button class="chap-btn" type="button" data-seek="803.55">
+            <span class="chap-top"><span>07 · S23–S26</span><span>13:23.5</span></span>
             <span class="chap-title">Honesty, Math &amp; Next Builds</span>
             <span class="chap-sub">4K Odlaw, unseen robots/dinos honesty, real visual inspectors &amp; v1.1.0 1-click install</span>
           </button>
@@ -719,7 +719,7 @@ h1{
   }
 
   function updateReadout() {
-    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 923.096;
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 916.758;
     timeReadout.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(dur)}`;
     if (!video.seeking) syncChapterHighlight(video.currentTime || 0);
   }
@@ -737,7 +737,7 @@ h1{
       pendingSeek = t;
     }
     syncChapterHighlight(t);
-    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 923.096;
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 916.758;
     timeReadout.textContent = `${fmtTime(t)} / ${fmtTime(dur)}`;
     startMusicIfActive();
   }
