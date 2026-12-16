@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/hero-banner.svg" alt="*typesafe logo finder — stupid-fast Jev 1.14.0 visual search with zero hallucinations" width="100%">
+  <img src="assets/readme/hero-banner.svg" alt="*typesafe logo finder — fast Jev 1.14.0 visual search with zero false alarms" width="100%">
 </p>
 
 <p align="center">
@@ -10,23 +10,23 @@
   <a href="docs/RESEARCH.md#blind-round-2"><img src="https://img.shields.io/badge/blind%20R2-47%2F48%20(0%20FA)-B8FF00?style=flat-square&labelColor=070812" alt="47/48 Blind R2"></a>
 </p>
 
-**It find typesafe logo fast — and now it finds literally anything else, too.** Drop in a massive cluttered image + tiny logo, *or* skip the logo file completely and just type what you want: every striped umbrella, every fake Waldo, or one weirdly specific viking under an umbrella. Powered by [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images) — stupid fast, fractions of a penny, and refuses to lie when nothing's there.
+**It find typesafe logo fast** — or anything else you type. Give it a cluttered image and a tiny logo, *or* skip the logo file and describe what you want in plain English. Built on [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images): `361 ms`, `$0.00004` per lock, and refuses to guess when nothing's there.
 
-**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Download & Run (v1.1.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0)** · **[60 FPS Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
+**[Live Demo](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[Download v1.1.0](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
-    <img src="assets/readme/typesafe-logo-hero.webp" alt="Real app finding TypeSafe's tiny pink 3D cube logo out of 1,486 lookalikes: [L] LIVE [LOGO MATCH], 1-call 361 ms / $0.00004 lock on [1176, 599], and [TAB] macro zoom onto the pink 3D cube" width="100%">
+    <img src="assets/readme/typesafe-logo-hero.webp" alt="Finding TypeSafe's 21x30 pink cube out of 1,486 lookalikes: [L] LIVE [LOGO MATCH], 1-call 361 ms / $0.00004 lock on [1176, 599], and [TAB] macro zoom" width="100%">
   </a>
 </p>
 
 <p align="center">
-  <em>Real app finding TypeSafe's tiny pink 3D cube out of 1,486 lookalikes in 1 Jev call (361 ms, $0.00004) and zooming straight onto the lock — click for the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Showcase</a> · <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">60 FPS Walkthrough</a>.</em>
+  <em>Finding TypeSafe's 21×30 pink cube out of 1,486 lookalikes in 1 Jev call (361 ms, $0.00004) and zooming onto the lock — <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Demo</a> · <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">Walkthrough</a>.</em>
 </p>
 
-## Try It Live With Jev in 10 Seconds
+## Quickstart
 
-Plug in your `TYPESAFE_API_KEY` (env var or pasted straight into `[L] LIVE` → **RUN LIVE JEV**, localhost-only) and hunt on any image for **$0.00004** per logo lock *(bundled replays included for instant preview)*:
+Pass your `TYPESAFE_API_KEY` (env var or pasted into `[L] LIVE` → **RUN LIVE JEV**, localhost-only) to search any image for **$0.00004** per logo lock *(recorded replays included so you can preview immediately)*:
 
 - **Windows 1-click:** Download [`typesafe-logo-finder-v1.1.0.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0), unzip, and double-click `run-windows.bat`, or run:
   ```powershell
@@ -46,35 +46,35 @@ Plug in your `TYPESAFE_API_KEY` (env var or pasted straight into `[L] LIVE` → 
     --find "octopus, people wearing red and white stripes" --all --replay
   ```
 
-## Why This Thing Hits Different
+## How It Works
 
-### 1. One Call, Four Thousandths of a Cent — and Zero Hallucinations
+### 1. One Call, `$0.00004`, Zero False Alarms
 
 <p align="center">
   <img src="assets/readme/abstention-proof.svg" alt="Three recorded jev-1.14.0 proofs: Blind Round 2 clears 47/48 unseen boards with 0 false alarms, decoy veto overrules 6/8 forced votes at 0.11, and erasing the predicted box drops confidence 0.85 to 0.04" width="100%">
 </p>
 
-Normal detectors panic and pick the closest lookalike when a logo isn't there. Even when forced voting piles 6 out of 8 guesses onto a fake, Jev's built-in vibe check slams the brakes and returns a clean **NO MATCH** — clearing **47/48 unseen blind boards with zero false alarms**, and erasing its own locked box drops confidence from 85% to 4% to prove it really saw the cube.
+Standard detectors return the closest lookalike when a logo is missing. Even when forced choice puts 6 of 8 votes on a decoy, an independent `noul` presence check vetoes it and returns **NO MATCH** (`exit 2`) — clearing **47/48 unseen blind boards with zero false alarms**. Masking out the predicted box drops confidence from 85% to 4%, proving those exact pixels caused the lock.
 
 <p align="center">
   <img src="assets/readme/packing-law.svg" alt="Jev 1.14.0 shared-state packing: reference sent once in state across parallel questions with $0.00 output tokens, hitting 361.1 ms and $0.000040" width="100%">
 </p>
 
-Send the reference logo once in Jev's shared state and run every candidate check in parallel with free output tokens — locking the target in **361 ms for $0.00004** (33× fewer tokens than a brute-force sweep). Under the hood, our zero-dependency native Rust engine speeds up 4K image preprocessing by up to **77×** and auto-falls back to pure Python if uncompiled.
+Send the reference logo once in Jev's shared `state` and evaluate every candidate in parallel with free output tokens — locking the target in **361 ms for `$0.00004`** (`33×` fewer tokens than pure tiling). Locally, a zero-dependency native Rust module (`rust/jev_fast/`) speeds up 4K image preprocessing by up to **77×** and falls back to pure Python automatically if uncompiled.
 
-### 2. Plot Twist — Throw Away the Logo File and Type Anything
+### 2. Skip the Logo — Search Anything in Plain English
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
-    <img src="assets/readme/live-studio-demo.webp" alt="Live 60 FPS studio demo on the 2560x1595 Toys spread: 9/9 zero-FP Tight Isolated Specimen Arrangement Board (1 octopus, 8 red-and-white striped people, 0 school buses), [I] Isolate/Context toggle, Octopus zoom dive, and non-linear horizontal whip-snap across Waldo and friends" width="100%">
+    <img src="assets/readme/live-studio-demo.webp" alt="Interactive match grid on the 2560x1595 Toys spread: 9 verified matches with zero false alarms (1 octopus, 8 red-and-white striped people, 0 school buses), tight crops vs context toggle, zoom-in view, and arrow-key navigation" width="100%">
   </a>
 </p>
 
-- **Comma batches with counts:** Type `"octopus, people wearing red and white stripes, bright yellow school bus"` on the [giant toy store spread](assets/toys_spread.jpg) → **1 octopus, 8 striped people (including Waldo), and 0 school buses** — zero false alarms.
-- **Scales up to 4K crowds:** Same code, zero tweaks on a real 8-megapixel Where's Waldo page — even catching a tiny half-hidden Odlaw. *(Tip: specific descriptions keep false alarms at zero; vague one-word queries like `"robots"` pull in lookalikes.)*
-- **Built to actually play with:** Fire up `launch.py` (`RiveR - Solo` bumping, `[M]` to mute), drop in any photo, hit `[G]` for the isolated specimen board, flip `[I]` between tight cutouts and full context, click any hit to dive straight in, and tap `[←]` / `[→]` to whip-snap across matches at locked 60 FPS.
+- **Comma-separated queries with counts:** Run `"octopus, people wearing red and white stripes, bright yellow school bus"` on the [2560×1595 toy spread](assets/toys_spread.jpg) → **1 octopus, 8 striped people (including Waldo), and 0 school buses** (zero false alarms).
+- **Scales to 4K crowds:** Same code, no tweaks on an 8-megapixel Where's Waldo page (`4/4`, including a half-hidden 36×49 Odlaw). *(Specific descriptions keep false alarms at zero; vague one-word queries like `"robots"` pull in lookalikes.)*
+- **Interactive viewer (`launch.py`):** Drop in any image with your `TYPESAFE_API_KEY`, press `[G]` for the match grid, `[I]` to toggle tight crops vs context, click any match to zoom in, and step across matches with `[←]` / `[→]` (`RiveR - Solo` soundtrack, `[M]` to mute).
 
-## Want the PhD Math, Full Receipts & Source Code?
+## Math, Benchmarks & Source
 
 - **[Experiment Log (`docs/RESEARCH.md`)](docs/RESEARCH.md)** — Full Blind Round 2 (`47/48`, `0` FA) breakdown & all 14 live benchmark suites.
 - **[Ranking & `--where` Rules (`docs/jev/rank.md`)](docs/jev/rank.md)** — One-request ranking, natural-language context filtering & tie-breaking.
@@ -94,7 +94,7 @@ Send the reference logo once in Jev's shared state and run every candidate check
 | **Auto (`--mode auto`)** | `391.5 ms` med (`361.1` T1) | `1` | `955` (`$0.000040`) | `4/4` exact (`noul 0.78` vs `0.02`) · [`auto.json`](example/auto.json) · [`trials.json`](example/trials.json) |
 | **Rank (`--mode rank`)** | `366.4 ms` | `1` | `3,385` (`$0.000142`) | Rank `#1` (`noul 0.77`, `2.20 px` stroke) · [`rank.json`](example/rank.json) |
 | **Balanced grids (`hybrid`)** | `521.7 ms` med (`415.0` 1×) | `4` | `5,720` (`$0.000240`) | `4/4` exact (`8/8` votes, med `Noul 0.93`) · [`run.json`](example/run.json) · [`trials.json`](example/trials.json) |
-| **Jev-only (`--mode pure`)** | `1,083.6 ms` med | `13` | `31,819` (`$0.001336`) | `4/4` hits (`IoU 0.55–0.69`, erase `0.85 → 0.04`) · [`pure.json`](example/pure.json) |
+| **Jev-only (`--mode pure`)** | `1,083.5 ms` med | `13` | `31,819` (`$0.001336`) | `4/4` hits (`IoU 0.55–0.69`, erase `0.85 → 0.04`) · [`pure.json`](example/pure.json) |
 | **Absent control (`hybrid`)** | `472.6 ms` | `4` | `5,720` (`$0.000240`) | `6/8` decoy votes vetoed by `Noul 0.11` (`exit 2`) · [`absent.json`](example/absent.json) |
 | **`--find` Hero (zero ref PNG)** | `734.2 ms` | `14` | `31,397` (`$0.001319`) | `[1176, 595, 18, 34]` (GT IoU `0.7692`, erase `0.89 → 0.07`) · [PR #40](https://github.com/josh-p-dev/jev_logo_finder/pull/40) |
 | **`--find` Waldo (120+ crowd)** | `542.9 ms` | `14` | `22,759` (`$0.000956`) | `[906, 481, 40, 76]` (`support=4`, erase `0.75 → 0.06`) · [PR #40](https://github.com/josh-p-dev/jev_logo_finder/pull/40) |
@@ -156,7 +156,7 @@ python scripts/bench_rust.py
 - **[`jev_finder/jev_fast.py`](jev_finder/jev_fast.py)** · **[`rust/jev_fast/`](rust/jev_fast/Cargo.toml)** · **[`scripts/bench_rust.py`](scripts/bench_rust.py)** — Zero-dep Rust `cdylib` kernels (`ctypes` FFI, `JEV_DISABLE_RUST=1` pure-Python fallback).
 
 #### Launcher, Packaging & Verification
-- **[`launch.py`](launch.py)** · **[`jev_finder/launch.py`](jev_finder/launch.py)** · **[`jev_finder/tui/`](jev_finder/tui/__init__.py)** — 60 FPS GPU Live Visual Hunt Studio (`[G]` Arrangement Mode, `[I]` tight isolated specimen cards, click-to-zoom, non-linear `[←]`/`[→]` whip-snap, SSE streaming, `RiveR - Solo`, `38 FPS` Rust Sixel).
+- **[`launch.py`](launch.py)** · **[`jev_finder/launch.py`](jev_finder/launch.py)** · **[`jev_finder/tui/`](jev_finder/tui/__init__.py)** — Interactive web & terminal viewer (`[G]` match grid, `[I]` tight crops vs context, click-to-zoom, `[←]`/`[→]` match stepping, live SSE streaming, `RiveR - Solo`, Rust Sixel renderer).
 - **[`pyproject.toml`](pyproject.toml)** · **[`run-windows.bat`](run-windows.bat)** · **[`install-and-run.ps1`](install-and-run.ps1)** · **[`install-and-run.sh`](install-and-run.sh)** · **[`scripts/build_release_bundle.py`](scripts/build_release_bundle.py)** — 1-click installers, wheel/sdist packaging & release bundler.
 - **[`jev_finder/replay.py`](jev_finder/replay.py)** · **[`jev_finder/proof.py`](jev_finder/proof.py)** · **[`example/`](example/trials.json)** · **[`jev_finder/benchmark.py`](jev_finder/benchmark.py)** — Strict-CSP offline `replay.html`, 4-grid `proof.png`, recorded receipts (incl. [`toys_batch.json`](example/toys_batch.json)) & synthetic suites.
 - **[`scripts/check_docs.py`](scripts/check_docs.py)** · **[`scripts/check_repo_hygiene.py`](scripts/check_repo_hygiene.py)** · **[`docs/quality-gates.md`](docs/quality-gates.md)** — OpenAPI schema, link & secret hygiene gates.
