@@ -1,6 +1,6 @@
 # Agent Instructions (`jev_logo_finder`)
 
-This repository builds a generalizable, ultra-fast visual logo finder powered by **TypeSafe AI's Jev (`jev-1.14.0`) System One model**.
+This repository builds a generalizable, ultra-fast visual logo finder powered by **TypeSafe AI's Jev (`jev-1.16.0` LTSafe) System One model**.
 
 ## Local Agent-Native Jev Documentation
 
@@ -20,7 +20,7 @@ Before writing, reviewing, or debugging any Jev request or visual search pipelin
 ## Non-Negotiable Engineering Rules
 
 1. **Judgments from Jev, decisions in code:** Keep geometry, coordinate unmapping, search trees, thresholding, and verification in deterministic code; send narrow, atomic perceptual judgments to Jev.
-2. **Images & `box` require `TypeSafe-Danger-Zone-Images: true` and `jev-1.14.0`** (pin versioned IDs when tuning thresholds).
+2. **Images & `box` require `TypeSafe-Danger-Zone-Images: true` and `jev-1.14.0+` (default `jev-1.16.0` LTSafe)** (pin versioned IDs when tuning thresholds).
 3. **Never violate image bounds:** Every uploaded image must be PNG or baseline JPEG, `280–1568 px` per side, `78,400–2,458,624` total pixels, EXIF-transposed upright, and within `32 MiB` body/processed/expanded limits. Prefer `multipart/form-data` over base64.
 4. **Always pair `choice` and `box` with a companion `noul`** when the target can be absent; never rely on forced-choice confidence alone.
 5. **Mitigate option-order bias:** Permute or balance `choice` ordering (or use independent per-candidate `noul` fan-out over shared `state`).

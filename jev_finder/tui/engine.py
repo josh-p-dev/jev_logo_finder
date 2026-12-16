@@ -8,7 +8,7 @@ Strict engineering invariants:
      from environment variables or an interactive masked getpass prompt — NEVER
      reads, prints, logs, or commits typesafeAPI_key.txt or .env* files.
   3. Universal live extensibility: runs ANY user logo + ANY scene + ANY natural-
-     language --where prompt directly through finder.find(...) on jev-1.14.0.
+     language --where prompt directly through finder.find(...) on jev-1.16.0.
 """
 
 from __future__ import annotations
@@ -612,7 +612,7 @@ def payload_from_live_result(
     return ScenePayload(
         scene_kind="rank_hit" if is_found else "absent_veto",
         title=f"LIVE BYO-KEY // {mode.upper()}",
-        subtitle=f"Live jev-1.14.0 run · {reqs} req · {ms:.1f} ms",
+        subtitle=f"Live jev-1.16.0 run · {reqs} req · {ms:.1f} ms",
         where_prompt=where or str(result.get("find_query") or ""),
         status=str(result.get("status", "uncertain")),
         decision=str(result.get("decision") or ("found" if is_found else "no_match")),
@@ -628,7 +628,7 @@ def payload_from_live_result(
         stroke_px=next((c.stroke_distance for c in cands if c.selected), 0.0),
         proposals=int(result.get("proposals", len(raw_items))),
         threshold=float(result.get("eligible_threshold", 0.50)),
-        model=str(result.get("model", "jev-1.14.0")),
+        model=str(result.get("model", "jev-1.16.0")),
         active_tab=6,
         extra_notes=extra_notes,
     )

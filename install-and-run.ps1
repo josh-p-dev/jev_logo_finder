@@ -17,14 +17,14 @@ $ErrorActionPreference = 'Stop'
 
 $RepoOwner = 'josh-p-dev'
 $RepoName = 'jev_logo_finder'
-$TargetVersion = '1.1.3'
-$DefaultReleaseZipUrl = "https://github.com/$RepoOwner/$RepoName/releases/latest/download/typesafe-logo-finder-v1.1.3.zip"
+$TargetVersion = '1.2.0'
+$DefaultReleaseZipUrl = "https://github.com/$RepoOwner/$RepoName/releases/latest/download/typesafe-logo-finder-v1.2.0.zip"
 $DefaultMainZipUrl = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/main.zip"
 
 function Write-Banner {
     Write-Host ''
     Write-Host '============================================================' -ForegroundColor Magenta
-    Write-Host '  *typesafe logo finder  //  jev-1.14.0 isolated launcher' -ForegroundColor Cyan
+    Write-Host '  *typesafe logo finder  //  jev-1.16.0 isolated launcher' -ForegroundColor Cyan
     Write-Host '============================================================' -ForegroundColor Magenta
 }
 

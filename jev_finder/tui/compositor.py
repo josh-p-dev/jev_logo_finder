@@ -57,7 +57,7 @@ from jev_finder.tui.shaders import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONTEST_BOARD = REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg"
 DEFAULT_LOGO = REPO_ROOT / "assets" / "typesafeLogo.png"
-COST_PER_INPUT_TOKEN_USD = 0.042 / 1_000_000.0  # TypeSafe published $0.042 / 1M input tok
+COST_PER_INPUT_TOKEN_USD = 0.021 / 1_000_000.0  # Jev 1.16 launch promo ($0.021 / 1M; $0.042 std)
 
 
 @dataclass
@@ -98,7 +98,7 @@ class ScenePayload:
     stroke_px: float = 2.20
     proposals: int = 1486
     threshold: float = 0.50
-    model: str = "jev-1.14.0"
+    model: str = "jev-1.16.0"
     active_tab: int = 1
     track_title: str = "RiveR - Solo"
     audio_tier: str = "LOCAL WAV"
@@ -466,7 +466,7 @@ class HDCompositor:
         d = ImageDraw.Draw(canvas, "RGBA")
         d.rectangle((24, 14, self.width - 25, 41), fill=(6, 6, 10, 200))
         d.line((24, 41, self.width - 25, 41), fill=(255, 30, 138, 125), width=1)
-        draw_tracked_text(d, (36, 21), "TYPESAFE // JEV-1.14.0", load_font("mono_bold", 11), fill=(*PURE_WHITE, 245), tracking=1.0)
+        draw_tracked_text(d, (36, 21), "TYPESAFE // JEV-1.16.0", load_font("mono_bold", 11), fill=(*PURE_WHITE, 245), tracking=1.0)
         draw_tracked_text(d, (230, 21), "SYSTEM ONE VISUAL GROUNDING", load_font("mono", 11), fill=(*ELECTRIC_CYAN, 230), tracking=0.7)
         badge = payload.renderer_badge
         if jev_fast.available() and "RUST" not in badge:

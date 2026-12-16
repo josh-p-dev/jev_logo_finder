@@ -1,6 +1,6 @@
 """Self-correcting projective-plane screening, 4-level score MAD gate, and e-value abstention.
 
-Standalone offline primitives for `jev-1.14.0`:
+Standalone offline primitives for `jev-1.16.0`:
 - Shared-State Packing Law estimator and OpenAPI-compliant request builders.
 - Cyclic projective-plane candidate pools (`PG(2,2)` Fano-7 and `PG(2,3)` Singer-13)
   with 100% cyclic Youden slot balance and soft Noisy-OR + uniform-null choice decoding.
@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-MODEL = "jev-1.14.0"
+MODEL = "jev-1.16.0"
 MIN_SIDE = 280
 MAX_SIDE = 1568
 MIN_PIXELS = MIN_SIDE * MIN_SIDE
@@ -35,7 +35,7 @@ LONG_CONTEXT_TOKENS = 262_000
 # 280x280 ref -> 256 visual tokens, 560x560 grid -> 1,024 visual tokens.
 VISUAL_PIXEL_DIVISOR = 306.25
 DEFAULT_TEXT_TOKENS_PER_QUESTION = 60
-INPUT_USD_PER_MILLION = 0.042
+INPUT_USD_PER_MILLION = 0.021  # Jev 1.16 50%-off intro rate ($0.042 standard from 2027-01-01 UTC)
 
 SCORE_RUBRIC_LEVELS: tuple[str, str, str, str] = (
     "Unrelated symbol whose silhouette and interior strokes clearly do not match reference.",

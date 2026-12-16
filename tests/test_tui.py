@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -79,6 +80,13 @@ def _make_sample_wav_bytes(*, sample_rate: int = 16000, duration_s: float = 0.25
 
 
 class TestLauncherTui(unittest.TestCase):
+    def setUp(self) -> None:
+        self._data_tmp = tempfile.TemporaryDirectory(prefix="jev_tui_data_")
+        self._env_patch = mock.patch.dict(os.environ, {"TYPESAFE_LOGO_FINDER_DATA_DIR": self._data_tmp.name})
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
+        self.addCleanup(self._data_tmp.cleanup)
+
     # -----------------------------------------------------------------------
     # 1. Real Receipt Data Binding (Zero Hardcoded Placeholder Telemetry)
     # -----------------------------------------------------------------------
@@ -281,6 +289,9 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertIn("Toys Spread", html)
                     self.assertNotIn("Quick Fun Presets", html)
                     self.assertNotIn("WATCH LIVE HUNT (0-KEY)", html)
+                    self.assertNotIn("Load Recorded Toys", html)
+                    self.assertIn("Saved Runs (Replay)", html)
+                    self.assertIn("jev-1.16.0", html)
 
                 with urllib.request.urlopen(url + "api/board", timeout=3) as resp:
                     board_raw = resp.read()
@@ -795,7 +806,7 @@ class TestLauncherTui(unittest.TestCase):
             "window.__jevSfx",
             "createDynamicsCompressor",
             "createStereoPanner",
-            "sfx.setMuted(isMuted)",
+            "sfx.setMuted(sfxMuted)",
             "sfx.hoverTick(",
             "sfx.shutterClick(",
             "sfx.whipWhoosh(",
@@ -821,7 +832,11 @@ class TestLauncherTui(unittest.TestCase):
         gain_match = re.search(r"masterGainVal\s*=\s*typeof opts\.masterGain === \"number\" \? opts\.masterGain : ([0-9.]+)", sfx_src)
         self.assertIsNotNone(gain_match)
         assert gain_match is not None
-        self.assertLessEqual(float(gain_match.group(1)), 0.15)
+        self.assertLessEqual(float(gain_match.group(1)), 0.45)
+        self.assertGreaterEqual(float(gain_match.group(1)), 0.25)
+        self.assertIn("audioMuteRect", js_code)
+        self.assertIn("toggleSfx", js_code)
+        self.assertIn("panDrag", js_code)
         self.assertIn("const isVeto = hunt.done && !hunt.running && hunt.status !== \"error\" && hunt.matches.length === 0;", js_code)
         self.assertIn("cIdx < bestCat || (cIdx === bestCat && sc > bestScore)", js_code)
 
@@ -1229,6 +1244,139 @@ class TestLauncherTui(unittest.TestCase):
             self.assertFalse(checks[1]["accepted"])
         finally:
             srv.stop()
+
+    def test_persistent_library_saved_key_and_auto_recorded_run_replays(self) -> None:
+        """Issue #101: persistent boards/logos with X remove, saved API key with X remove, and auto-recorded replays."""
+        with tempfile.TemporaryDirectory(prefix="jev_lib_persist_") as td:
+            data_dir = Path(td)
+
+            def _post_json(base_url: str, path: str, body: dict[str, object]) -> dict[str, object]:
+                req = urllib.request.Request(
+                    base_url + path.lstrip("/"),
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    return json.loads(resp.read().decode("utf-8"))
+
+            # Build a tiny animated GIF board + PNG custom logo to test GIF fallback & persistence!
+            gif_buf = io.BytesIO()
+            Image.new("RGB", (180, 120), (40, 80, 140)).save(gif_buf, format="GIF")
+            gif_du = "data:image/gif;base64," + base64.b64encode(gif_buf.getvalue()).decode("ascii")
+
+            logo_buf = io.BytesIO()
+            Image.new("RGB", (64, 64), (255, 30, 138)).save(logo_buf, format="PNG")
+            logo_du = "data:image/png;base64," + base64.b64encode(logo_buf.getvalue()).decode("ascii")
+
+            # Launch #1: remove default, upload board+logo, save API key, run auto-recorded offline search
+            srv1 = WebPreviewServer(data_dir=data_dir, port=0)
+            url1 = srv1.start(open_browser=False)
+            try:
+                with urllib.request.urlopen(url1 + "api/library", timeout=3) as r:
+                    snap0 = json.loads(r.read().decode("utf-8"))
+                self.assertEqual([b["id"] for b in snap0["boards"]], ["default:typesafe", "default:toys"])
+                self.assertEqual([lg["id"] for lg in snap0["logos"]], ["default:typesafe_logo"])
+                self.assertFalse(snap0["has_saved_key"])
+                self.assertEqual(snap0["runs"], [])
+
+                # Remove default Toys Spread via X button API
+                rm_def = _post_json(url1, "/api/library/boards/delete", {"id": "default:toys"})
+                self.assertEqual([b["id"] for b in rm_def["library"]["boards"]], ["default:typesafe"])
+                self.assertTrue(rm_def["library"]["has_hidden_defaults"])
+
+                # Upload custom GIF board & custom PNG logo
+                added_b = _post_json(url1, "/api/library/boards", {"name": "cat_test.gif", "data_url": gif_du})
+                custom_board_id = added_b["item"]["id"]
+                self.assertEqual(added_b["library"]["selected_board_id"], custom_board_id)
+
+                added_l = _post_json(url1, "/api/library/logos", {"name": "my_logo.png", "data_url": logo_du})
+                custom_logo_id = added_l["item"]["id"]
+                self.assertEqual(added_l["library"]["selected_logo_id"], custom_logo_id)
+
+                # Save API key and verify raw secret NEVER appears in /api/library or /api/state
+                fake_secret = "placeholder-saved-key-9999"
+                saved_k = _post_json(url1, "/api/saved-key", {"api_key": fake_secret})
+                self.assertTrue(saved_k["library"]["has_saved_key"])
+                self.assertNotIn(fake_secret, json.dumps(saved_k))
+                with urllib.request.urlopen(url1 + "api/state", timeout=3) as r:
+                    st_raw = r.read().decode("utf-8")
+                    self.assertNotIn(fake_secret, st_raw)
+                    self.assertTrue(json.loads(st_raw)["has_saved_key"])
+
+                # Run offline logo match on default TypeSafe board -> must auto-record a replay!
+                run_req = urllib.request.Request(
+                    url1 + "api/search/stream",
+                    data=json.dumps(
+                        {
+                            "offline": True,
+                            "mode": "logo",
+                            "board_id": "default:typesafe",
+                            "logo_id": "default:typesafe_logo",
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(run_req, timeout=15) as r:
+                    sse_raw = r.read().decode("utf-8")
+                evs = [json.loads(ln[6:]) for ln in sse_raw.splitlines() if ln.startswith("data: ")]
+                done_ev = [e for e in evs if e["type"] == "complete"][-1]
+                self.assertEqual(done_ev["status"], "found")
+                saved_run_id = done_ev.get("saved_run_id")
+                self.assertTrue(saved_run_id)
+            finally:
+                srv1.stop()
+
+            # Launch #2 (simulated app restart!): everything must still be persisted!
+            srv2 = WebPreviewServer(data_dir=data_dir, port=0)
+            url2 = srv2.start(open_browser=False)
+            try:
+                with urllib.request.urlopen(url2 + "api/library", timeout=3) as r:
+                    snap2 = json.loads(r.read().decode("utf-8"))
+                board_ids = [b["id"] for b in snap2["boards"]]
+                logo_ids = [lg["id"] for lg in snap2["logos"]]
+                self.assertIn(custom_board_id, board_ids)
+                self.assertNotIn("default:toys", board_ids)
+                self.assertIn(custom_logo_id, logo_ids)
+                self.assertEqual(snap2["selected_board_id"], custom_board_id)
+                self.assertEqual(snap2["selected_logo_id"], custom_logo_id)
+                self.assertTrue(snap2["has_saved_key"])
+                self.assertEqual(len(snap2["runs"]), 1)
+                self.assertEqual(snap2["runs"][0]["id"], saved_run_id)
+
+                # Fetch saved board image, saved run events, and saved run board image
+                with urllib.request.urlopen(url2 + f"api/library/image/board/{custom_board_id}", timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertGreater(len(r.read()), 50)
+                with urllib.request.urlopen(url2 + f"api/runs/{saved_run_id}", timeout=3) as r:
+                    rec = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(rec["ok"])
+                    self.assertEqual(rec["meta"]["match_count"], 1)
+                    self.assertEqual(rec["events"][-1]["type"], "complete")
+                with urllib.request.urlopen(url2 + f"api/runs/{saved_run_id}/board", timeout=3) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertEqual(r.read()[:2], b"\xff\xd8")
+
+                # Remove saved key, custom board, custom logo, saved run, and restore defaults
+                after_k = _post_json(url2, "/api/saved-key/delete", {})
+                self.assertFalse(after_k["library"]["has_saved_key"])
+
+                after_b = _post_json(url2, "/api/library/boards/delete", {"id": custom_board_id})
+                self.assertNotIn(custom_board_id, [b["id"] for b in after_b["library"]["boards"]])
+
+                after_l = _post_json(url2, "/api/library/logos/delete", {"id": custom_logo_id})
+                self.assertNotIn(custom_logo_id, [lg["id"] for lg in after_l["library"]["logos"]])
+
+                after_r = _post_json(url2, "/api/runs/delete", {"id": saved_run_id})
+                self.assertEqual(after_r["library"]["runs"], [])
+
+                restored = _post_json(url2, "/api/library/restore-defaults", {"kind": "all"})
+                self.assertIn("default:toys", [b["id"] for b in restored["library"]["boards"]])
+                self.assertFalse(restored["library"]["has_hidden_defaults"])
+            finally:
+                srv2.stop()
 
 
 if __name__ == "__main__":

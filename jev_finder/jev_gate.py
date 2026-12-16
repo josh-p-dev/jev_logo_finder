@@ -1,10 +1,10 @@
-"""Executable System One Code & Benchmark Auditor powered by TypeSafe Jev (`jev-1.14.0`).
+"""Executable System One Code & Benchmark Auditor powered by TypeSafe Jev (`jev-1.16.0`).
 
 Audits pull-request unified diffs (and optional benchmark metrics JSON) in one batched
 parallel-question `POST /v1/systemone` request per chunk (`6` atomic `noul` checks +
 `5`-level `engineering_craft` `score` rubric with official Jev MAD confidence + `3`-way
 `verdict` `choice` with top-to-second separation). Output tokens are free; input tokens
-are billed at `$0.042 / 1M` (`~$0.0001` per typical PR).
+are billed at `$0.021 / 1M` during the Jev 1.16 launch promo (`$0.042 / 1M` standard).
 
 Defaults to `--dry-run` (offline validation + cost estimation without reading any API key
 or opening network connections). Pass `--live` explicitly to query `api.typesafe.ai`, or
@@ -32,9 +32,9 @@ if TYPE_CHECKING:
 import requests
 
 SCHEMA_VERSION = "jev-gate/1.0"
-MODEL = "jev-1.14.0"
+MODEL = "jev-1.16.0"
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
-INPUT_USD_PER_MILLION = 0.042
+INPUT_USD_PER_MILLION = 0.021
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
 MAX_JSON_DEPTH = 64
@@ -307,7 +307,7 @@ def estimate_json_tokens(obj: Any) -> int:
 
 
 def estimate_cost_usd(input_tokens: int) -> float:
-    """Estimate USD cost at Jev 1.14 pricing ($0.042 / 1M input tokens; output tokens free)."""
+    """Estimate USD cost at Jev 1.16 pricing ($0.021 / 1M promo through 2026-12-31 UTC; $0.042 std)."""
     tokens = _require_non_negative_int(input_tokens, "input_tokens")
     return tokens * INPUT_USD_PER_MILLION / 1_000_000.0
 

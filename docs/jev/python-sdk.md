@@ -43,7 +43,7 @@ async def evaluate_visual_candidates(
             )
 
     async with AsyncTypeSafeClient(
-        model="jev-1.14.0",
+        model="jev-1.16.0",
         headers={"TypeSafe-Danger-Zone-Images": "true"},
         retry=RetryPolicy(max_retries=3, backoff_max=2.0),
         timeout=30.0,

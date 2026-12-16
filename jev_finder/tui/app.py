@@ -326,7 +326,7 @@ class LauncherApp:
         self._live_payload = ScenePayload(
             scene_kind="rank_hit",
             title="LIVE FIND-ANYTHING // RUNNING" if f_query else "LIVE BYO-KEY // RUNNING",
-            subtitle=f"Querying jev-1.14.0 on {b_path.name}...",
+            subtitle=f"Querying jev-1.16.0 on {b_path.name}...",
             where_prompt=f_query or w_prompt or "",
             status="running",
             decision="live_in_flight",
@@ -582,7 +582,7 @@ class LauncherApp:
 
                 if not self.config.headless:
                     if self.display.uses_pixel_protocol and frame is not None:
-                        hdr = f" JEV-1.14.0 // {payload.title} · {payload.requests} req · {payload.search_ms:.1f} ms · ${payload.cost_usd:.6f}"
+                        hdr = f" JEV-1.16.0 // {payload.title} · {payload.requests} req · {payload.search_ms:.1f} ms · ${payload.cost_usd:.6f}"
                         ftr = " [1] AUTO  [2] RANK  [3] VETO  [4] ERASE  [5] EXAM  [L] LIVE  [TAB] ZOOM  [B] WEB  [M] MUTE  [Q] QUIT"
                         self.display.present(
                             frame,
