@@ -12,7 +12,7 @@
 
 **It find typesafe logo fast — and now it finds literally anything else, too.** Drop in a massive cluttered image + tiny logo, *or* skip the logo file completely and just type what you want: every striped umbrella, every fake Waldo, or one weirdly specific viking under an umbrella. Powered by [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images) — stupid fast, fractions of a penny, and refuses to lie when nothing's there.
 
-**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Download & Run (v1.0.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** · **[60 FPS Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
+**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Download & Run (v1.1.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0)** · **[60 FPS Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
@@ -28,7 +28,7 @@
 
 Plug in your `TYPESAFE_API_KEY` (env var or pasted straight into `[L] LIVE` → **RUN LIVE JEV**, localhost-only) and hunt on any image for **$0.00004** per logo lock *(bundled replays included for instant preview)*:
 
-- **Windows 1-click:** Download [`typesafe-logo-finder-v1.0.0.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0), unzip, and double-click `run-windows.bat`, or run:
+- **Windows 1-click:** Download [`typesafe-logo-finder-v1.1.0.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0), unzip, and double-click `run-windows.bat`, or run:
   ```powershell
   irm https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.ps1 | iex
   ```

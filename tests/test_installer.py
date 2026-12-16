@@ -176,7 +176,7 @@ def _make_synthetic_git_repo(root: Path, *, include_launcher: bool = True) -> No
     _write_bytes(root, "pyproject.toml", PYPROJECT_PATH.read_bytes())
     _write_bytes(root, "requirements.txt", REQUIREMENTS_PATH.read_bytes())
     _write_bytes(root, "finder.py", b"def main():\n    return 0\n")
-    _write_bytes(root, "jev_finder/__init__.py", b'__version__ = "1.0.0"\n')
+    _write_bytes(root, "jev_finder/__init__.py", b'__version__ = "1.1.0"\n')
     _write_bytes(root, "jev_finder/finder.py", b"def main():\n    return 0\n")
     _write_bytes(root, "assets/logo.png", b"\x89PNG\r\n\x1a\n")
     _write_bytes(
@@ -214,7 +214,15 @@ class InstallerTests(unittest.TestCase):
 
         project = data.get("project", {})
         self.assertEqual(project.get("name"), "typesafe-logo-finder")
-        self.assertRegex(project.get("version", ""), r"^\d+\.\d+\.\d+")
+        version = project.get("version", "")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+")
+        import jev_finder
+
+        self.assertEqual(jev_finder.__version__, version)
+        expected_zip = f"typesafe-logo-finder-v{version}.zip"
+        self.assertIn(expected_zip, PS1_PATH.read_text(encoding="ascii"))
+        self.assertIn(expected_zip, SH_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(bundler.DEFAULT_VERSION, version)
         self.assertIn("3.10", project.get("requires-python", ""))
 
         expected_deps = _read_requirements(REQUIREMENTS_PATH)
@@ -472,19 +480,19 @@ class InstallerTests(unittest.TestCase):
 
             report_a = bundler.build_release_bundle(
                 repo,
-                version="1.0.0",
+                version="1.1.0",
                 out_dir=out_dir / "run1",
                 require_launcher=True,
             )
             report_b = bundler.build_release_bundle(
                 repo,
-                version="1.0.0",
+                version="1.1.0",
                 out_dir=out_dir / "run2",
                 require_launcher=True,
             )
 
             self.assertTrue(report_a.archive_path.is_file())
-            self.assertEqual(report_a.archive_path.name, "typesafe-logo-finder-v1.0.0.zip")
+            self.assertEqual(report_a.archive_path.name, "typesafe-logo-finder-v1.1.0.zip")
             self.assertEqual(
                 report_a.sha256,
                 report_b.sha256,

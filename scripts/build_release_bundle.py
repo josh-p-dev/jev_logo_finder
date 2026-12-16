@@ -26,7 +26,7 @@ from pathlib import Path, PurePosixPath
 
 DETERMINISTIC_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 BUNDLE_NAME_PREFIX = "typesafe-logo-finder"
-DEFAULT_VERSION = "1.0.0"
+DEFAULT_VERSION = "1.1.0"
 
 RUST_MANIFEST_REL = PurePosixPath("rust/jev_fast/Cargo.toml")
 ALLOWED_RUST_LIB_NAMES = frozenset(
@@ -257,7 +257,9 @@ def build_rust_accelerator(root: Path) -> Path:
             f"cargo build --release failed (exit {proc.returncode}):\n{details}"
         )
     lib_name = host_rust_lib_name()
-    built = manifest.parent / "target" / "release" / lib_name
+    env_target = os.environ.get("CARGO_TARGET_DIR", "").strip()
+    target_dir = Path(env_target).resolve() if env_target else manifest.parent / "target"
+    built = target_dir / "release" / lib_name
     if not built.is_file():
         raise RuntimeError(
             f"cargo build succeeded but expected native library was missing: {built}"
