@@ -12,7 +12,7 @@
 
 **It find typesafe logo fast** — or anything else you type. Give it a cluttered image and a tiny logo, *or* skip the logo file and describe what you want in plain English. Built on [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images): `361 ms`, `$0.00004` per lock, and refuses to guess when nothing's there.
 
-**[Live Demo](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[Download v1.1.0](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
+**[Live Demo](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[Download v1.1.1](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.1)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
@@ -28,7 +28,7 @@
 
 Pass your `TYPESAFE_API_KEY` (env var or pasted into `[L] LIVE` → **RUN LIVE JEV**, localhost-only) to search any image for **$0.00004** per logo lock *(recorded replays included so you can preview immediately)*:
 
-- **Windows 1-click:** Download [`typesafe-logo-finder-v1.1.0.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0), unzip, and double-click `run-windows.bat`, or run:
+- **Windows 1-click:** Download [`typesafe-logo-finder-v1.1.1.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.1), unzip, and double-click `run-windows.bat`, or run:
   ```powershell
   irm https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.ps1 | iex
   ```

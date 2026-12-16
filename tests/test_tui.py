@@ -150,6 +150,17 @@ class TestLauncherTui(unittest.TestCase):
         self.assertTrue(bool(np.any(np.asarray(wipe) != np.asarray(title_t1))))
         self.assertTrue(bool(np.any(np.asarray(wipe) != np.asarray(hit_lock))))
 
+    def test_compositor_renders_full_progress_sweep_without_crash(self) -> None:
+        """Regression guard for Pillow x1 < x0 crash during offscreen loupe slide-in (#95)."""
+        lib = SceneLibrary.load()
+        comp = HDCompositor(1280, 720)
+        for name in ("title", "auto", "rank", "absent", "pure", "exam"):
+            base = lib.scenes[name]
+            for step in range(21):
+                p = step / 20.0
+                frame = comp.render(replace(base, phase=step * 0.25, progress=p))
+                self.assertEqual(frame.size, (1280, 720))
+
     def test_easing_and_spring_kinematics(self) -> None:
         self.assertEqual(ease_expo_out(0.0), 0.0)
         self.assertEqual(ease_expo_out(1.0), 1.0)
@@ -167,17 +178,31 @@ class TestLauncherTui(unittest.TestCase):
     # 3. Renderer Auto-Detection (NEVER Braille Mush!), Kitty/Sixel, Real-Text Console, Web App
     # -----------------------------------------------------------------------
     def test_renderer_auto_detection_never_returns_braille(self) -> None:
-        self.assertEqual(detect_renderer("auto", env={"KITTY_WINDOW_ID": "42"}), "kitty")
-        self.assertEqual(detect_renderer("auto", env={"TERM_PROGRAM": "WezTerm"}), "kitty")
-        self.assertEqual(detect_renderer("auto", env={"TERM": "xterm-ghostty"}), "kitty")
-        self.assertEqual(detect_renderer("auto", env={"TERM": "foot"}), "sixel")
-        # Standard Windows Terminal / PowerShell / dumb TERM without DA1 ;4 -> auto HD Browser + Console!
-        self.assertEqual(detect_renderer("auto", env={"WT_SESSION": "wt-guid"}, probe_tty=False), "web")
+        # Universal default in auto mode is interactive HD browser UI + clean text console (#95)
+        self.assertEqual(detect_renderer("auto", env={"WT_SESSION": "wt-guid"}, probe_tty=True), "web")
         self.assertEqual(detect_renderer("auto", env={"TERM": "dumb"}, probe_tty=False), "web")
+        self.assertEqual(detect_renderer("auto", env={"KITTY_WINDOW_ID": "42"}), "web")
+        with mock.patch("jev_finder.tui.renderer.probe_sixel_da1", return_value=True):
+            # Even when Windows Terminal answers DA1 ;4, auto stays on web (never tiny Sixel!)
+            self.assertEqual(detect_renderer("auto", env={"WT_SESSION": "wt-guid"}, probe_tty=True), "web")
+            self.assertEqual(
+                detect_renderer("auto", env={"WT_SESSION": "wt-guid", "JEV_TERMINAL_GRAPHICS": "1"}, probe_tty=True),
+                "web",
+            )
+            self.assertEqual(
+                detect_renderer("auto", env={"JEV_TERMINAL_GRAPHICS": "1"}, probe_tty=True),
+                "sixel",
+            )
+        # Opt-in JEV_TERMINAL_GRAPHICS=1 preserves Kitty/Sixel auto-detection on non-WT terminals
+        self.assertEqual(detect_renderer("auto", env={"KITTY_WINDOW_ID": "42", "JEV_TERMINAL_GRAPHICS": "1"}), "kitty")
+        self.assertEqual(detect_renderer("auto", env={"TERM_PROGRAM": "WezTerm", "JEV_TERMINAL_GRAPHICS": "1"}), "kitty")
+        self.assertEqual(detect_renderer("auto", env={"TERM": "xterm-ghostty", "JEV_TERMINAL_GRAPHICS": "1"}), "kitty")
+        self.assertEqual(detect_renderer("auto", env={"TERM": "foot", "JEV_TERMINAL_GRAPHICS": "1"}), "sixel")
         # Explicit opt-in still respected
         self.assertEqual(detect_renderer("braille", env={}), "braille")
         self.assertEqual(detect_renderer("console", env={}), "console")
         self.assertEqual(detect_renderer("sixel", env={}), "sixel")
+        self.assertEqual(detect_renderer("kitty", env={}), "kitty")
 
     def test_kitty_sixel_console_and_explicit_braille_encoders(self) -> None:
         img = Image.new("RGB", (320, 180), (6, 6, 10))

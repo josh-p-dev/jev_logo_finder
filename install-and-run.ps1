@@ -17,7 +17,8 @@ $ErrorActionPreference = 'Stop'
 
 $RepoOwner = 'josh-p-dev'
 $RepoName = 'jev_logo_finder'
-$DefaultReleaseZipUrl = "https://github.com/$RepoOwner/$RepoName/releases/latest/download/typesafe-logo-finder-v1.1.0.zip"
+$TargetVersion = '1.1.1'
+$DefaultReleaseZipUrl = "https://github.com/$RepoOwner/$RepoName/releases/latest/download/typesafe-logo-finder-v1.1.1.zip"
 $DefaultMainZipUrl = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/main.zip"
 
 function Write-Banner {
@@ -269,11 +270,23 @@ function Invoke-TypesafeInstaller {
         }
 
         $forceUpdate = ($env:TYPESAFE_LOGO_FINDER_UPDATE -eq '1')
-        if ((Test-RepoRoot $installDir) -and (-not $forceUpdate)) {
+        $installedVersion = ''
+        $initPy = Join-Path $installDir 'jev_finder\__init__.py'
+        if (Test-Path -LiteralPath $initPy -PathType Leaf) {
+            $initRaw = Get-Content -LiteralPath $initPy -Raw -ErrorAction SilentlyContinue
+            if ($initRaw -match '__version__\s*=\s*["'']([^"'']+)["'']') {
+                $installedVersion = $Matches[1]
+            }
+        }
+        $needsUpgrade = ($installedVersion -ne $TargetVersion)
+        if ((Test-RepoRoot $installDir) -and (-not $forceUpdate) -and (-not $needsUpgrade)) {
             $repoRoot = (Resolve-Path -LiteralPath $installDir).Path
-            Write-Step '1/3' "Using existing installation: $repoRoot"
+            Write-Step '1/3' "Using existing installation (v$installedVersion): $repoRoot"
             Write-Host '      (Set $env:TYPESAFE_LOGO_FINDER_UPDATE="1" to refresh files.)' -ForegroundColor DarkGray
         } else {
+            if ((Test-RepoRoot $installDir) -and $needsUpgrade -and (-not $forceUpdate)) {
+                Write-Step '1/3' "Upgrading installation ($installedVersion -> $TargetVersion)..."
+            }
             Install-RepoBundle -TargetDir $installDir
             $repoRoot = (Resolve-Path -LiteralPath $installDir).Path
         }

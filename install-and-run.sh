@@ -18,7 +18,8 @@ set -euo pipefail
 
 REPO_OWNER="josh-p-dev"
 REPO_NAME="jev_logo_finder"
-DEFAULT_RELEASE_ZIP_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download/typesafe-logo-finder-v1.1.0.zip"
+TARGET_VERSION="1.1.1"
+DEFAULT_RELEASE_ZIP_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download/typesafe-logo-finder-v1.1.1.zip"
 DEFAULT_MAIN_TAR_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/heads/main.tar.gz"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -263,11 +264,18 @@ main() {
         step "1/3" "Using current project folder: $repo_root"
     else
         local install_dir="${TYPESAFE_LOGO_FINDER_DIR:-$HOME/typesafe-logo-finder}"
-        if is_repo_root "$install_dir" && [ "${TYPESAFE_LOGO_FINDER_UPDATE:-0}" != "1" ]; then
+        local installed_version=""
+        if [ -f "$install_dir/jev_finder/__init__.py" ]; then
+            installed_version="$(sed -n 's/^__version__ *= *["'"'"']\([^"'"'"']*\)["'"'"'].*/\1/p' "$install_dir/jev_finder/__init__.py" | head -n 1 || true)"
+        fi
+        if is_repo_root "$install_dir" && [ "${TYPESAFE_LOGO_FINDER_UPDATE:-0}" != "1" ] && [ "$installed_version" = "$TARGET_VERSION" ]; then
             repo_root="$(cd "$install_dir" && pwd)"
-            step "1/3" "Using existing installation: $repo_root"
+            step "1/3" "Using existing installation (v${installed_version}): $repo_root"
             printf "%b      (Set TYPESAFE_LOGO_FINDER_UPDATE=1 to refresh files.)%b\n" "$C_DIM" "$C_RESET"
         else
+            if is_repo_root "$install_dir" && [ "${TYPESAFE_LOGO_FINDER_UPDATE:-0}" != "1" ] && [ "$installed_version" != "$TARGET_VERSION" ]; then
+                step "1/3" "Upgrading installation (${installed_version:-old} -> ${TARGET_VERSION})..."
+            fi
             install_repo_bundle "$install_dir"
             repo_root="$(cd "$install_dir" && pwd)"
         fi
