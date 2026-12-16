@@ -30,6 +30,8 @@ SUBDIVIDE_MAX_TILES = 12
 SUBDIVIDE_MAX_LOCATE = 12
 SUBDIVIDE_MAX_LOCATE_ALL = 48
 MAX_BATCH_CATEGORIES = 12
+MAX_REFERENCE_IMAGES = 6
+_EMPTY_REF_ASSETS = ({}, {}, False)
 IOR_MIN_SCORE = 0.35
 IOR_PROBE_ONE_MIN_SCORE = 0.45
 IOR_MAX_PER_TILE = 8
@@ -77,6 +79,122 @@ _ID_CHOICE_CRITERIA_REV = {
     opt: _ID_CHOICE_CRITERIA_FWD[opt]
     for opt in ("exact_match", "similar_decoy", "wrong_object")
 }
+
+
+def _extract_valid_reference_arrays(reference_images):
+    """Return up to MAX_REFERENCE_IMAGES non-empty BGR uint8 arrays."""
+    if reference_images is None:
+        return []
+    candidates = (
+        [reference_images]
+        if isinstance(reference_images, np.ndarray)
+        else list(reference_images)
+    )
+    valid = []
+    for item in candidates:
+        if not isinstance(item, np.ndarray) or item.size == 0 or item.ndim < 2:
+            continue
+        if item.shape[0] <= 0 or item.shape[1] <= 0:
+            continue
+        arr = item
+        if arr.dtype != np.uint8:
+            arr = np.clip(arr, 0, 255).astype(np.uint8)
+        if arr.ndim == 2:
+            arr = cv.cvtColor(arr, cv.COLOR_GRAY2BGR)
+        elif arr.ndim == 3 and arr.shape[2] == 3:
+            pass
+        elif arr.ndim == 3 and arr.shape[2] == 4:
+            arr = cv.cvtColor(arr, cv.COLOR_BGRA2BGR)
+        elif arr.ndim == 3 and arr.shape[2] == 1:
+            arr = cv.cvtColor(arr, cv.COLOR_GRAY2BGR)
+        else:
+            continue
+        valid.append(arr)
+        if len(valid) >= MAX_REFERENCE_IMAGES:
+            break
+    return valid
+
+
+def _prepare_reference_assets(reference_images):
+    """Encode up to 6 non-empty reference images once via frame(ref, 280).
+
+    Returns (ref_state_fields, ref_images_dict, has_refs):
+      - 0 refs: ({}, {}, False)
+      - 1 ref:  ({"reference_image": "img-ref-0"}, {"img-ref-0": Image}, True)
+      - >1 refs: ({"reference_images": ["img-ref-0", ...]}, {"img-ref-0": Image, ...}, True)
+    """
+    valid = _extract_valid_reference_arrays(reference_images)
+    if not valid:
+        return {}, {}, False
+    ref_images = {}
+    tags = []
+    for i, ref in enumerate(valid):
+        tag = f"img-ref-{i}"
+        encoded, _ = frame(ref, 280)
+        ref_images[tag] = encoded
+        tags.append(tag)
+    if len(tags) == 1:
+        return {"reference_image": tags[0]}, ref_images, True
+    return {"reference_images": tags}, ref_images, True
+
+
+def _resolve_ref_assets(ref_assets=None, reference_images=None):
+    """Use pre-encoded ref_assets when provided, otherwise encode reference_images once."""
+    if ref_assets is not None:
+        return ref_assets
+    if reference_images is not None:
+        return _prepare_reference_assets(reference_images)
+    return _EMPTY_REF_ASSETS
+
+
+def _ref_state_key(ref_state):
+    if "reference_images" in ref_state:
+        return "reference_images"
+    if "reference_image" in ref_state:
+        return "reference_image"
+    return None
+
+
+def _default_ref_query(ref_state):
+    if "reference_images" in ref_state:
+        return "the subject shown in reference_images"
+    return "the subject shown in reference_image"
+
+
+def _ref_guidance(ref_key):
+    if ref_key == "reference_images":
+        return (
+            "Match using BOTH the text description in `target` and the visual examples in "
+            "`reference_images` (allow scale, pose, lighting, or background variation "
+            "while preserving exact identity)."
+        )
+    return (
+        "Match using BOTH the text description in `target` and the visual example in "
+        "`reference_image` (allow scale, pose, lighting, or background variation "
+        "while preserving exact identity)."
+    )
+
+
+def _id_choice_criteria_for_ref(ref_key):
+    fwd = {
+        "wrong_object": (
+            f"Completely wrong category of person, creature, symbol, or object compared "
+            f"to `target` and `{ref_key}`, background clutter, an unrelated prop or "
+            f"accessory, or a tiny unidentifiable fragment."
+        ),
+        "similar_decoy": (
+            f"A lookalike decoy that contradicts `target` or differs in identity, key "
+            f"shape, or distinguishing visual features from `{ref_key}`, or a "
+            f"disembodied limb/scrap without a recognizable subject."
+        ),
+        "exact_match": (
+            f"Recognizable centered subject faithfully matching BOTH `target` and the "
+            f"visual identity shown in `{ref_key}` (scale, pose, lighting, background "
+            f"variation, small scale, minor blur, or partial foreground occlusion is fine)."
+        ),
+    }
+    rev = {opt: fwd[opt] for opt in ("exact_match", "similar_decoy", "wrong_object")}
+    return fwd, rev
 
 
 _CLAUSE_PREFIXES = (
@@ -438,9 +556,20 @@ def _make_emitter(on_event):
 
 
 def _screen_query_tiles(
-    client, board, query, tiles, *, emit=None, masked=False, wave=0
+    client,
+    board,
+    query,
+    tiles,
+    *,
+    emit=None,
+    masked=False,
+    wave=0,
+    ref_assets=None,
+    reference_images=None,
 ):
     """Score overlapping tiles in parallel batches of <= SCREEN_CHUNK_SIZE."""
+    ref_state, ref_images, has_refs = _resolve_ref_assets(ref_assets, reference_images)
+    ref_key = _ref_state_key(ref_state) if has_refs else None
     chunks = [
         tiles[i : i + SCREEN_CHUNK_SIZE]
         for i in range(0, len(tiles), SCREEN_CHUNK_SIZE)
@@ -448,7 +577,32 @@ def _screen_query_tiles(
     total = len(tiles)
     progress = {"done": 0}
     progress_lock = threading.Lock()
-    if masked:
+    if has_refs:
+        guide = _ref_guidance(ref_key)
+        if masked:
+            q_text = (
+                f"Ignoring any solid gray masked-out boxes, is ANY OTHER unmasked instance "
+                f"matching `target` and `{ref_key}` visible anywhere inside `tile`? "
+                f"{guide} Answer yes even if the subject is small or partially occluded."
+            )
+            c_true = (
+                f"At least one unmasked visual match for `target` and `{ref_key}` "
+                f"still appears inside `tile`."
+            )
+            c_false = (
+                "Only unrelated people, objects, background, or already-masked solid gray "
+                "boxes appear in `tile`."
+            )
+        else:
+            q_text = (
+                f"Is a subject matching `target` and `{ref_key}` visible anywhere inside "
+                f"`tile`? {guide} Answer yes even if the subject is small or partially occluded."
+            )
+            c_true = (
+                f"A plausible visual match for `target` and `{ref_key}` appears inside `tile`."
+            )
+            c_false = "Only unrelated people, objects, symbols, or background appear in `tile`."
+    elif masked:
         q_text = (
             "Ignoring any solid gray masked-out boxes, is ANY OTHER unmasked instance "
             "of `target` visible anywhere inside `tile`? "
@@ -470,7 +624,7 @@ def _screen_query_tiles(
         c_false = "Only unrelated people, objects, symbols, or background appear in `tile`."
 
     def run_chunk(chunk):
-        questions, images = {}, {}
+        questions, images = {}, dict(ref_images)
         for i, region in enumerate(chunk):
             tag = f"img-region-{i}"
             # Keep 2K-5K tiles at 1:1 native detail (capped at 1024 px) so tiny targets stay sharp.
@@ -481,7 +635,8 @@ def _screen_query_tiles(
                 "instructions": {"question": q_text, "tile": tag},
                 "criteria": {"true": c_true, "false": c_false},
             }
-        ans = client.ask({"target": query}, questions, images)["answers"]
+        state = {"target": query, **ref_state} if has_refs else {"target": query}
+        ans = client.ask(state, questions, images)["answers"]
         results = []
         for i, region in enumerate(chunk):
             score = ans[str(i)]["noul"]
@@ -516,8 +671,10 @@ def frontier_query(
     max_hot_tiles=MAX_TILES,
     min_screen_score=MIN_SCREEN_SCORE,
     emit=None,
+    ref_assets=None,
+    reference_images=None,
 ):
-    """Prune or screen a coarse overlapping pyramid for reference-free search.
+    """Prune or screen a coarse overlapping pyramid for reference-free or multimodal search.
 
     Standard boards (<= 1920x1080) tile directly into <= MAX_TILES (12) tiles.
     Large 2K-5K boards (e.g. 2560x1595, 3840x2160 spreads) screen all overlapping
@@ -525,6 +682,7 @@ def frontier_query(
     fit <= 36) in one parallel batched wave so tiny 30-60 px subjects stay sharp.
     Boards larger than 5K prune coarse 2x2 quadrants at 1024 px first.
     """
+    resolved_refs = _resolve_ref_assets(ref_assets, reference_images)
     h, w = board.shape[:2]
     beam = [((0, 0, w, h), 1.0)]
     levels = []
@@ -537,7 +695,9 @@ def frontier_query(
         for side in (520, 672, 840, 960):
             tiles = [b for region, _ in beam for b in split(region, side)]
             if len(tiles) <= MAX_SCREEN_TILES:
-                scored = _screen_query_tiles(client, board, query, tiles, emit=emit)
+                scored = _screen_query_tiles(
+                    client, board, query, tiles, emit=emit, ref_assets=resolved_refs
+                )
                 levels.append(
                     [{"box_xywh": list(b), "score": s} for b, s in scored]
                 )
@@ -552,7 +712,12 @@ def frontier_query(
                 for top, height in spans(b, 2 if b > 960 else 1):
                     nodes.append(((x + left, y + top, width, height), prior))
         scored_nodes = _screen_query_tiles(
-            client, board, query, [b for b, _ in nodes], emit=emit
+            client,
+            board,
+            query,
+            [b for b, _ in nodes],
+            emit=emit,
+            ref_assets=resolved_refs,
         )
         beam = [
             (b, prior * max(0.001, s))
@@ -598,8 +763,12 @@ def locate_query(
     detect_multi=False,
     mask_boxes=None,
     masked_hint=False,
+    ref_assets=None,
+    reference_images=None,
 ):
     """Score one overlapping tile for presence (Noul), location (Box), and optional multiplicity."""
+    ref_state, ref_images, has_refs = _resolve_ref_assets(ref_assets, reference_images)
+    ref_key = _ref_state_key(ref_state) if has_refs else None
     pixels = cut(board, region)
     if mask_boxes:
         pixels = pixels.copy()
@@ -618,64 +787,147 @@ def locate_query(
         jpeg=True,
     )
     is_masked = bool(mask_boxes) or masked_hint
-    if is_masked:
-        questions = {
-            "locate": {
-                "type": "box",
-                "instructions": (
-                    "Tightly bound another unmasked instance of `target` inside `tile`, "
-                    "ignoring any solid gray masked-out rectangles."
-                ),
-            },
-            "present": {
-                "type": "noul",
-                "instructions": (
-                    "Is another unmasked instance of `target` clearly visible anywhere inside `tile` "
-                    "(ignoring solid gray masked-out rectangles)?"
-                ),
-                "criteria": {
-                    "true": "Another distinct unmasked visual match for `target` appears inside `tile`.",
-                    "false": (
-                        "Only unrelated people, objects, background, or already-masked gray rectangles "
-                        "appear in `tile`."
+    if has_refs:
+        guide = _ref_guidance(ref_key)
+        if is_masked:
+            questions = {
+                "locate": {
+                    "type": "box",
+                    "instructions": (
+                        f"Tightly bound another unmasked instance matching `target` and "
+                        f"`{ref_key}` inside `tile`, ignoring any solid gray masked-out "
+                        f"rectangles. {guide}"
                     ),
                 },
-            },
-        }
-    else:
-        questions = {
-            "locate": {
-                "type": "box",
-                "instructions": "Tightly bound `target` inside `tile`.",
-            },
-            "present": {
-                "type": "noul",
-                "instructions": "Is `target` clearly visible anywhere inside `tile`?",
-                "criteria": {
-                    "true": "A clear visual match for `target` appears inside `tile`.",
-                    "false": "Only unrelated people, objects, symbols, or background appear in `tile`.",
+                "present": {
+                    "type": "noul",
+                    "instructions": (
+                        f"Is another unmasked instance matching `target` and `{ref_key}` "
+                        f"clearly visible anywhere inside `tile` (ignoring solid gray "
+                        f"masked-out rectangles)? {guide}"
+                    ),
+                    "criteria": {
+                        "true": (
+                            f"Another distinct unmasked visual match for `target` and "
+                            f"`{ref_key}` appears inside `tile`."
+                        ),
+                        "false": (
+                            "Only unrelated people, objects, background, or already-masked gray rectangles "
+                            "appear in `tile`."
+                        ),
+                    },
                 },
-            },
-        }
-    if detect_multi:
-        questions["multi"] = {
-            "type": "choice",
-            "instructions": (
-                "How many distinct unmasked instances of `target` are visible in `tile`?"
-                if is_masked
-                else "How many distinct instances of `target` are visible in `tile`?"
-            ),
-            "criteria": {
-                "none": "No clear unmasked instance of `target` is visible in `tile`.",
-                "one": "Exactly one distinct unmasked instance of `target` is visible in `tile`.",
-                "several": "Two or more separate distinct unmasked instances of `target` are visible in `tile`.",
-            },
-        }
-    ans = client.ask(
-        {"target": query, "tile": "img-tile"},
-        questions,
-        {"img-tile": image},
-    )["answers"]
+            }
+        else:
+            questions = {
+                "locate": {
+                    "type": "box",
+                    "instructions": (
+                        f"Tightly bound the subject matching `target` and `{ref_key}` "
+                        f"inside `tile`. {guide}"
+                    ),
+                },
+                "present": {
+                    "type": "noul",
+                    "instructions": (
+                        f"Is a subject matching `target` and `{ref_key}` clearly visible "
+                        f"anywhere inside `tile`? {guide}"
+                    ),
+                    "criteria": {
+                        "true": (
+                            f"A clear visual match for `target` and `{ref_key}` appears "
+                            f"inside `tile`."
+                        ),
+                        "false": "Only unrelated people, objects, symbols, or background appear in `tile`.",
+                    },
+                },
+            }
+        if detect_multi:
+            questions["multi"] = {
+                "type": "choice",
+                "instructions": (
+                    f"How many distinct unmasked instances matching `target` and `{ref_key}` "
+                    f"are visible in `tile`? {guide}"
+                    if is_masked
+                    else f"How many distinct instances matching `target` and `{ref_key}` "
+                    f"are visible in `tile`? {guide}"
+                ),
+                "criteria": {
+                    "none": (
+                        f"No clear unmasked instance matching `target` and `{ref_key}` "
+                        f"is visible in `tile`."
+                    ),
+                    "one": (
+                        f"Exactly one distinct unmasked instance matching `target` and "
+                        f"`{ref_key}` is visible in `tile`."
+                    ),
+                    "several": (
+                        f"Two or more separate distinct unmasked instances matching "
+                        f"`target` and `{ref_key}` are visible in `tile`."
+                    ),
+                },
+            }
+    else:
+        if is_masked:
+            questions = {
+                "locate": {
+                    "type": "box",
+                    "instructions": (
+                        "Tightly bound another unmasked instance of `target` inside `tile`, "
+                        "ignoring any solid gray masked-out rectangles."
+                    ),
+                },
+                "present": {
+                    "type": "noul",
+                    "instructions": (
+                        "Is another unmasked instance of `target` clearly visible anywhere inside `tile` "
+                        "(ignoring solid gray masked-out rectangles)?"
+                    ),
+                    "criteria": {
+                        "true": "Another distinct unmasked visual match for `target` appears inside `tile`.",
+                        "false": (
+                            "Only unrelated people, objects, background, or already-masked gray rectangles "
+                            "appear in `tile`."
+                        ),
+                    },
+                },
+            }
+        else:
+            questions = {
+                "locate": {
+                    "type": "box",
+                    "instructions": "Tightly bound `target` inside `tile`.",
+                },
+                "present": {
+                    "type": "noul",
+                    "instructions": "Is `target` clearly visible anywhere inside `tile`?",
+                    "criteria": {
+                        "true": "A clear visual match for `target` appears inside `tile`.",
+                        "false": "Only unrelated people, objects, symbols, or background appear in `tile`.",
+                    },
+                },
+            }
+        if detect_multi:
+            questions["multi"] = {
+                "type": "choice",
+                "instructions": (
+                    "How many distinct unmasked instances of `target` are visible in `tile`?"
+                    if is_masked
+                    else "How many distinct instances of `target` are visible in `tile`?"
+                ),
+                "criteria": {
+                    "none": "No clear unmasked instance of `target` is visible in `tile`.",
+                    "one": "Exactly one distinct unmasked instance of `target` is visible in `tile`.",
+                    "several": "Two or more separate distinct unmasked instances of `target` are visible in `tile`.",
+                },
+            }
+    state = (
+        {"target": query, **ref_state, "tile": "img-tile"}
+        if has_refs
+        else {"target": query, "tile": "img-tile"}
+    )
+    images = {**ref_images, "img-tile": image} if has_refs else {"img-tile": image}
+    ans = client.ask(state, questions, images)["answers"]
     prop = unmap(ans["locate"]["box"], trans, region)
     out = {
         "box_xywh": list(region),
@@ -699,8 +951,11 @@ def _locate_tile_with_ior(
     max_per_tile=IOR_MAX_PER_TILE,
     masked_hint=False,
     emit=None,
+    ref_assets=None,
+    reference_images=None,
 ):
     """Locate target(s) in one tile, optionally running neutral-gray masked IOR."""
+    resolved_refs = _resolve_ref_assets(ref_assets, reference_images)
     first = locate_query(
         client,
         board,
@@ -708,6 +963,7 @@ def _locate_tile_with_ior(
         region,
         detect_multi=find_all,
         masked_hint=masked_hint,
+        ref_assets=resolved_refs,
     )
     if emit is not None:
         emit(
@@ -744,6 +1000,7 @@ def _locate_tile_with_ior(
             detect_multi=True,
             mask_boxes=masked_boxes,
             masked_hint=True,
+            ref_assets=resolved_refs,
         )
         nxt["ior_round"] = round_idx
         if emit is not None:
@@ -791,10 +1048,14 @@ def refine_query(
     single_instance=False,
     sibling_boxes=None,
     emit=None,
+    ref_assets=None,
+    reference_images=None,
 ):
     """Wave 2: zoom into padded windows around top-K coarse boxes in <= 6-item requests."""
     if not candidates:
         return []
+    ref_state, ref_images, has_refs = _resolve_ref_assets(ref_assets, reference_images)
+    ref_key = _ref_state_key(ref_state) if has_refs else None
     all_peer_boxes = [tuple(box) for box, _ in candidates]
     if sibling_boxes:
         all_peer_boxes.extend(tuple(b) for b in sibling_boxes)
@@ -806,7 +1067,7 @@ def refine_query(
     zoom_scale = 1.85 if single_instance else 3.0
 
     def run_chunk(chunk):
-        questions, images, entries = {}, {}, []
+        questions, images, entries = {}, dict(ref_images), []
         for local_i, (global_i, (box, support)) in enumerate(chunk):
             if single_instance:
                 bw, bh = box[2], box[3]
@@ -833,7 +1094,44 @@ def refine_query(
                 pixels = _mask_siblings(pixels, region, box, siblings)
             tag = f"img-zoom-{local_i}"
             images[tag], trans = frame(pixels, 560, jpeg=True)
-            if single_instance:
+            if has_refs:
+                guide = _ref_guidance(ref_key)
+                if single_instance:
+                    q_text = (
+                        f"Is a recognizable instance matching `target` and `{ref_key}` "
+                        f"clearly visible near the center of `crop`? {guide}"
+                    )
+                    c_true = (
+                        f"A recognizable instance matching `target` and `{ref_key}` "
+                        f"is clearly visible in `crop`."
+                    )
+                    c_false = (
+                        f"No instance matching `target` and `{ref_key}` appears in `crop` "
+                        f"(only unrelated objects, solid gray masked boxes, or weak lookalikes)."
+                    )
+                    b_task = (
+                        f"Tightly bound the COMPLETE single centered subject matching `target` "
+                        f"and `{ref_key}` inside `crop` (including full visible extent, "
+                        f"ignoring any solid gray masked-out boxes). {guide}"
+                    )
+                else:
+                    q_text = (
+                        f"Is a subject matching `target` and `{ref_key}` clearly visible "
+                        f"inside `crop`? {guide}"
+                    )
+                    c_true = (
+                        f"The requested subject matching `target` and `{ref_key}` "
+                        f"is clearly visible inside `crop`."
+                    )
+                    c_false = (
+                        f"No subject matching `target` and `{ref_key}` appears in `crop`, "
+                        f"or only a weak lookalike appears."
+                    )
+                    b_task = (
+                        f"Tightly bound ONLY the exact subject matching `target` and `{ref_key}` "
+                        f"inside `crop`, excluding adjacent bystanders and background. {guide}"
+                    )
+            elif single_instance:
                 q_text = "Is a recognizable instance of `target` clearly visible near the center of `crop`?"
                 c_true = "A recognizable instance of `target` is clearly visible in `crop`."
                 c_false = (
@@ -869,7 +1167,8 @@ def refine_query(
                     },
                 )
             )
-        ans = client.ask({"target": query}, questions, images)["answers"]
+        state = {"target": query, **ref_state} if has_refs else {"target": query}
+        ans = client.ask(state, questions, images)["answers"]
         refined = []
         for local_i, (global_i, entry) in enumerate(entries):
             trans = entry.pop("transform")
@@ -982,10 +1281,21 @@ def verify_query(
     sibling_boxes=None,
     emit=None,
     index_offset=0,
+    ref_assets=None,
+    reference_images=None,
 ):
     """Wave 3: 4-primitive verification (causal Noul + balanced Choice + 0..3 Score + tight Box)."""
     if not candidates:
         return []
+    ref_state, ref_images, has_refs = _resolve_ref_assets(ref_assets, reference_images)
+    ref_key = _ref_state_key(ref_state) if has_refs else None
+    if has_refs:
+        choice_criteria_fwd, choice_criteria_rev = _id_choice_criteria_for_ref(ref_key)
+    else:
+        choice_criteria_fwd, choice_criteria_rev = (
+            _ID_CHOICE_CRITERIA_FWD,
+            _ID_CHOICE_CRITERIA_REV,
+        )
     all_peer_boxes = [tuple(box) for box, _ in candidates]
     if sibling_boxes:
         all_peer_boxes.extend(tuple(b) for b in sibling_boxes)
@@ -997,7 +1307,7 @@ def verify_query(
     zoom_scale = 1.38 if center_focus else 2.0
 
     def run_chunk(chunk):
-        questions, images, checks = {}, {}, []
+        questions, images, checks = {}, dict(ref_images), []
         for local_i, (global_i, (box, support)) in enumerate(chunk):
             bw_box, bh_box = box[2], box[3]
             max_dim = max(1, max(bw_box, bh_box))
@@ -1047,8 +1357,37 @@ def verify_query(
             cx_rel = (left + w * 0.5) / max(1, region[2])
             cy_rel = (top + h * 0.5) / max(1, region[3])
             use_center_prompt = center_focus and (0.28 <= cx_rel <= 0.72) and (0.28 <= cy_rel <= 0.72)
+            guide = _ref_guidance(ref_key) if has_refs else ""
             for kind, tag in (("show", name), ("hide", control)):
-                if use_center_prompt:
+                if has_refs:
+                    if use_center_prompt:
+                        q_text = (
+                            f"Is an instance matching `target` and `{ref_key}` clearly "
+                            f"visible at the center of `closeup`? {guide}"
+                        )
+                        crit_true = (
+                            f"A clear instance matching `target` and `{ref_key}` is "
+                            f"visible right at the center of `closeup`."
+                        )
+                        crit_false = (
+                            f"The center of `closeup` is erased, masked out with gray, or "
+                            f"does not contain an instance matching `target` and `{ref_key}` "
+                            f"(ignore other copies near the borders)."
+                        )
+                    else:
+                        q_text = (
+                            f"Is a subject matching `target` and `{ref_key}` clearly "
+                            f"visible in `closeup`? {guide}"
+                        )
+                        crit_true = (
+                            f"A subject matching `target` and `{ref_key}` is clearly "
+                            f"visible and recognizable in `closeup`."
+                        )
+                        crit_false = (
+                            f"No subject matching `target` and `{ref_key}` is visible in "
+                            f"`closeup` (missing, erased, masked out, or unrelated)."
+                        )
+                elif use_center_prompt:
                     q_text = (
                         "Is an instance of `target` clearly visible at the center of `closeup`?"
                     )
@@ -1072,116 +1411,206 @@ def verify_query(
                     "instructions": {"question": q_text, "closeup": tag},
                     "criteria": {"true": crit_true, "false": crit_false},
                 }
+            if has_refs:
+                box_task = (
+                    f"Tightly bound the central instance matching `target` and `{ref_key}` "
+                    f"inside `closeup`. {guide}"
+                    if use_center_prompt
+                    else f"Tightly bound the subject matching `target` and `{ref_key}` "
+                    f"inside `closeup`. {guide}"
+                )
+            else:
+                box_task = (
+                    "Tightly bound the central instance of `target` inside `closeup`."
+                    if use_center_prompt
+                    else "Tightly bound `target` inside `closeup`."
+                )
             questions[f"box{local_i}"] = {
                 "type": "box",
-                "instructions": {
-                    "task": (
-                        "Tightly bound the central instance of `target` inside `closeup`."
-                        if use_center_prompt
-                        else "Tightly bound `target` inside `closeup`."
-                    ),
-                    "closeup": name,
-                },
+                "instructions": {"task": box_task, "closeup": name},
             }
             # Order-bias-balanced contrastive Choice (AGENTS.md Rule #5): both forward and reverse
             # option orders share the same Wave-3 state call ($0 extra output tokens) and average P(exact_match).
-            id_choice_inst = {
-                "question": (
-                    "Inspect the primary subject matching `target` near the center of "
-                    "`specimen` (ignoring background clutter or foreground bystanders). "
-                    "Does it faithfully match the visual attributes requested in `target`?"
-                ),
-                "specimen": spec_tag,
-            }
+            if has_refs:
+                id_choice_inst = {
+                    "question": (
+                        f"Inspect the primary subject near the center of `specimen` "
+                        f"(ignoring background clutter or foreground bystanders). Does it "
+                        f"faithfully match BOTH `target` and the visual identity shown in "
+                        f"`{ref_key}`? {guide}"
+                    ),
+                    "specimen": spec_tag,
+                }
+            else:
+                id_choice_inst = {
+                    "question": (
+                        "Inspect the primary subject matching `target` near the center of "
+                        "`specimen` (ignoring background clutter or foreground bystanders). "
+                        "Does it faithfully match the visual attributes requested in `target`?"
+                    ),
+                    "specimen": spec_tag,
+                }
             questions[f"id_choice_fwd{local_i}"] = {
                 "type": "choice",
                 "instructions": id_choice_inst,
-                "criteria": _ID_CHOICE_CRITERIA_FWD,
+                "criteria": choice_criteria_fwd,
             }
             questions[f"id_choice_rev{local_i}"] = {
                 "type": "choice",
                 "instructions": id_choice_inst,
-                "criteria": _ID_CHOICE_CRITERIA_REV,
+                "criteria": choice_criteria_rev,
             }
             # 4-level independent Score rubric (0..3) on the isolated specimen crop.
-            questions[f"id_score{local_i}"] = {
-                "type": "score",
-                "instructions": {
-                    "question": (
-                        "Rate how strictly the single centered subject inside `specimen` "
-                        "matches every visual detail requested in `target`."
+            if has_refs:
+                id_score_q = (
+                    f"Rate how strictly the single centered subject inside `specimen` "
+                    f"matches BOTH `target` and the visual identity in `{ref_key}`. {guide}"
+                )
+                id_score_criteria = [
+                    (
+                        f"Wrong category, background surface, unrelated prop/accessory, or "
+                        f"tiny unidentifiable fragment unlike `target` and `{ref_key}`."
                     ),
-                    "specimen": spec_tag,
-                },
-                "criteria": [
+                    (
+                        f"Superficial lookalike decoy that contradicts `target` or has a "
+                        f"different identity, structure, or key visual features from `{ref_key}`."
+                    ),
+                    (
+                        f"Ambiguous or questionable match where visible unoccluded attributes "
+                        f"conflict with or fail to confirm `target` and `{ref_key}`."
+                    ),
+                    (
+                        f"Clear faithful match of a recognizable subject matching BOTH `target` "
+                        f"and the visual identity in `{ref_key}` (scale, pose, lighting, "
+                        f"background variation, small scale, or partial foreground occlusion is fine)."
+                    ),
+                ]
+            else:
+                id_score_q = (
+                    "Rate how strictly the single centered subject inside `specimen` "
+                    "matches every visual detail requested in `target`."
+                )
+                id_score_criteria = [
                     "Wrong category, background surface, inanimate prop/empty accessory when a living figure is requested, or tiny unidentifiable fragment.",
                     "Superficial decoy: solid clothing or military/uniform coat with only a waist belt, strap, trim, or buttons lacking repeating patterns; wrong pattern color pairing; or a disembodied limb/scrap (even if held by a differently dressed bystander).",
                     "Ambiguous or questionable match where visible unoccluded attributes conflict with or fail to confirm `target`.",
                     "Clear faithful match of a recognizable subject whose visible attire or body satisfies every requested detail of `target` (small scale or partial foreground occlusion is fine).",
-                ],
+                ]
+            questions[f"id_score{local_i}"] = {
+                "type": "score",
+                "instructions": {"question": id_score_q, "specimen": spec_tag},
+                "criteria": id_score_criteria,
             }
             # Atomic companion Nouls over the same tight specimen crop:
             # 1) id_subject: whole matching subject vs detached limb, empty hat, or bystander-overlap decoy
             # 2) id_literal: unoccluded named color/attribute fidelity
             # 3) id_pattern: genuine repeating pattern on a garment vs solid-coat/single-band decoy
-            questions[f"id_subject{local_i}"] = {
-                "type": "noul",
-                "instructions": {
-                    "question": (
-                        "Does the main centered entity in `specimen` form a whole "
-                        "recognizable member of `target`'s category wearing or having "
-                        "`target`'s features on its OWN body/garments (torso, sleeves, "
-                        "or trousers — NOT merely a disconnected arm/leg, NOT a lone "
-                        "empty hat/accessory without a visible figure inside, and NOT "
-                        "an unrelated solid-clothed bystander merely touching a neighbor)?"
-                    ),
-                    "specimen": tight_tag,
-                },
-                "criteria": {
-                    "true": (
-                        "A recognizable whole subject of `target`'s category directly "
-                        "wears or displays `target`'s features on its own body or worn "
-                        "garments (torso, sleeves, or trousers), or is a complete object."
-                    ),
-                    "false": (
-                        "Specimen shows only a detached disembodied arm or leg (even if "
-                        "gripped by someone), only an empty hat/prop without a whole person, "
-                        "an unrelated bystander whose own attire lacks the requested feature "
-                        "while touching a neighbor at the edge, or clutter."
-                    ),
-                },
-            }
-            questions[f"id_literal{local_i}"] = {
-                "type": "noul",
-                "instructions": {
-                    "question": (
-                        "Ignoring foreground props or partially occluded parts, does the "
-                        "centered subject genuinely satisfy `target`'s exact named colors "
-                        "and attributes? (If `target` names two colors for a repeating "
-                        "pattern, check ONLY the striped/patterned garment piece itself — "
-                        "unpatterned trousers, skirts, shoes, or hair in other colors are "
-                        "fine, as long as the patterned bands use ONLY `target`'s exact "
-                        "named hues without swapping one or mixing in a different "
-                        "unrequested middle stripe hue.)"
-                    ),
-                    "specimen": spec_tag,
-                },
-                "criteria": {
-                    "true": (
-                        "Every named color and visual attribute in `target` is faithfully "
-                        "present on the centered subject's own attire or body, and any "
-                        "repeating band pattern uses strictly the requested hues (plain "
-                        "secondary clothes/hair/pants are fine; `target` with no color "
-                        "names passes)."
-                    ),
-                    "false": (
-                        "A named hue or attribute in `target` is missing, swapped for "
-                        "another hue, or polluted inside the striped band pattern itself "
-                        "by an unmentioned third stripe color, or the subject is the "
-                        "wrong category."
-                    ),
-                },
-            }
+            if has_refs:
+                questions[f"id_subject{local_i}"] = {
+                    "type": "noul",
+                    "instructions": {
+                        "question": (
+                            f"Does the main centered entity in `specimen` form a whole "
+                            f"recognizable subject matching `target` and `{ref_key}` on its "
+                            f"own body/form (NOT merely a disconnected fragment/limb, NOT a "
+                            f"lone empty accessory without the subject, and NOT an unrelated "
+                            f"bystander)? {guide}"
+                        ),
+                        "specimen": tight_tag,
+                    },
+                    "criteria": {
+                        "true": (
+                            f"A recognizable whole subject matching `target` and `{ref_key}` "
+                            f"appears clearly as the main centered entity."
+                        ),
+                        "false": (
+                            "Specimen shows only a detached fragment/limb, an unrelated "
+                            "object or bystander, or clutter."
+                        ),
+                    },
+                }
+                questions[f"id_literal{local_i}"] = {
+                    "type": "noul",
+                    "instructions": {
+                        "question": (
+                            f"Ignoring foreground props, background, lighting, pose, or scale "
+                            f"differences, does the centered subject faithfully match the "
+                            f"distinguishing visual features in `{ref_key}` and every named "
+                            f"color or attribute in `target`?"
+                        ),
+                        "specimen": spec_tag,
+                    },
+                    "criteria": {
+                        "true": (
+                            f"The centered subject faithfully matches the visual identity in "
+                            f"`{ref_key}` and every named color or attribute in `target` "
+                            f"(scale, pose, lighting, or background differences are fine)."
+                        ),
+                        "false": (
+                            f"The centered subject contradicts `{ref_key}`'s identity or "
+                            f"misses/swaps a named color or visual attribute in `target`."
+                        ),
+                    },
+                }
+            else:
+                questions[f"id_subject{local_i}"] = {
+                    "type": "noul",
+                    "instructions": {
+                        "question": (
+                            "Does the main centered entity in `specimen` form a whole "
+                            "recognizable member of `target`'s category wearing or having "
+                            "`target`'s features on its OWN body/garments (torso, sleeves, "
+                            "or trousers — NOT merely a disconnected arm/leg, NOT a lone "
+                            "empty hat/accessory without a visible figure inside, and NOT "
+                            "an unrelated solid-clothed bystander merely touching a neighbor)?"
+                        ),
+                        "specimen": tight_tag,
+                    },
+                    "criteria": {
+                        "true": (
+                            "A recognizable whole subject of `target`'s category directly "
+                            "wears or displays `target`'s features on its own body or worn "
+                            "garments (torso, sleeves, or trousers), or is a complete object."
+                        ),
+                        "false": (
+                            "Specimen shows only a detached disembodied arm or leg (even if "
+                            "gripped by someone), only an empty hat/prop without a whole person, "
+                            "an unrelated bystander whose own attire lacks the requested feature "
+                            "while touching a neighbor at the edge, or clutter."
+                        ),
+                    },
+                }
+                questions[f"id_literal{local_i}"] = {
+                    "type": "noul",
+                    "instructions": {
+                        "question": (
+                            "Ignoring foreground props or partially occluded parts, does the "
+                            "centered subject genuinely satisfy `target`'s exact named colors "
+                            "and attributes? (If `target` names two colors for a repeating "
+                            "pattern, check ONLY the striped/patterned garment piece itself — "
+                            "unpatterned trousers, skirts, shoes, or hair in other colors are "
+                            "fine, as long as the patterned bands use ONLY `target`'s exact "
+                            "named hues without swapping one or mixing in a different "
+                            "unrequested middle stripe hue.)"
+                        ),
+                        "specimen": spec_tag,
+                    },
+                    "criteria": {
+                        "true": (
+                            "Every named color and visual attribute in `target` is faithfully "
+                            "present on the centered subject's own attire or body, and any "
+                            "repeating band pattern uses strictly the requested hues (plain "
+                            "secondary clothes/hair/pants are fine; `target` with no color "
+                            "names passes)."
+                        ),
+                        "false": (
+                            "A named hue or attribute in `target` is missing, swapped for "
+                            "another hue, or polluted inside the striped band pattern itself "
+                            "by an unmentioned third stripe color, or the subject is the "
+                            "wrong category."
+                        ),
+                    },
+                }
             questions[f"id_pattern{local_i}"] = {
                 "type": "noul",
                 "instructions": {
@@ -1214,17 +1643,23 @@ def verify_query(
                 },
             }
             # Tight silhouette Box on the zoomed specimen crop.
+            if has_refs:
+                tight_task = (
+                    f"Tightly bound the COMPLETE single centered subject matching `target` "
+                    f"and `{ref_key}` inside `specimen` (full visible subject without "
+                    f"slicing off parts or merging adjacent separate objects), excluding "
+                    f"neighboring clutter. {guide}"
+                )
+            else:
+                tight_task = (
+                    "Tightly bound the COMPLETE single centered subject matching `target` "
+                    "inside `specimen` (full visible figure including head/hat, torso, "
+                    "and limbs — do not slice off head, arms, or feet, and do not merge "
+                    "adjacent separate figures), excluding neighboring clutter."
+                )
             questions[f"tight_box{local_i}"] = {
                 "type": "box",
-                "instructions": {
-                    "task": (
-                        "Tightly bound the COMPLETE single centered subject matching `target` "
-                        "inside `specimen` (full visible figure including head/hat, torso, "
-                        "and limbs — do not slice off head, arms, or feet, and do not merge "
-                        "adjacent separate figures), excluding neighboring clutter."
-                    ),
-                    "specimen": tight_tag,
-                },
+                "instructions": {"task": tight_task, "specimen": tight_tag},
             }
             checks.append(
                 (
@@ -1239,7 +1674,8 @@ def verify_query(
                     },
                 )
             )
-        answers = client.ask({"target": query}, questions, images)["answers"]
+        state = {"target": query, **ref_state} if has_refs else {"target": query}
+        answers = client.ask(state, questions, images)["answers"]
         out_checks = []
         for local_i, (global_i, c) in enumerate(checks):
             trans = c.pop("transform")
@@ -1522,8 +1958,11 @@ def _subdivide_and_locate_tiles(
     find_all=False,
     masked_hint=False,
     emit=None,
+    ref_assets=None,
+    reference_images=None,
 ):
     """Run overlapping 2x2 micro-subdivision on weak or crowded hot tiles."""
+    resolved_refs = _resolve_ref_assets(ref_assets, reference_images)
     screen_scores = (
         {tuple(n["box_xywh"]): n["score"] for n in levels[-1]} if levels else {}
     )
@@ -1601,6 +2040,7 @@ def _subdivide_and_locate_tiles(
             sub_tiles,
             emit=emit,
             masked=masked_hint,
+            ref_assets=resolved_refs,
         )
         extra_levels.append([{"box_xywh": list(b), "score": s} for b, s in sub_scored])
         extra_waves += 1
@@ -1625,6 +2065,7 @@ def _subdivide_and_locate_tiles(
                         find_all=find_all,
                         masked_hint=masked_hint,
                         emit=emit,
+                        ref_assets=resolved_refs,
                     ),
                     sub_tiles,
                 )
@@ -1648,8 +2089,11 @@ def _run_refine_and_verify_wave(
     sibling_boxes=None,
     emit=None,
     check_index_offset=0,
+    ref_assets=None,
+    reference_images=None,
 ):
     """Run Wave 2 refinement + Wave 3 causal/identity verification + recenter retry."""
+    resolved_refs = _resolve_ref_assets(ref_assets, reference_images)
     cluster_iou = 0.35 if find_all else 0.3
     coarse_limit = min(96, max(max_matches, round(max_matches * 1.5))) if find_all else 4
     coarse_beam = list(cluster(hot_regions, iou_threshold=cluster_iou))[:coarse_limit]
@@ -1662,6 +2106,7 @@ def _run_refine_and_verify_wave(
             single_instance=find_all,
             sibling_boxes=sibling_boxes,
             emit=emit,
+            ref_assets=resolved_refs,
         )
         if coarse_beam
         else []
@@ -1707,6 +2152,7 @@ def _run_refine_and_verify_wave(
             sibling_boxes=sibling_boxes,
             emit=emit,
             index_offset=check_index_offset,
+            ref_assets=resolved_refs,
         )
         if verify_pool
         else []
@@ -1741,6 +2187,7 @@ def _run_refine_and_verify_wave(
                 sibling_boxes=peer_boxes,
                 emit=emit,
                 index_offset=check_index_offset + len(checks),
+                ref_assets=resolved_refs,
             )
             for c in again:
                 c["recentered"] = True
@@ -1763,8 +2210,12 @@ def _search_single_query(
     emit=None,
     emit_lifecycle=True,
     category_index=0,
+    ref_assets=None,
+    reference_images=None,
 ):
-    """Run reference-free search for one normalized query string."""
+    """Run reference-free or multimodal search for one normalized query string."""
+    resolved_refs = _resolve_ref_assets(ref_assets, reference_images)
+    _, ref_images, has_refs = resolved_refs
     emit = emit or (lambda _payload: None)
     h, w = board.shape[:2]
     if emit_lifecycle:
@@ -1783,6 +2234,8 @@ def _search_single_query(
         )
 
     def _finish(result):
+        if has_refs:
+            result["reference_count"] = len(ref_images)
         if find_all:
             matches = result.get("matches") or []
             cat_entry = {
@@ -1841,6 +2294,7 @@ def _search_single_query(
         max_hot_tiles=hot_tile_cap,
         min_screen_score=MIN_SCREEN_SCORE_ALL if find_all else MIN_SCREEN_SCORE,
         emit=emit,
+        ref_assets=resolved_refs,
     )
     if not tiles:
         peak_coarse = max(
@@ -1871,7 +2325,13 @@ def _search_single_query(
         nested = list(
             pool.map(
                 lambda region: _locate_tile_with_ior(
-                    client, board, query, region, find_all=find_all, emit=emit
+                    client,
+                    board,
+                    query,
+                    region,
+                    find_all=find_all,
+                    emit=emit,
+                    ref_assets=resolved_refs,
                 ),
                 tiles,
             )
@@ -1887,6 +2347,7 @@ def _search_single_query(
         levels,
         find_all=find_all,
         emit=emit,
+        ref_assets=resolved_refs,
     )
     regions.extend(extra_regions)
     levels.extend(extra_levels)
@@ -1928,6 +2389,7 @@ def _search_single_query(
         max_matches=max_matches,
         emit=emit,
         check_index_offset=0,
+        ref_assets=resolved_refs,
     )
     waves += pass1_waves
 
@@ -1967,6 +2429,7 @@ def _search_single_query(
                     emit=emit,
                     masked=True,
                     wave=waves,
+                    ref_assets=resolved_refs,
                 )
                 pass_lvl = [{"box_xywh": list(b), "score": s} for b, s in pass_scored]
                 levels.append(pass_lvl)
@@ -1993,6 +2456,7 @@ def _search_single_query(
                             find_all=True,
                             masked_hint=True,
                             emit=emit,
+                            ref_assets=resolved_refs,
                         ),
                         still_hot,
                     )
@@ -2009,6 +2473,7 @@ def _search_single_query(
                 find_all=True,
                 masked_hint=True,
                 emit=emit,
+                ref_assets=resolved_refs,
             )
             p_regions.extend(p_sub_regions)
             levels.extend(p_sub_levels)
@@ -2039,6 +2504,7 @@ def _search_single_query(
                 sibling_boxes=verified_boxes,
                 emit=emit,
                 check_index_offset=len(checks),
+                ref_assets=resolved_refs,
             )
             for ref in p_refs:
                 ref["global_pass"] = global_pass
@@ -2165,23 +2631,34 @@ def search_queries(
     *,
     max_matches=64,
     on_event=None,
+    reference_images=None,
 ):
     """Run concurrent multi-category --find --all search with per-category counts."""
     normalized = (
         parse_find_queries(queries)
         if isinstance(queries, str)
-        else parse_find_queries(",".join(queries))
+        else parse_find_queries(",".join(q for q in queries if isinstance(q, str)))
+        if queries is not None
+        else []
     )
+    ref_assets = _prepare_reference_assets(reference_images)
+    ref_state, ref_images, has_refs = ref_assets
     if not normalized:
-        raise ValueError("Provide at least one non-empty search category")
+        if has_refs:
+            normalized = [_default_ref_query(ref_state)]
+        else:
+            raise ValueError("Provide at least one non-empty search category")
     if len(normalized) == 1:
-        return search_query(
+        return _search_single_query(
             client,
             board,
             normalized[0],
             find_all=True,
             max_matches=max_matches,
-            on_event=on_event,
+            emit=_make_emitter(on_event),
+            emit_lifecycle=True,
+            category_index=0,
+            ref_assets=ref_assets,
         )
 
     emit = _make_emitter(on_event)
@@ -2223,6 +2700,7 @@ def search_queries(
             emit=cat_emit,
             emit_lifecycle=False,
             category_index=cat_idx,
+            ref_assets=ref_assets,
         )
         cat_matches = cat_res.get("matches") or []
         emit(
@@ -2326,6 +2804,8 @@ def search_queries(
         "refinements": all_refinements,
         "checks": all_checks,
     }
+    if has_refs:
+        result["reference_count"] = len(ref_images)
     emit(
         {
             "type": "complete",
@@ -2349,8 +2829,9 @@ def search_query(
     find_all=False,
     max_matches=64,
     on_event=None,
+    reference_images=None,
 ):
-    """Reference-free hierarchical beam search + zoom-refine + causal deletion verification."""
+    """Reference-free or multimodal hierarchical beam search + zoom-refine + causal verification."""
     parsed = parse_find_queries(query)
     if len(parsed) >= 2:
         return search_queries(
@@ -2359,8 +2840,18 @@ def search_query(
             parsed,
             max_matches=max_matches,
             on_event=on_event,
+            reference_images=reference_images,
         )
-    target = parsed[0] if parsed else query.strip()
+    ref_assets = _prepare_reference_assets(reference_images)
+    ref_state, _, has_refs = ref_assets
+    target = parsed[0] if parsed else (query.strip() if isinstance(query, str) else "")
+    if not target:
+        if has_refs:
+            target = _default_ref_query(ref_state)
+        else:
+            raise ValueError(
+                "Provide a non-empty search query or at least one reference image"
+            )
     return _search_single_query(
         client,
         board,
@@ -2370,4 +2861,5 @@ def search_query(
         emit=_make_emitter(on_event),
         emit_lifecycle=True,
         category_index=0,
+        ref_assets=ref_assets,
     )
