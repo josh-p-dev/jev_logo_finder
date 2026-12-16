@@ -191,42 +191,46 @@ def detect_renderer(
     env: dict[str, str] | None = None,
     probe_tty: bool = False,
 ) -> ResolvedRenderer:
-    """Resolve the crispest display mode cleanly — NEVER unreadable Braille in auto mode.
+    """Resolve the crispest display mode cleanly — NEVER unreadable Braille or tiny Sixel in auto mode.
 
     In `auto` mode:
-      - Kitty / Ghostty / WezTerm -> `kitty`
-      - Native Sixel terminal (foot/mlterm/sixel TERM, or confirmed DA1 `;4` probe) -> `sixel`
-      - Standard Windows Terminal / PowerShell / cmd / macOS Terminal -> `web`
-        (auto-opens 60 fps 1280x720 HD Browser Canvas + Real-Text ANSI Control Console!)
+      - Default universal HD path on all terminals (Windows Terminal, PowerShell,
+        macOS Terminal, Linux terminals, `uvx`): `web` (auto-opens the interactive
+        60 fps browser app with clickable controls, `[L] LIVE`, `[G]` match grid,
+        and audio, alongside a crisp real-text ANSI control console in the terminal).
+      - Opt-in terminal pixel graphics via `JEV_TERMINAL_GRAPHICS=1` (or explicit
+        `--renderer kitty` / `--renderer sixel`).
     """
     if requested in ("sixel", "kitty", "braille", "web", "console"):
         return requested
 
     e = env if env is not None else dict(os.environ)
-    term = e.get("TERM", "").lower()
-    term_prog = e.get("TERM_PROGRAM", "").lower()
+    if e.get("JEV_TERMINAL_GRAPHICS") == "1":
+        term = e.get("TERM", "").lower()
+        term_prog = e.get("TERM_PROGRAM", "").lower()
 
-    # 1. Kitty Graphics Protocol (Kitty, Ghostty, WezTerm)
-    if (
-        e.get("KITTY_WINDOW_ID")
-        or "kitty" in term
-        or "ghostty" in term
-        or term_prog in ("ghostty", "wezterm", "kitty")
-    ):
-        return "kitty"
+        # 1. Kitty Graphics Protocol (Kitty, Ghostty, WezTerm)
+        if (
+            e.get("KITTY_WINDOW_ID")
+            or "kitty" in term
+            or "ghostty" in term
+            or term_prog in ("ghostty", "wezterm", "kitty")
+        ):
+            return "kitty"
 
-    # 2. Native Sixel terminals (explicit TERM or live DA1 `;4` probe confirmation)
-    if (
-        "sixel" in term
-        or "mlterm" in term
-        or "foot" in term
-        or term_prog in ("mintty", "blackbox")
-    ):
-        return "sixel"
-    if probe_tty and probe_sixel_da1():
-        return "sixel"
+        # 2. Native Sixel terminals (never probe Windows Terminal — HiDPI Sixel tears over ConPTY)
+        if not e.get("WT_SESSION"):
+            if (
+                "sixel" in term
+                or "mlterm" in term
+                or "foot" in term
+                or term_prog in ("mintty", "blackbox")
+            ):
+                return "sixel"
+            if probe_tty and probe_sixel_da1():
+                return "sixel"
 
-    # 3. Default universal HD path: Auto Browser Canvas + Crisp Real-Text ANSI Control Console
+    # Default universal HD path: Interactive Browser App + Crisp Real-Text ANSI Control Console
     return "web"
 
 
@@ -554,7 +558,7 @@ class TerminalDisplay:
         renderer: RendererKind = "auto",
         *,
         stream=None,
-        sixel_colors: int = 22,
+        sixel_colors: int = 64,
         probe_tty: bool = True,
     ) -> None:
         self.resolved: ResolvedRenderer = detect_renderer(renderer, probe_tty=probe_tty)
@@ -617,8 +621,8 @@ class TerminalDisplay:
         if self.resolved == "sixel":
             return encode_sixel(
                 image,
-                max_width=min(384, geom.pixel_width),
-                max_height=min(216, geom.pixel_height),
+                max_width=min(960, geom.pixel_width),
+                max_height=min(540, geom.pixel_height),
                 colors=self.sixel_colors,
             )
         return encode_braille(

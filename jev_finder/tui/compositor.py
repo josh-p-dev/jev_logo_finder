@@ -730,7 +730,8 @@ class HDCompositor:
                     draw_cv_bracket_box(canvas, (tbx0, tby0, tbx1, tby1), color=PURE_WHITE, corner_len=11, thickness=2, rgb_split=True)
 
             d = ImageDraw.Draw(canvas)
-            d.rectangle(crop_box, outline=(*ELECTRIC_CYAN, 205), width=1)
+            if cw_p > 1 and ch_p > 1:
+                d.rectangle(crop_box, outline=(*ELECTRIC_CYAN, 205), width=1)
 
             box_txt = f"BOX {list(sel_box)}" if sel_box else "BOX null"
             draw_tracked_text(d, (lx0 + 14, crop_box[3] + 12), f"{box_txt}  ·  IoU 1.000", load_font("mono_bold", 12), fill=(*PURE_WHITE, 255), tracking=0.4)
