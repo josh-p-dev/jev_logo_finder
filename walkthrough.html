@@ -14,7 +14,7 @@
 <meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/toys_spread_web.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="60 FPS App Showcase — *typesafe logo finder">
-<meta name="twitter:description" content="Real 60 FPS 1280x720 showcase of launch.py --web with tactile WebAudio UI SFX and synced YouTube RiveR - Solo stream.">
+<meta name="twitter:description" content="Real 60 FPS 1280x720 showcase of launch.py --web with tactile WebAudio UI SFX and default-on looping RiveR - Solo soundtrack.">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 :root{
@@ -437,6 +437,7 @@ h1{
             id="showcase-video"
             class="theater-video"
             controls
+            loop
             playsinline
             preload="auto"
             poster="./toys_spread_web.jpg"
@@ -447,12 +448,12 @@ h1{
 
         <div class="audio-sync-bar">
           <div class="audio-copy">
-            <strong>Tactile WebAudio UI SFX + Optional Synced <code>RiveR - Solo</code> Soundtrack:</strong>
-            This public MP4 ships strictly with 100%-original synthesized UI foley (hover ticks, shutter snaps, whip-snap whooshes, radar pings, mask thud, lock chimes, veto glitch). Toggle the official YouTube stream below to play <em>RiveR - Solo</em> in lockstep.
+            <strong>Tactile WebAudio UI SFX + <code>RiveR - Solo</code> Soundtrack:</strong>
+            RiveR - Solo plays automatically with the showcase (<code>[M]</code> to mute) alongside 100%-original synthesized UI foley (hover ticks, shutter snaps, whip-snap whooshes, radar pings, mask thud, lock chimes, veto glitch). Both loop seamlessly.
           </div>
           <div class="audio-controls">
-            <button id="yt-toggle" class="yt-toggle-btn" type="button" aria-pressed="false">
-              ♪ Sync YouTube: RiveR - Solo [OFF]
+            <button id="yt-toggle" class="yt-toggle-btn" type="button" aria-pressed="true">
+              ♪ RiveR - Solo: ON [M]
             </button>
             <button id="sfx-mute-toggle" class="sfx-toggle-btn" type="button" aria-pressed="false">
               UI SFX: ON
@@ -460,11 +461,11 @@ h1{
           </div>
         </div>
 
-        <div id="yt-drawer" class="yt-drawer" aria-live="polite">
+        <div id="yt-drawer" class="yt-drawer open" aria-live="polite">
           <div id="yt-embed-box" class="yt-embed-box"></div>
           <div class="yt-meta">
             <strong>OFFICIAL STREAM · RiveR - Solo (YouTube ID: 72QAAOaYW2M)</strong><br>
-            <span id="yt-status-txt">Synced with video Play / Pause / Chapter Seek. Adjust YouTube volume directly inside the mini player if needed.</span>
+            <span id="yt-status-txt">Plays automatically with the showcase and loops seamlessly ([M] to mute). Adjust YouTube volume directly inside the mini player if needed.</span>
           </div>
         </div>
 
@@ -597,9 +598,11 @@ h1{
   const ytDrawer = document.getElementById("yt-drawer");
   const ytEmbedBox = document.getElementById("yt-embed-box");
 
-  let ytEnabled = false;
+  let ytEnabled = true;
+  let musicMuted = false;
   let ytReady = false;
   let ytFrame = null;
+  let userPaused = false;
   let pendingSeek = null;
   let blobSrcPromise = null;
 
@@ -632,25 +635,42 @@ h1{
   }
 
   function postYT(func, args = []) {
-    if (!ytEnabled || !ytReady || !ytFrame || !ytFrame.contentWindow) return;
+    if (!ytFrame || !ytFrame.contentWindow) return;
     try {
       ytFrame.contentWindow.postMessage(JSON.stringify({ event: "command", func, args }), "*");
     } catch (_) {}
+  }
+
+  function startMusicIfActive() {
+    if (musicMuted || !ytEnabled) return;
+    mountYouTube(0);
+    postYT("setLoop", [true]);
+    postYT("unMute");
+    postYT("playVideo");
   }
 
   window.addEventListener("message", (ev) => {
     if (!ytFrame || ev.source !== ytFrame.contentWindow) return;
     try {
       const msg = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
-      if (msg && (msg.event === "onReady" || msg.event === "initialDelivery" || msg.event === "infoDelivery")) {
+      if (!msg) return;
+      if (msg.event === "onReady" || msg.event === "initialDelivery" || msg.event === "infoDelivery") {
         if (!ytReady) {
           ytReady = true;
-          if (ytEnabled) {
-            postYT("seekTo", [video.currentTime || 0, true]);
+          postYT("setLoop", [true]);
+          if (!video.paused && !musicMuted && ytEnabled) {
             postYT("unMute");
-            if (!video.paused) postYT("playVideo");
+            postYT("playVideo");
           }
         }
+      }
+      const ytEnded =
+        (msg.event === "onStateChange" && msg.info === 0) ||
+        (msg.event === "infoDelivery" && msg.info && msg.info.playerState === 0);
+      if (ytEnded && !musicMuted && ytEnabled && !userPaused) {
+        postYT("setLoop", [true]);
+        postYT("seekTo", [0, true]);
+        postYT("playVideo");
       }
     } catch (_) {}
   });
@@ -662,11 +682,16 @@ h1{
     f.title = "RiveR - Solo (Official YouTube Stream)";
     f.allow = "autoplay; encrypted-media";
     const start = Math.floor(Math.max(0, seekSec || 0));
-    const auto = video.paused ? 0 : 1;
-    f.src = `https://www.youtube.com/embed/${YT_ID}?enablejsapi=1&playsinline=1&controls=1&rel=0&autoplay=${auto}&start=${start}`;
+    const auto = !video.paused && !musicMuted && ytEnabled ? 1 : 0;
+    f.src = `https://www.youtube.com/embed/${YT_ID}?enablejsapi=1&playsinline=1&controls=1&rel=0&loop=1&playlist=${YT_ID}&autoplay=${auto}&start=${start}`;
     f.addEventListener("load", () => {
       try {
         f.contentWindow.postMessage(JSON.stringify({ event: "listening", id: 1 }), "*");
+        postYT("setLoop", [true]);
+        if (!video.paused && !musicMuted && ytEnabled) {
+          postYT("unMute");
+          postYT("playVideo");
+        }
       } catch (_) {}
     });
     ytEmbedBox.appendChild(f);
@@ -705,21 +730,40 @@ h1{
     syncChapterHighlight(t);
     const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 21.2;
     timeReadout.textContent = `${fmtTime(t)} / ${fmtTime(dur)}`;
+    startMusicIfActive();
+  }
+
+  function toggleMusic() {
+    musicMuted = !musicMuted;
+    ytEnabled = !musicMuted;
+    ytToggle.setAttribute("aria-pressed", String(ytEnabled));
+    ytToggle.textContent = ytEnabled
+      ? "♪ RiveR - Solo: ON [M]"
+      : "♪ RiveR - Solo: MUTED [M]";
     if (ytEnabled) {
-      postYT("seekTo", [t, true]);
+      ytDrawer.classList.add("open");
+      mountYouTube(0);
+      postYT("setLoop", [true]);
+      postYT("unMute");
       if (!video.paused) postYT("playVideo");
+    } else {
+      postYT("mute");
+      postYT("pauseVideo");
     }
   }
 
   for (const btn of chapBtns) {
     btn.addEventListener("click", () => {
+      userPaused = false;
       const target = Math.max(0, parseFloat(btn.dataset.seek || "0"));
       seekTo(target);
       const p = video.play();
       if (p && typeof p.catch === "function") p.catch(() => {});
+      startMusicIfActive();
     });
   }
 
+  video.loop = true;
   video.addEventListener("loadedmetadata", () => {
     if (pendingSeek !== null) {
       video.currentTime = pendingSeek;
@@ -731,39 +775,28 @@ h1{
   });
   video.addEventListener("timeupdate", updateReadout);
   video.addEventListener("play", () => {
-    if (ytEnabled) {
-      postYT("seekTo", [video.currentTime || 0, true]);
-      postYT("unMute");
-      postYT("playVideo");
-    }
+    userPaused = false;
+    startMusicIfActive();
   });
   video.addEventListener("pause", () => {
-    if (ytEnabled) postYT("pauseVideo");
+    if (!video.ended) {
+      userPaused = true;
+      postYT("pauseVideo");
+    }
   });
   video.addEventListener("seeked", () => {
     updateReadout();
-    if (ytEnabled) postYT("seekTo", [video.currentTime || 0, true]);
-  });
-  video.addEventListener("ended", () => {
-    if (ytEnabled) postYT("pauseVideo");
   });
 
-  ytToggle.addEventListener("click", () => {
-    ytEnabled = !ytEnabled;
-    ytToggle.setAttribute("aria-pressed", String(ytEnabled));
-    ytToggle.textContent = ytEnabled
-      ? "♪ Sync YouTube: RiveR - Solo [ON]"
-      : "♪ Sync YouTube: RiveR - Solo [OFF]";
-    ytDrawer.classList.toggle("open", ytEnabled);
-    if (ytEnabled) {
-      mountYouTube(video.currentTime || 0);
-      if (ytReady) {
-        postYT("seekTo", [video.currentTime || 0, true]);
-        postYT("unMute");
-        if (!video.paused) postYT("playVideo");
-      }
-    } else {
-      postYT("pauseVideo");
+  ytToggle.addEventListener("click", toggleMusic);
+
+  window.addEventListener("keydown", (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (ev.key === "m" || ev.key === "M") {
+      ev.preventDefault();
+      toggleMusic();
     }
   });
 
@@ -773,6 +806,7 @@ h1{
     sfxMuteBtn.textContent = video.muted ? "UI SFX: MUTED" : "UI SFX: ON";
   });
 
+  mountYouTube(0);
   updateReadout();
 })();
 </script>
