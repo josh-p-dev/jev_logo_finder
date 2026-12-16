@@ -770,8 +770,26 @@ class TestLauncherTui(unittest.TestCase):
             "sfx.eraseZap(",
             "sfx.lockChime(",
             "sfx.vetoGlitch(",
+            "STREAM_GLOBAL_COOLDOWN_MS = 140",
+            "SCANNING · WAVE",
+            "LIVE RADAR · SCANNING",
         ):
-            self.assertIn(token, js_code, f"Missing SfxEngine token: {token}")
+            self.assertIn(token, js_code, f"Missing SfxEngine/UI polish token: {token}")
+
+        # Verify silky warm SfxEngine invariants: ZERO sawtooth oscillators, masterGain <= 0.15,
+        # NO MATCH strictly gated on hunt.done && !hunt.running, and category-0 primary logo-first focus!
+        sfx_match = re.search(r"function createSfxEngine\b.*?\n  const sfx = createSfxEngine\(\);", js_code, re.DOTALL)
+        self.assertIsNotNone(sfx_match)
+        assert sfx_match is not None
+        sfx_src = sfx_match.group(0)
+        self.assertNotIn("sawtooth", sfx_src.lower(), "SfxEngine must use zero sawtooth oscillators")
+        self.assertNotIn("highpass", sfx_src.lower(), "SfxEngine must not use harsh highpass clicks")
+        gain_match = re.search(r"masterGainVal\s*=\s*typeof opts\.masterGain === \"number\" \? opts\.masterGain : ([0-9.]+)", sfx_src)
+        self.assertIsNotNone(gain_match)
+        assert gain_match is not None
+        self.assertLessEqual(float(gain_match.group(1)), 0.15)
+        self.assertIn("const isVeto = hunt.done && !hunt.running && hunt.status !== \"error\" && hunt.matches.length === 0;", js_code)
+        self.assertIn("cIdx < bestCat || (cIdx === bestCat && sc > bestScore)", js_code)
 
         node_exe = shutil.which("node")
         if node_exe:

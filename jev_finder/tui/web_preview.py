@@ -548,7 +548,7 @@ _HTML_PAGE = f"""<!doctype html>
     const SAMPLE_FALLBACK = 48000;
     const isExternal = Boolean(opts.context);
     let ctx = opts.context || null;
-    const masterGainVal = typeof opts.masterGain === "number" ? opts.masterGain : 0.34;
+    const masterGainVal = typeof opts.masterGain === "number" ? opts.masterGain : 0.11;
     let muted = typeof opts.muted === "boolean" ? opts.muted : isMuted;
     let sfxBus = null;
     let sfxComp = null;
@@ -558,6 +558,9 @@ _HTML_PAGE = f"""<!doctype html>
     let disabled = false;
     let errorCount = 0;
     const lastAt = Object.create(null);
+    let lastStreamAt = -1e9;
+    const STREAM_CUES = new Set(["radarPing", "maskThud", "eraseZap", "lockChime", "vetoGlitch"]);
+    const STREAM_GLOBAL_COOLDOWN_MS = 140;
     const triggered = Object.create(null);
     const played = Object.create(null);
     const mutedBlocked = Object.create(null);
@@ -671,13 +674,15 @@ _HTML_PAGE = f"""<!doctype html>
       if (typeof whenSec !== "number") {{
         const prev = lastAt[name] ?? -1e9;
         if ((t - prev) * 1000 < cooldownMs) return null;
+        if (STREAM_CUES.has(name) && (t - lastStreamAt) * 1000 < STREAM_GLOBAL_COOLDOWN_MS) return null;
         lastAt[name] = t;
+        if (STREAM_CUES.has(name)) lastStreamAt = t;
       }}
       played[name] = (played[name] || 0) + 1;
       return t;
     }}
 
-    function playNoise(buf, t0, dur, filterType, fStart, fEnd, qVal, peakGain, panVal) {{
+    function playNoise(buf, t0, dur, filterType, fStart, fEnd, qVal, peakGain, panVal, attackSec = 0.007) {{
       const src = ctx.createBufferSource();
       src.buffer = buf;
       const filt = ctx.createBiquadFilter();
@@ -687,15 +692,16 @@ _HTML_PAGE = f"""<!doctype html>
       if (fEnd && fEnd !== fStart) {{
         filt.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t0 + dur * 0.92);
       }}
+      const atk = Math.min(Math.max(0.006, attackSec), dur * 0.45);
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain), t0 + Math.min(0.003, dur * 0.15));
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain), t0 + atk);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       src.connect(filt);
       filt.connect(g);
       connectOut(g, panVal || 0);
       src.start(t0);
-      src.stop(t0 + dur + 0.005);
+      src.stop(t0 + dur + 0.006);
     }}
 
     function playOsc(type, fStart, fEnd, t0, dur, attack, peakGain, panVal, filterOpts) {{
@@ -705,14 +711,15 @@ _HTML_PAGE = f"""<!doctype html>
       if (fEnd && fEnd !== fStart) {{
         osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t0 + dur * 0.95);
       }}
+      const atk = Math.min(Math.max(0.006, attack || 0.008), dur * 0.45);
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain), t0 + Math.max(0.001, attack));
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain), t0 + atk);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       if (filterOpts) {{
         const filt = ctx.createBiquadFilter();
-        filt.type = filterOpts.type || "bandpass";
-        filt.Q.value = filterOpts.Q || 2.0;
+        filt.type = filterOpts.type || "lowpass";
+        filt.Q.value = filterOpts.Q || 0.9;
         filt.frequency.setValueAtTime(Math.max(20, filterOpts.fStart), t0);
         if (filterOpts.fEnd && filterOpts.fEnd !== filterOpts.fStart) {{
           filt.frequency.exponentialRampToValueAtTime(Math.max(20, filterOpts.fEnd), t0 + dur * 0.95);
@@ -724,28 +731,26 @@ _HTML_PAGE = f"""<!doctype html>
       }}
       connectOut(g, panVal || 0);
       osc.start(t0);
-      osc.stop(t0 + dur + 0.005);
+      osc.stop(t0 + dur + 0.006);
     }}
 
     return {{
       hoverTick(pan = 0, whenSec) {{
-        const t0 = canTrigger("hoverTick", 34, whenSec);
+        const t0 = canTrigger("hoverTick", 65, whenSec);
         if (t0 === null) return false;
         try {{
-          playOsc("sine", 1720, 620, t0, 0.011, 0.001, 0.19, pan);
-          playNoise(clickBuf, t0, 0.010, "highpass", 3000, 3000, 1.1, 0.15, pan);
+          // Warm woody low-mid tap (6ms soft attack, lowpass 1100 Hz)
+          playOsc("sine", 420, 260, t0, 0.022, 0.006, 0.09, pan, {{ type: "lowpass", fStart: 1100, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
       shutterClick(isolated = true, whenSec) {{
-        const t0 = canTrigger("shutterClick", 55, whenSec);
+        const t0 = canTrigger("shutterClick", 70, whenSec);
         if (t0 === null) return false;
         try {{
-          playNoise(pinkBuf, t0, 0.019, "bandpass", isolated ? 2150 : 1450, isolated ? 1650 : 1100, 1.9, 0.36, 0);
-          playOsc("triangle", 980, 310, t0, 0.017, 0.001, 0.22, 0);
-          const t1 = t0 + (isolated ? 0.020 : 0.026);
-          playNoise(clickBuf, t1, 0.015, "highpass", isolated ? 2700 : 1900, isolated ? 2700 : 1900, 1.1, 0.28, 0);
-          playOsc("sine", isolated ? 260 : 190, 88, t1, 0.024, 0.0015, 0.22, 0);
+          // Soft damped mechanical velvet tap (low-passed pink air + warm triangle)
+          playNoise(pinkBuf, t0, 0.032, "lowpass", isolated ? 950 : 760, isolated ? 540 : 420, 0.8, 0.14, 0, 0.006);
+          playOsc("triangle", isolated ? 320 : 260, isolated ? 180 : 145, t0, 0.030, 0.006, 0.15, 0, {{ type: "lowpass", fStart: 950, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -753,98 +758,89 @@ _HTML_PAGE = f"""<!doctype html>
         const t0 = canTrigger("whipWhoosh", 80, whenSec);
         if (t0 === null) return false;
         try {{
+          // Silky low-passed breathy air swoosh (180 -> 780 -> 240 Hz, Q=0.9) + soft muted settle tap
           const d = dir === 0 ? 0 : (dir > 0 ? 1 : -1);
           const src = ctx.createBufferSource();
           src.buffer = pinkBuf;
           const bp = ctx.createBiquadFilter();
           bp.type = "bandpass";
-          bp.Q.value = 1.45;
-          bp.frequency.setValueAtTime(240, t0);
-          bp.frequency.exponentialRampToValueAtTime(2150, t0 + 0.088);
-          bp.frequency.exponentialRampToValueAtTime(480, t0 + 0.215);
+          bp.Q.value = 0.9;
+          bp.frequency.setValueAtTime(180, t0);
+          bp.frequency.exponentialRampToValueAtTime(780, t0 + 0.088);
+          bp.frequency.exponentialRampToValueAtTime(240, t0 + 0.215);
           const g = ctx.createGain();
           g.gain.setValueAtTime(0.0001, t0);
-          g.gain.exponentialRampToValueAtTime(0.52, t0 + 0.082);
-          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.218);
+          g.gain.exponentialRampToValueAtTime(0.24, t0 + 0.075);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
           src.connect(bp);
           bp.connect(g);
           if (typeof ctx.createStereoPanner === "function" && d !== 0) {{
             const pan = ctx.createStereoPanner();
-            pan.pan.setValueAtTime(-0.55 * d, t0);
-            pan.pan.linearRampToValueAtTime(0.55 * d, t0 + 0.20);
+            pan.pan.setValueAtTime(-0.48 * d, t0);
+            pan.pan.linearRampToValueAtTime(0.48 * d, t0 + 0.20);
             g.connect(pan);
             pan.connect(sfxBus);
           }} else {{
             g.connect(sfxBus);
           }}
           src.start(t0);
-          src.stop(t0 + 0.225);
+          src.stop(t0 + 0.23);
 
-          playNoise(pinkBuf, t0, 0.19, "lowpass", 720, 320, 0.9, 0.24, d * 0.2);
-          playOsc("sine", 112, 52, t0, 0.165, 0.052, 0.18, d * 0.25);
-          const tLock = t0 + 0.186;
-          playOsc("triangle", 1580, 410, tLock, 0.021, 0.0012, 0.30, d * 0.45);
-          playOsc("sine", 240, 105, tLock, 0.022, 0.0012, 0.20, d * 0.45);
-          playNoise(clickBuf, tLock, 0.013, "highpass", 3100, 3100, 1.1, 0.22, d * 0.45);
+          const tLock = t0 + 0.185;
+          playOsc("sine", 260, 140, tLock, 0.036, 0.007, 0.11, d * 0.35, {{ type: "lowpass", fStart: 900, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
       radarPing(hot = true, pan = 0, whenSec) {{
-        const t0 = canTrigger("radarPing", 70, whenSec);
+        const t0 = canTrigger("radarPing", 240, whenSec);
         if (t0 === null) return false;
         try {{
-          if (hot) {{
-            playOsc("sine", 1318.51, 1318.51, t0, 0.165, 0.004, 0.18, pan);
-            playOsc("sine", 2639.5, 2637.02, t0, 0.125, 0.004, 0.048, pan);
-          }} else {{
-            playOsc("sine", 659.25, 659.25, t0, 0.045, 0.003, 0.055, pan);
-          }}
+          // Soft warm muted marimba/water-drop blip (8ms soft attack, 95ms decay)
+          const f = hot ? 520 : 380;
+          playOsc("sine", f, f * 0.94, t0, 0.095, 0.008, hot ? 0.08 : 0.055, pan, {{ type: "lowpass", fStart: 1050, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
       maskThud(whenSec) {{
-        const t0 = canTrigger("maskThud", 65, whenSec);
+        const t0 = canTrigger("maskThud", 120, whenSec);
         if (t0 === null) return false;
         try {{
-          playOsc("sine", 150, 46, t0, 0.115, 0.003, 0.42, 0);
-          playNoise(pinkBuf, t0, 0.065, "lowpass", 520, 340, 1.0, 0.26, 0);
-          playNoise(clickBuf, t0, 0.010, "bandpass", 1400, 1400, 1.8, 0.12, 0);
+          // Soft muffled sub-pulse (110 -> 48 Hz, LP 380 Hz)
+          playOsc("sine", 110, 48, t0, 0.115, 0.008, 0.16, 0, {{ type: "lowpass", fStart: 380, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
       eraseZap(whenSec) {{
-        const t0 = canTrigger("eraseZap", 60, whenSec);
+        const t0 = canTrigger("eraseZap", 120, whenSec);
         if (t0 === null) return false;
         try {{
-          playOsc("sawtooth", 2400, 340, t0, 0.056, 0.002, 0.23, 0, {{ type: "bandpass", fStart: 3400, fEnd: 680, Q: 2.4 }});
-          playNoise(clickBuf, t0, 0.025, "highpass", 3500, 3500, 1.2, 0.11, 0);
+          // Gentle low-mid velvet brush sweep (pinkBuf BP 620 -> 200 Hz, Q=1.1)
+          playNoise(pinkBuf, t0, 0.088, "bandpass", 620, 200, 1.1, 0.14, 0, 0.009);
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
       lockChime(delaySec = 0, whenSec) {{
-        const base = canTrigger("lockChime", 85, whenSec);
+        const base = canTrigger("lockChime", 280, whenSec);
         if (base === null) return false;
         try {{
+          // Warm soft mellow fifth (392 Hz -> 587.33 Hz soft sines, 12ms attack, 180ms decay)
           const t0 = base + Math.max(0, delaySec || 0);
-          playOsc("sine", 880, 880, t0, 0.20, 0.004, 0.22, 0);
-          playOsc("sine", 1760, 1760, t0, 0.16, 0.004, 0.07, 0);
-          playNoise(clickBuf, t0, 0.014, "bandpass", 4200, 4200, 1.8, 0.075, 0);
-          const t1 = t0 + 0.044;
-          playOsc("sine", 1318.51, 1318.51, t1, 0.26, 0.004, 0.22, 0);
-          playOsc("sine", 2637.02, 2637.02, t1, 0.20, 0.004, 0.06, 0);
+          playOsc("sine", 392.0, 392.0, t0, 0.18, 0.012, 0.10, 0, {{ type: "lowpass", fStart: 1050, Q: 0.7 }});
+          const t1 = t0 + 0.058;
+          playOsc("sine", 587.33, 587.33, t1, 0.19, 0.012, 0.10, 0, {{ type: "lowpass", fStart: 1050, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
       vetoGlitch(delaySec = 0, whenSec) {{
-        const base = canTrigger("vetoGlitch", 80, whenSec);
+        const base = canTrigger("vetoGlitch", 140, whenSec);
         if (base === null) return false;
         try {{
+          // Muted low double-thud (210 -> 140 Hz LP sine + soft pink pulse)
           const t0 = base + Math.max(0, delaySec || 0);
-          playOsc("sawtooth", 310, 185, t0, 0.026, 0.001, 0.24, -0.15, {{ type: "bandpass", fStart: 1850, fEnd: 1120, Q: 3.4 }});
-          playNoise(clickBuf, t0, 0.024, "bandpass", 2600, 1800, 2.8, 0.24, 0.15);
-          const t1 = t0 + 0.040;
-          playOsc("sawtooth", 165, 82, t1, 0.046, 0.001, 0.23, 0.12, {{ type: "bandpass", fStart: 780, fEnd: 360, Q: 3.0 }});
-          playNoise(pinkBuf, t1, 0.040, "bandpass", 1150, 620, 2.2, 0.19, -0.12);
+          playOsc("sine", 210, 140, t0, 0.055, 0.007, 0.12, -0.10, {{ type: "lowpass", fStart: 460, Q: 0.8 }});
+          playNoise(pinkBuf, t0, 0.048, "lowpass", 420, 220, 0.8, 0.075, 0.10, 0.007);
+          const t1 = t0 + 0.062;
+          playOsc("sine", 165, 115, t1, 0.068, 0.008, 0.10, 0.10, {{ type: "lowpass", fStart: 380, Q: 0.8 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -2356,9 +2352,22 @@ _HTML_PAGE = f"""<!doctype html>
         }}];
       }}
       syncCategoriesFromMatches();
-      // Select leftmost match first so horizontal [<- / ->] whip-snap starts naturally on the left!
-      const navInit = getFilteredMatches(true);
-      hunt.selectedMatchIdx = navInit.length > 0 ? navInit[0].origIdx : 0;
+      // Select category 0's highest-scoring match first (locks onto primary mark / real TypeSafe logo!)
+      let primaryIdx = 0;
+      if (hunt.matches.length > 0) {{
+        let bestCat = Infinity;
+        let bestScore = -1;
+        for (let i = 0; i < hunt.matches.length; i++) {{
+          const cIdx = Number(hunt.matches[i].category_index ?? 0);
+          const sc = Number(hunt.matches[i].score ?? 0);
+          if (cIdx < bestCat || (cIdx === bestCat && sc > bestScore)) {{
+            bestCat = cIdx;
+            bestScore = sc;
+            primaryIdx = i;
+          }}
+        }}
+      }}
+      hunt.selectedMatchIdx = primaryIdx;
       hunt.loupeRevealAt = nowS;
       hunt.requests = Number(ev.metrics?.requests ?? ev.requests ?? 1);
       hunt.tokens = Number(ev.metrics?.input_tokens ?? ev.input_tokens ?? 0);
@@ -2839,13 +2848,14 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.cardTargets = [];
     hunt.actionTargets = [];
 
-    // Top bar
-    const isLocked = hunt.done && hunt.matches.length > 0;
-    const isVeto = hunt.done && hunt.matches.length === 0;
+    // Top bar (NEVER flash NO MATCH while hunt.running is true!)
+    const isLocked = hunt.done && !hunt.running && hunt.matches.length > 0;
+    const isVeto = hunt.done && !hunt.running && hunt.status !== "error" && hunt.matches.length === 0;
+    const waveNum = Math.min(3, Math.max(1, hunt.wave || 1));
     const pillBg = isLocked ? "#CCFF00" : (isVeto ? "#FF1E8A" : "#00F0FF");
     const pillTxt = isLocked
       ? `LOCKED · ${{hunt.matches.length}} HIT${{hunt.matches.length > 1 ? "S" : ""}}`
-      : (isVeto ? "NO MATCH · EXIT 2" : `HUNTING · WAVE ${{Math.max(1, hunt.wave)}}`);
+      : (isVeto ? "NO MATCH · EXIT 2" : `SCANNING · WAVE ${{waveNum}}/3`);
     ctx.fillStyle = pillBg; ctx.fillRect(26, 12, 134, 22);
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#06060A"; ctx.fillText(pillTxt, 34, 26);
@@ -3202,7 +3212,7 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.fillStyle = "#0B0D16"; ctx.fillRect(cx0, cy0, cw, ch);
       ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
-      ctx.fillText(isVeto ? "NO MATCH · CLEAN ABSTENTION" : "SWEEPING OVERLAPPING TILES...", cx0 + 24, cy0 + ch / 2);
+      ctx.fillText(isVeto ? "NO MATCH · CLEAN ABSTENTION" : "LIVE RADAR · SCANNING", cx0 + 24, cy0 + ch / 2);
     }}
     ctx.strokeStyle = activeAccent; ctx.strokeRect(cx0 + 0.5, cy0 + 0.5, cw - 1, ch - 1);
 
@@ -3228,10 +3238,10 @@ _HTML_PAGE = f"""<!doctype html>
         ctx.fillText(`CAUSAL PROOF: SHOW ${{shPct}}% -> HIDE ${{hiPct}}% (DROP -${{drPct}}%)`, cx0, cy0 + ch + 36);
       }}
     }} else {{
-      ctx.fillText(isVeto ? "BOX null · ZERO HALLUCINATIONS" : "ACQUIRING CAUSAL LOCK...", cx0, cy0 + ch + 20);
+      ctx.fillText(isVeto ? "BOX null · ZERO HALLUCINATIONS" : "LIVE RADAR · SCANNING", cx0, cy0 + ch + 20);
       ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
-      ctx.fillText(isVeto ? "Every candidate failed show->hide erase gate" : "Real-time SSE stream from jev-1.14.0", cx0, cy0 + ch + 36);
+      ctx.fillText(isVeto ? "Every candidate failed show->hide erase gate" : "Scanning native-res tiles on jev-1.14.0", cx0, cy0 + ch + 36);
     }}
 
     // Clickable Match Gallery / Causal Check List inside loupe (ordered left-to-right!)
@@ -3648,6 +3658,11 @@ _HTML_PAGE = f"""<!doctype html>
         if (hunt.running) {{
           hunt.running = false;
           hunt.done = true;
+          if (hunt.matches.length === 0) {{
+            hunt.status = "error";
+            hunt.stageHead = "STREAM DISCONNECTED";
+            hunt.storyLine = "Live SSE connection ended early — click [L] to retry.";
+          }}
         }}
         es.close();
         if (activeEventSource === es) activeEventSource = null;
