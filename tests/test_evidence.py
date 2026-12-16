@@ -6,12 +6,10 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import benchmark
-import finder
-import replay
+from jev_finder import benchmark, finder, replay
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITES = ROOT / "benchmarks"
+SUITES = ROOT / "scripts" / "benchmarks"
 
 
 class EvidenceTests(unittest.TestCase):

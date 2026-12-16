@@ -1,6 +1,6 @@
 # Self-Correcting Projective-Plane Screening, 4-Level `score` Gate & E-Value Abstention
 
-[`ecoc.py`](../ecoc.py) provides standalone, offline-tested building blocks for `#8` without altering the default `finder.py` fast path.
+[`jev_finder/ecoc.py`](../jev_finder/ecoc.py) provides standalone, offline-tested building blocks for `#8` without altering the default `finder.py` fast path.
 
 ```mermaid
 flowchart LR

@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from tools import intent_demo
+from scripts import intent_demo
 
 
 class IntentDemoTests(unittest.TestCase):

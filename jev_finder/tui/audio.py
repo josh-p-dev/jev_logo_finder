@@ -30,7 +30,7 @@ import numpy as np
 DEFAULT_YOUTUBE_ID = "72QAAOaYW2M"
 DEFAULT_YOUTUBE_URL = f"https://www.youtube.com/watch?v={DEFAULT_YOUTUBE_ID}"
 DEFAULT_TRACK_TITLE = "RiveR - Solo"
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCAL_AUDIO_DIR = REPO_ROOT / ".local" / "audio"
 _AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".ogg", ".flac", ".opus")
 

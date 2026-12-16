@@ -21,16 +21,16 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import launch
-from tui.app import AppConfig, LauncherApp
-from tui.audio import (
+from jev_finder import launch
+from jev_finder.tui.app import AppConfig, LauncherApp
+from jev_finder.tui.audio import (
     DEFAULT_YOUTUBE_ID,
     AudioEngine,
     discover_local_audio,
     load_wav_pcm,
 )
-from tui.compositor import HDCompositor
-from tui.engine import (
+from jev_finder.tui.compositor import HDCompositor
+from jev_finder.tui.engine import (
     AUTO_JSON,
     RANK_JSON,
     SceneLibrary,
@@ -39,7 +39,7 @@ from tui.engine import (
     resolve_byo_api_key,
     run_live_search,
 )
-from tui.renderer import (
+from jev_finder.tui.renderer import (
     SYNC_END,
     SYNC_START,
     TerminalDisplay,
@@ -49,14 +49,14 @@ from tui.renderer import (
     encode_sixel,
     render_text_console,
 )
-from tui.shaders import (
+from jev_finder.tui.shaders import (
     LiveGlitchBackdrop,
     cubic_bezier_y,
     ease_expo_out,
     render_glitch_wipe_transition,
     spring_step,
 )
-from tui.web_preview import WebPreviewServer
+from jev_finder.tui.web_preview import WebPreviewServer
 
 
 def _make_sample_wav_bytes(*, sample_rate: int = 16000, duration_s: float = 0.25) -> bytes:
@@ -334,7 +334,7 @@ class TestLauncherTui(unittest.TestCase):
             self.assertEqual(done_ev["category_counts"][done_ev["categories"][2]["query"]], 0)
 
             # 2. Split POST /api/search/start -> GET /api/search/events/<id> with mocked PR #46 find_all + on_event
-            import finder
+            from jev_finder import finder
 
             fake_secret = "SECRET-KEY-SHOULD-NEVER-APPEAR-999"
 
@@ -407,7 +407,7 @@ class TestLauncherTui(unittest.TestCase):
         import threading
         import urllib.error
 
-        import finder
+        from jev_finder import finder
 
         srv = WebPreviewServer(port=0)
         url = srv.start(open_browser=False)
@@ -492,7 +492,7 @@ class TestLauncherTui(unittest.TestCase):
 
     def test_finding4_suppresses_early_complete_enriches_metrics_hidden_and_multicat(self) -> None:
         """Ticket #55 Finding 4 + #57: ignore early internal complete, emit real metrics, hidden & categories."""
-        import finder
+        from jev_finder import finder
 
         srv = WebPreviewServer(port=0)
         url = srv.start(open_browser=False)
@@ -627,7 +627,7 @@ class TestLauncherTui(unittest.TestCase):
             self.assertIn("Separate multiple targets with commas", html)
 
             # 4. Duck-typed 4-primitive Jev audit receipt fields (#63) preserved cleanly in _normalize_matches
-            from tui.web_preview import _normalize_matches
+            from jev_finder.tui.web_preview import _normalize_matches
 
             audited = _normalize_matches(
                 {
@@ -658,7 +658,7 @@ class TestLauncherTui(unittest.TestCase):
 
     def test_finding5_headless_sleeps_when_max_frames_is_none(self) -> None:
         """Ticket #55 Finding 5: headless loop without --frames must sleep instead of busy-spinning CPU."""
-        import tui.app as app_mod
+        from jev_finder.tui import app as app_mod
 
         app = LauncherApp(
             AppConfig(
@@ -783,8 +783,12 @@ class TestLauncherTui(unittest.TestCase):
         self.assertIsNone(p_veto.selected_box)
 
     def test_zero_banned_or_cosplay_terms_and_no_shebang_in_launcher_sources(self) -> None:
-        launch_text = (REPO_ROOT / "launch.py").read_text(encoding="utf-8")
-        self.assertFalse(launch_text.startswith("#!"), "launch.py must not start with a shebang (ruff EXE001)")
+        for launch_path in (REPO_ROOT / "launch.py", REPO_ROOT / "jev_finder" / "launch.py"):
+            launch_text = launch_path.read_text(encoding="utf-8")
+            self.assertFalse(
+                launch_text.startswith("#!"),
+                f"{launch_path.name} must not start with a shebang (ruff EXE001)",
+            )
 
         banned = (
             "night" + "mix",
@@ -799,7 +803,11 @@ class TestLauncherTui(unittest.TestCase):
             ".exe",
             ".nfo",
         )
-        files = [REPO_ROOT / "launch.py", *sorted((REPO_ROOT / "tui").glob("*.py"))]
+        files = [
+            REPO_ROOT / "launch.py",
+            REPO_ROOT / "jev_finder" / "launch.py",
+            *sorted((REPO_ROOT / "jev_finder" / "tui").glob("*.py")),
+        ]
         for path in files:
             text = path.read_text(encoding="utf-8").lower()
             for word in banned:
@@ -855,7 +863,7 @@ class TestLauncherTui(unittest.TestCase):
             board_path = tmp / "light_board.png"
             board.save(board_path)
 
-            import finder
+            from jev_finder import finder
 
             def _fake_find(board_cv, ref_cv, key, *, mode="auto", where=None, **_kwargs):
                 self.assertEqual(board_cv.shape[:2], (400, 640))

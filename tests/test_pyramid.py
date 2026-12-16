@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import cv2 as cv
 import numpy as np
 
-import pyramid as p
+from jev_finder import pyramid as p
 
 
 def box(left, top, right, bottom):

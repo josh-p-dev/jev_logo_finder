@@ -12,10 +12,10 @@ from statistics import median
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import ranking
-from jev import MODEL
-from pyramid import iou
-from tools import blind_predict as runner
+from jev_finder import ranking
+from jev_finder.jev import MODEL
+from jev_finder.pyramid import iou
+from scripts import blind_predict as runner
 
 PASS = {"hit", "correct_rejection"}
 OUTCOMES = (

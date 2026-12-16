@@ -1,6 +1,6 @@
 # Beyond Image Processing: Multimodal Metacognitive Control, Semantic Search & Active Decoy Curation (`jev-metacog/1.0`)
 
-[`jev_metacog.py`](../jev_metacog.py) demonstrates TypeSafe AI's **Jev (`jev-1.14.0`) System One** paradigm across three synergistic capabilities that go far beyond template matching or raw pixel processing:
+[`jev_finder/jev_metacog.py`](../jev_finder/jev_metacog.py) demonstrates TypeSafe AI's **Jev (`jev-1.14.0`) System One** paradigm across three synergistic capabilities that go far beyond template matching or raw pixel processing:
 
 1. **Module A — Multimodal Metacognitive Search Controller (`route_search` / `plan_search_strategy`)**: Fuses a board overview image, reference icon, and deterministic OpenCV telemetry (pre-bucketed into semantic labels) into **one shared-state call** to select the right search architecture, rotation setting, and budget before spending search calls.
 2. **Module B — Zero-Reference & Hybrid Semantic Search (`build_semantic_query` / `semantic_search`)**: Searches arbitrary boards from **pure text descriptions** (zero reference PNG), a reference image alone, or a **hybrid image + semantic predicate** (for example, `"rotated sideways or partially occluded"`) across a two-wave overlapping-tile and `2.5x` zoom-refine pyramid.
@@ -46,7 +46,7 @@ flowchart TD
 
 ## Core Jev 1.14 Design Principles Enforced
 
-| Principle | Implementation in [`jev_metacog.py`](../jev_metacog.py) |
+| Principle | Implementation in [`jev_finder/jev_metacog.py`](../jev_finder/jev_metacog.py) |
 | --- | --- |
 | **Judgments from Jev, decisions in code** | Jev supplies calibrated probabilities (`noul`, `choice`, `score`, `box`); Python executes telemetry bucketing, MAD confidence math, separation ratios, tile geometry, coordinate unmapping, and tier selection. |
 | **Shared-State Packing Law** | Module A puts `board_overview`, `reference`, and `cv_telemetry` once in `state` across 6–8 parallel questions (output tokens are free). Module C puts `reference` and all chunk candidates once in `state` across `2 * N` questions — encoding each candidate image once instead of twice (**50% visual token savings** and zero `2x` expanded-body multiplication). |
@@ -101,28 +101,28 @@ All commands default to offline `--dry-run` (validating OpenAPI envelopes, image
 
 ```bash
 # Offline dry-run: extracts real OpenCV telemetry + validates Jev 1.14 request
-python jev_metacog.py route assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --dry-run
+python -m jev_finder.jev_metacog route assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --dry-run
 
 # Live run (explicit opt-in)
-python jev_metacog.py route assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --live --json-out route_plan.json
+python -m jev_finder.jev_metacog route assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png --live --json-out route_plan.json
 ```
 
 ### Module B — Zero-Reference & Hybrid Semantic Search
 
 ```bash
 # Pure text description (ZERO reference PNG!)
-python jev_metacog.py semantic assets/HZicDELakAAsa1W.jpg \
+python -m jev_finder.jev_metacog semantic assets/HZicDELakAAsa1W.jpg \
   --query "two interlocking isometric hexagons forming an 8-hole vertical prism" \
   --dry-run
 
 # Hybrid reference image + semantic predicate
-python jev_metacog.py semantic assets/HZicDELakAAsa1W.jpg \
+python -m jev_finder.jev_metacog semantic assets/HZicDELakAAsa1W.jpg \
   --reference assets/typesafeLogo.png \
   --where "rotated sideways or partially occluded" \
   --dry-run
 
 # Live run (explicit opt-in)
-python jev_metacog.py semantic assets/HZicDELakAAsa1W.jpg \
+python -m jev_finder.jev_metacog semantic assets/HZicDELakAAsa1W.jpg \
   --query "two interlocking isometric hexagons forming an 8-hole vertical prism" \
   --live --json-out semantic_hit.json
 ```
@@ -131,10 +131,10 @@ python jev_metacog.py semantic assets/HZicDELakAAsa1W.jpg \
 
 ```bash
 # Offline dry-run: generates 9 deterministic mutations (incl. exact-copy control) & verifies 1x packing
-python jev_metacog.py curate assets/typesafeLogo.png --dry-run
+python -m jev_finder.jev_metacog curate assets/typesafeLogo.png --dry-run
 
 # Curate external candidate directory (live opt-in)
-python jev_metacog.py curate assets/typesafeLogo.png --candidates-dir ./decoy_pool --top-k 5 --live
+python -m jev_finder.jev_metacog curate assets/typesafeLogo.png --candidates-dir ./decoy_pool --top-k 5 --live
 ```
 
 ---

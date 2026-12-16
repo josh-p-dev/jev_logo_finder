@@ -1,4 +1,4 @@
-benchmarks/*.json text eol=lf
+scripts/benchmarks/*.json text eol=lf
 blind_exam/*.py text eol=lf
 blind_exam/*.json text eol=lf
 blind_exam/*.txt text eol=lf

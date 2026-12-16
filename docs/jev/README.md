@@ -5,7 +5,7 @@
 
 Start with the [search playbook](vision-search-playbook.md) to trace a decision through the finder. For other applications, use the table to find the relevant API contract. This is a dated snapshot. Check the upstream sources for changes before adopting another model version.
 
-From the repository root, install `jsonschema==4.25.1` and run `python tools/check_docs.py` to validate the JSON examples and relative links offline.
+From the repository root, install `jsonschema==4.25.1` and run `python scripts/check_docs.py` to validate the JSON examples and relative links offline.
 
 ## Quick Routing Table (Progressive Disclosure)
 

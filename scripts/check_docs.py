@@ -33,7 +33,11 @@ def check():
             }
             Draft202012Validator(schema).validate(json.loads(snippet))
             count += 1
-    for page in [*ROOT.glob("*.md"), *DOCS.glob("*.md")]:
+    for page in [
+        *ROOT.glob("*.md"),
+        *(ROOT / "docs").glob("*.md"),
+        *DOCS.glob("*.md"),
+    ]:
         for link in re.findall(r"\]\(([^)]+)\)", page.read_text(encoding="utf-8")):
             if link.startswith(("https://", "http://", "#")):
                 continue

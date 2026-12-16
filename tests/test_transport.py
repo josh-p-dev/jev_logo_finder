@@ -9,7 +9,7 @@ from unittest.mock import Mock, call, patch
 import numpy as np
 import requests
 
-import jev
+from jev_finder import jev
 
 
 def reply(status=200, **fields):
@@ -29,7 +29,7 @@ class TransportTests(unittest.TestCase):
         self.addCleanup(send.stop)
         self.send = send.start()
 
-    @patch("jev.time.sleep")
+    @patch("jev_finder.jev.time.sleep")
     def test_retry_preserves_multipart_and_counts_wire_bytes(self, sleep):
         limited = reply(429)
         limited.headers["Retry-After"] = "2"
@@ -70,7 +70,7 @@ class TransportTests(unittest.TestCase):
         self.assertNotIn("offline-fixture", str(error.exception))
         self.assertNotIn("untrusted body", str(error.exception))
 
-    @patch("jev.time.sleep")
+    @patch("jev_finder.jev.time.sleep")
     def test_retry_after_trims_whitespace_and_rejects_non_ascii_digits(self, sleep):
         first, second = reply(429), reply(529)
         first.headers["Retry-After"] = " 1.25\t"
@@ -79,7 +79,7 @@ class TransportTests(unittest.TestCase):
         self.client.ask(*self.args)
         self.assertEqual(sleep.call_args_list, [call(1.25), call(1)])
 
-    @patch("jev.time.sleep")
+    @patch("jev_finder.jev.time.sleep")
     def test_retry_after_does_not_exceed_budget(self, sleep):
         limited = reply(429)
         limited.headers["Retry-After"] = " 11 "

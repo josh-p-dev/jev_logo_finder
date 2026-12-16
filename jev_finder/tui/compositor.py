@@ -21,8 +21,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
-import jev_fast
-from tui.shaders import (
+from jev_finder import jev_fast
+from jev_finder.tui.shaders import (
     ACID_LIME,
     ELECTRIC_CYAN,
     HOT_PINK,
@@ -54,7 +54,7 @@ from tui.shaders import (
     render_glitch_wipe_transition,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONTEST_BOARD = REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg"
 DEFAULT_LOGO = REPO_ROOT / "assets" / "typesafeLogo.png"
 COST_PER_INPUT_TOKEN_USD = 0.042 / 1_000_000.0  # TypeSafe published $0.042 / 1M input tok
@@ -1015,8 +1015,8 @@ def render_proof_gallery(output_dir: Path, *, with_motion_gif: bool = True) -> l
     """Render the 3 flagship HD proof PNGs + real animated live_motion_demo.gif."""
     from dataclasses import replace
 
-    from tui.audio import AudioEngine
-    from tui.engine import SceneLibrary
+    from jev_finder.tui.audio import AudioEngine
+    from jev_finder.tui.engine import SceneLibrary
 
     output_dir.mkdir(parents=True, exist_ok=True)
     lib = SceneLibrary.load()
@@ -1062,8 +1062,8 @@ def render_motion_demo_gif(
     """
     from dataclasses import replace
 
-    from tui.audio import AudioEngine
-    from tui.engine import SceneLibrary
+    from jev_finder.tui.audio import AudioEngine
+    from jev_finder.tui.engine import SceneLibrary
 
     if lib is None:
         lib = SceneLibrary.load()

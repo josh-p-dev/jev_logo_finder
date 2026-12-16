@@ -48,7 +48,7 @@ import requests
 from PIL import Image as PILImage
 from PIL import ImageOps
 
-from imaging import read_image
+from jev_finder.imaging import read_image
 
 MODEL = "jev-1.14.0"
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"

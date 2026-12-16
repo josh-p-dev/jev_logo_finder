@@ -84,6 +84,8 @@ CORE_REQUIRED_FILES = (
     "install-and-run.ps1",
     "install-and-run.sh",
     "finder.py",
+    "jev_finder/__init__.py",
+    "jev_finder/finder.py",
     "requirements.txt",
     "pyproject.toml",
 )
@@ -356,14 +358,17 @@ def build_release_bundle(
             "Missing required core tracked file(s): " + ", ".join(missing_core)
         )
 
-    has_launcher = "launch.py" in tracked_set
-    has_tui = any(rel.startswith("tui/") for rel in tracked_set)
+    has_launcher = "launch.py" in tracked_set and "jev_finder/launch.py" in tracked_set
+    has_tui = any(rel.startswith("jev_finder/tui/") for rel in tracked_set)
     if require_launcher:
         missing_launcher: list[str] = []
         if not has_launcher:
-            missing_launcher.append("launch.py")
+            if "launch.py" not in tracked_set:
+                missing_launcher.append("launch.py")
+            if "jev_finder/launch.py" not in tracked_set:
+                missing_launcher.append("jev_finder/launch.py")
         if not has_tui:
-            missing_launcher.append("tui/")
+            missing_launcher.append("jev_finder/tui/")
         if missing_launcher:
             raise ValueError(
                 "Missing required launcher file(s): " + ", ".join(missing_launcher)
@@ -498,7 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--require-launcher",
         action="store_true",
-        help="Fail if launch.py or tui/ is not yet tracked in git.",
+        help="Fail if launch.py or jev_finder/tui/ is not yet tracked in git.",
     )
     rust_group = parser.add_mutually_exclusive_group()
     rust_group.add_argument(

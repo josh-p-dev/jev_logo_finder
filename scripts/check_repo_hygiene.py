@@ -1,6 +1,6 @@
 """Complementary repository hygiene and example telemetry checks.
 
-Designed to complement `tools/check_docs.py` (which remains the single source of
+Designed to complement `scripts/check_docs.py` (which remains the single source of
 truth for local documentation links and OpenAPI schema validation). This stdlib-only
 script enforces:
 - No forbidden tracked paths (`.local/`, `.env*`, `*API_key*.txt`, key/cert files).

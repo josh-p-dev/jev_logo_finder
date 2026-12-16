@@ -25,7 +25,7 @@ from typing import Literal
 import numpy as np
 from PIL import Image
 
-import jev_fast
+from jev_finder import jev_fast
 
 RendererKind = Literal["auto", "sixel", "kitty", "braille", "web", "console"]
 ResolvedRenderer = Literal["sixel", "kitty", "braille", "web", "console"]

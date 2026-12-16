@@ -176,6 +176,8 @@ def _make_synthetic_git_repo(root: Path, *, include_launcher: bool = True) -> No
     _write_bytes(root, "pyproject.toml", PYPROJECT_PATH.read_bytes())
     _write_bytes(root, "requirements.txt", REQUIREMENTS_PATH.read_bytes())
     _write_bytes(root, "finder.py", b"def main():\n    return 0\n")
+    _write_bytes(root, "jev_finder/__init__.py", b'__version__ = "1.0.0"\n')
+    _write_bytes(root, "jev_finder/finder.py", b"def main():\n    return 0\n")
     _write_bytes(root, "assets/logo.png", b"\x89PNG\r\n\x1a\n")
     _write_bytes(
         root,
@@ -191,7 +193,8 @@ def _make_synthetic_git_repo(root: Path, *, include_launcher: bool = True) -> No
     )
     if include_launcher:
         _write_bytes(root, "launch.py", b"def main():\n    return 0\n")
-        _write_bytes(root, "tui/__init__.py", b"__all__ = []\n")
+        _write_bytes(root, "jev_finder/launch.py", b"def main():\n    return 0\n")
+        _write_bytes(root, "jev_finder/tui/__init__.py", b"__all__ = []\n")
 
     subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
@@ -218,8 +221,8 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(project.get("dependencies"), expected_deps)
 
         scripts = project.get("scripts", {})
-        self.assertEqual(scripts.get("typesafe-logo-finder"), "launch:main")
-        self.assertEqual(scripts.get("jev-logo-finder"), "finder:main")
+        self.assertEqual(scripts.get("typesafe-logo-finder"), "jev_finder.launch:main")
+        self.assertEqual(scripts.get("jev-logo-finder"), "jev_finder.finder:main")
 
         hatch_wheel = (
             data.get("tool", {})
@@ -231,15 +234,19 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(hatch_wheel.get("bypass-selection"))
         wheel_inc = set(hatch_wheel.get("include", []))
         for required_glob in (
-            "/*.py",
-            "/tui/**",
+            "/jev_finder/**",
             "/assets/**",
             "/example/**",
             "/blind_exam/*-summary.json",
         ):
             self.assertIn(required_glob, wheel_inc)
+        self.assertNotIn("/*.py", wheel_inc)
+        self.assertNotIn("/tui/**", wheel_inc)
         wheel_exc = set(hatch_wheel.get("exclude", []))
         for secret_glob in (
+            "/**/*.dll",
+            "/**/*.so",
+            "/**/*.dylib",
             "/.local",
             "/.venv",
             "/.env*",
@@ -255,7 +262,9 @@ class InstallerTests(unittest.TestCase):
             .get("targets", {})
             .get("sdist", {})
         )
-        self.assertIn("/blind_exam/*-summary.json", set(hatch_sdist.get("include", [])))
+        sdist_inc = set(hatch_sdist.get("include", []))
+        for req_sdist in ("/jev_finder/**", "/finder.py", "/launch.py", "/blind_exam/*-summary.json"):
+            self.assertIn(req_sdist, sdist_inc)
         self.assertIn("/assets/readme/**", set(hatch_sdist.get("exclude", [])))
 
     def test_powershell_installer_parses_with_zero_errors(self) -> None:
@@ -396,7 +405,7 @@ class InstallerTests(unittest.TestCase):
             ".git/config",
             ".local/day2-swarm/release/out.zip",
             ".venv/Scripts/python.exe",
-            "tui/__pycache__/app.cpython-313.pyc",
+            "jev_finder/tui/__pycache__/app.cpython-313.pyc",
             ".env",
             ".env.local",
             "typesafeAPI_key.txt",
@@ -427,7 +436,10 @@ class InstallerTests(unittest.TestCase):
             "pyproject.toml",
             "requirements.txt",
             "launch.py",
-            "tui/compositor.py",
+            "jev_finder/__init__.py",
+            "jev_finder/finder.py",
+            "jev_finder/launch.py",
+            "jev_finder/tui/compositor.py",
             "finder.py",
             "assets/typesafeLogo.png",
             "example/rank.json",
@@ -500,7 +512,10 @@ class InstallerTests(unittest.TestCase):
                     "install-and-run.ps1",
                     "install-and-run.sh",
                     "launch.py",
-                    "tui/__init__.py",
+                    "jev_finder/__init__.py",
+                    "jev_finder/finder.py",
+                    "jev_finder/launch.py",
+                    "jev_finder/tui/__init__.py",
                     "finder.py",
                     "assets/logo.png",
                     "example/run.json",
@@ -546,7 +561,7 @@ class InstallerTests(unittest.TestCase):
                     require_launcher=True,
                 )
             self.assertIn("launch.py", str(ctx.exception))
-            self.assertIn("tui/", str(ctx.exception))
+            self.assertIn("jev_finder/tui/", str(ctx.exception))
 
     def test_rust_lib_bundling_modes_and_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -651,6 +666,8 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(names, sorted(names))
                 for required in bundler.CORE_REQUIRED_FILES:
                     self.assertIn(required, names)
+                self.assertTrue(any(n.startswith("jev_finder/") for n in names))
+                self.assertTrue(any(n.startswith("jev_finder/tui/") for n in names))
                 self.assertTrue(any(n.startswith("assets/") for n in names))
                 self.assertTrue(any(n.startswith("example/") for n in names))
                 for name in names:
@@ -682,7 +699,8 @@ class InstallerTests(unittest.TestCase):
                         any(n.startswith("rust/jev_fast/target/") for n in rnames)
                     )
                     zf.extract(expected_lib, extracted)
-                    zf.extract("jev_fast.py", extracted)
+                    zf.extract("jev_finder/__init__.py", extracted)
+                    zf.extract("jev_finder/jev_fast.py", extracted)
 
                 # Load jev_fast from the extracted root in an isolated subprocess.
                 sub_env = dict(os.environ)
@@ -696,7 +714,7 @@ class InstallerTests(unittest.TestCase):
                             "import pathlib, sys; "
                             "root = pathlib.Path(sys.argv[1]).resolve(); "
                             "sys.path.insert(0, str(root)); "
-                            "import jev_fast; "
+                            "from jev_finder import jev_fast; "
                             "assert jev_fast.available(), 'jev_fast did not load'; "
                             "assert jev_fast.library_path().resolve().parent == root"
                         ),

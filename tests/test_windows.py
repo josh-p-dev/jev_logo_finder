@@ -5,7 +5,7 @@ import unittest
 import cv2 as cv
 import numpy as np
 
-from windows import glyph_sizes, windows
+from jev_finder.windows import glyph_sizes, windows
 
 
 class WindowTests(unittest.TestCase):

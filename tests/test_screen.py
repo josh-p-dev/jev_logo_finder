@@ -6,7 +6,7 @@ from unittest.mock import patch
 import cv2 as cv
 import numpy as np
 
-import finder
+from jev_finder import finder
 
 
 class ScreenTests(unittest.TestCase):

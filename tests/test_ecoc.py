@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-import ecoc
+from jev_finder import ecoc
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OPENAPI_PATH = REPO_ROOT / "docs" / "jev" / "openapi.json"

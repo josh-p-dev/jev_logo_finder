@@ -7,12 +7,12 @@
   <a href="https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/quality-gates.yml"><img src="https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/quality-gates.yml/badge.svg" alt="Quality gates"></a>
   <a href="https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/rust.yml"><img src="https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/rust.yml/badge.svg" alt="Rust native accelerator"></a>
   <a href="example/auto.json"><img src="https://img.shields.io/badge/fast%20path-1%20call%20%C2%B7%20361%20ms-00F0FF?style=flat-square&labelColor=070812" alt="1 Call · 361 ms"></a>
-  <a href="RESEARCH.md#blind-round-2"><img src="https://img.shields.io/badge/blind%20R2-47%2F48%20(0%20FA)-B8FF00?style=flat-square&labelColor=070812" alt="47/48 Blind R2"></a>
+  <a href="docs/RESEARCH.md#blind-round-2"><img src="https://img.shields.io/badge/blind%20R2-47%2F48%20(0%20FA)-B8FF00?style=flat-square&labelColor=070812" alt="47/48 Blind R2"></a>
 </p>
 
 **It find typesafe logo fast — and now it finds literally anything else, too.** Drop in a massive cluttered image + tiny logo, *or* skip the logo file completely and just type what you want: every striped umbrella, every fake Waldo, or one weirdly specific viking under an umbrella. Powered by [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images) — stupid fast, fractions of a penny, and refuses to lie when nothing's there.
 
-**[Download & Run (v1.0.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** · **[Interactive Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Live Explorer](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Blind Exam (47/48)](RESEARCH.md#blind-round-2)**
+**[Download & Run (v1.0.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** · **[Interactive Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Live Explorer](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Blind Exam (47/48)](docs/RESEARCH.md#blind-round-2)**
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
@@ -71,13 +71,13 @@ Send the reference logo **once** in Jev's shared `state` and ask every question 
 
 ## Want the PhD Math, Full Receipts & Source Code?
 
-- **[Experiment Log (`RESEARCH.md`)](RESEARCH.md)** — Full Blind Round 2 (`47/48`, `0` FA) breakdown & all 14 live benchmark suites.
+- **[Experiment Log (`docs/RESEARCH.md`)](docs/RESEARCH.md)** — Full Blind Round 2 (`47/48`, `0` FA) breakdown & all 14 live benchmark suites.
 - **[Ranking & `--where` Rules (`docs/jev/rank.md`)](docs/jev/rank.md)** — One-request ranking, natural-language context filtering & tie-breaking.
 - **[Blind Exam (`blind_exam/README.md`)](blind_exam/README.md)** · **[Offline Viewer](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)** — 48-board blind protocol & offline rescoring kit.
-- **[Native Rust Engine (`rust/jev_fast/`)](rust/jev_fast/Cargo.toml)** · **[Benchmarks (`tools/bench_rust.py`)](tools/bench_rust.py)** — Zero-dep `cdylib` kernels & Python FFI (`jev_fast.py`).
+- **[Native Rust Engine (`rust/jev_fast/`)](rust/jev_fast/Cargo.toml)** · **[Benchmarks (`scripts/bench_rust.py`)](scripts/bench_rust.py)** — Zero-dep `cdylib` kernels & Python FFI (`jev_finder/jev_fast.py`).
 - **[Jev 1.14 Field Guide (`docs/jev/README.md`)](docs/jev/README.md)** — Primitives, image limits, packing playbooks & API reference.
-- **[ECOC Screening (`ecoc.py`)](ecoc.py)** · [Guide](docs/ecoc-screening.md) — Projective-plane error-correcting codes & packing proofs.
-- **[PR Gate (`jev_gate.py`)](jev_gate.py)** & **[Metacog (`jev_metacog.py`)](jev_metacog.py)** — System One PR auditor ([guide](docs/jev-pr-gate.md)) & router/curator ([guide](docs/metacognitive-jev.md)).
+- **[ECOC Screening (`jev_finder/ecoc.py`)](jev_finder/ecoc.py)** · [Guide](docs/ecoc-screening.md) — Projective-plane error-correcting codes & packing proofs.
+- **[PR Gate (`jev_finder/jev_gate.py`)](jev_finder/jev_gate.py)** & **[Metacog (`jev_finder/jev_metacog.py`)](jev_finder/jev_metacog.py)** — System One PR auditor ([guide](docs/jev-pr-gate.md)) & router/curator ([guide](docs/metacognitive-jev.md)).
 
 <details>
 <summary><strong>Exact Receipts, Rust Benchmarks, Packing Law &amp; Full Repo Map</strong></summary>
@@ -98,9 +98,9 @@ Send the reference logo **once** in Jev's shared `state` and ask every question 
 | **Multi-cat Toys (`2560×1595`)** | `10.18 s` | `209` | `580,615` (`$0.024386`) | `13` hits (`octopus: 2`, `striped people: 11`, `bus: 0`) · [`toys_batch.json`](example/toys_batch.json) |
 | **4K Waldo Odlaw (`3564×2256`)** | `2,610.9 ms` | `33` | `103,671` (`$0.004354`) | `36×49` occluded Odlaw (`0.77 → 0.09`, 4/4 on 4K) · [PR #58](https://github.com/josh-p-dev/jev_logo_finder/pull/58) |
 
-*Snapshot note:* Blind Round 2's 144 live queries (`47/48`, `95/96` present, `48/48` absent, `$0.02047`) ran on the archived Round 2 solver snapshot ([reproduce offline](blind_exam/README.md#reproduce-round-2)); current `main` keeps exact Rank `#1` `[1176, 599, 21, 30]` parity with `fast_cv.py` (`1,479` hero proposals).
+*Snapshot note:* Blind Round 2's 144 live queries (`47/48`, `95/96` present, `48/48` absent, `$0.02047`) ran on the archived Round 2 solver snapshot ([reproduce offline](blind_exam/README.md#reproduce-round-2)); current `main` keeps exact Rank `#1` `[1176, 599, 21, 30]` parity with `jev_finder/fast_cv.py` (`1,479` hero proposals).
 
-### Native Rust (`rust/jev_fast/`) vs Pure Python (`tools/bench_rust.py`)
+### Native Rust (`rust/jev_fast/`) vs Pure Python (`scripts/bench_rust.py`)
 
 | Kernel / Pipeline | Pure Python | Native Rust (`jev_fast`) | Speedup |
 | --- | ---: | ---: | ---: |
@@ -123,13 +123,13 @@ $$(T - 1) \cdot V_{\text{ref}} < T \cdot (Q - 1) \cdot V_p$$
 
 ```sh
 # Offline receipt replay (toggle Hide region: 0.85 -> 0.04) & 4-grid proof
-python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
+python -m jev_finder.replay assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
   example/pure.json replay.html
-python proof.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
+python -m jev_finder.proof assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
   example/run.json proof.png
 
 # Full offline CI parity (7/7 checks: Python 3.10-3.13 + Rust Ubuntu/Win)
-ruff check . && python tools/check_docs.py \
+ruff check . && python scripts/check_docs.py \
   && python scripts/check_repo_hygiene.py
 python -m unittest discover -s tests -v
 python -m unittest discover -s blind_exam -p "test_*.py" -v
@@ -138,27 +138,27 @@ python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
 
 # Optional native Rust build + head-to-head benchmark (~4s offline)
 cargo build --release --manifest-path rust/jev_fast/Cargo.toml
-python tools/bench_rust.py
+python scripts/bench_rust.py
 ```
 
 ### Full Repo Map
 
 #### Core Solver & Native Rust
 - **[`finder.py`](finder.py)** — Main CLI & search router (`--mode`, `--where`, `--find`, `--all`, `--any-angle`, `--offline`, `--replay`).
-- **[`jev.py`](jev.py)** — Pooled multipart `jev-1.14.0` client, image bounds & `<= 32 MiB` validator, `zstd`/`gzip` compression, telemetry.
-- **[`fast_cv.py`](fast_cv.py)** · **[`imaging.py`](imaging.py)** — Fast CV shortlisting, Strategy A-72 rotation matching, EXIF & alpha matte loader.
-- **[`ranking.py`](ranking.py)** · **[`pyramid.py`](pyramid.py)** · **[`windows.py`](windows.py)** — 1-call ranking + `--where` context crops, 4K/8K tile search + Masked IOR + causal erase checks.
-- **[`jev_fast.py`](jev_fast.py)** · **[`rust/jev_fast/`](rust/jev_fast/Cargo.toml)** · **[`tools/bench_rust.py`](tools/bench_rust.py)** — Zero-dep Rust `cdylib` kernels (`ctypes` FFI, `JEV_DISABLE_RUST=1` pure-Python fallback).
+- **[`jev_finder/jev.py`](jev_finder/jev.py)** — Pooled multipart `jev-1.14.0` client, image bounds & `<= 32 MiB` validator, `zstd`/`gzip` compression, telemetry.
+- **[`jev_finder/fast_cv.py`](jev_finder/fast_cv.py)** · **[`jev_finder/imaging.py`](jev_finder/imaging.py)** — Fast CV shortlisting, Strategy A-72 rotation matching, EXIF & alpha matte loader.
+- **[`jev_finder/ranking.py`](jev_finder/ranking.py)** · **[`jev_finder/pyramid.py`](jev_finder/pyramid.py)** · **[`jev_finder/windows.py`](jev_finder/windows.py)** — 1-call ranking + `--where` context crops, 4K/8K tile search + Masked IOR + causal erase checks.
+- **[`jev_finder/jev_fast.py`](jev_finder/jev_fast.py)** · **[`rust/jev_fast/`](rust/jev_fast/Cargo.toml)** · **[`scripts/bench_rust.py`](scripts/bench_rust.py)** — Zero-dep Rust `cdylib` kernels (`ctypes` FFI, `JEV_DISABLE_RUST=1` pure-Python fallback).
 
 #### Launcher, Packaging & Verification
-- **[`launch.py`](launch.py)** · **[`tui/`](tui/__init__.py)** — 60 FPS GPU Live Visual Hunt Studio (`[G]` Arrangement Mode, `[←]/[→]` whip-snap, SSE streaming, 0-key demos, `RiveR - Solo`, `38 FPS` Rust Sixel).
+- **[`launch.py`](launch.py)** · **[`jev_finder/tui/`](jev_finder/tui/__init__.py)** — 60 FPS GPU Live Visual Hunt Studio (`[G]` Arrangement Mode, `[←]/[→]` whip-snap, SSE streaming, 0-key demos, `RiveR - Solo`, `38 FPS` Rust Sixel).
 - **[`pyproject.toml`](pyproject.toml)** · **[`run-windows.bat`](run-windows.bat)** · **[`install-and-run.ps1`](install-and-run.ps1)** · **[`install-and-run.sh`](install-and-run.sh)** · **[`scripts/build_release_bundle.py`](scripts/build_release_bundle.py)** — 1-click installers, wheel/sdist packaging & release bundler.
-- **[`replay.py`](replay.py)** · **[`proof.py`](proof.py)** · **[`example/`](example/trials.json)** · **[`benchmark.py`](benchmark.py)** — Strict-CSP offline `replay.html`, 4-grid `proof.png`, recorded receipts (incl. [`toys_batch.json`](example/toys_batch.json)) & synthetic suites.
-- **[`tools/check_docs.py`](tools/check_docs.py)** · **[`scripts/check_repo_hygiene.py`](scripts/check_repo_hygiene.py)** · **[`docs/quality-gates.md`](docs/quality-gates.md)** — OpenAPI schema, link & secret hygiene gates.
+- **[`jev_finder/replay.py`](jev_finder/replay.py)** · **[`jev_finder/proof.py`](jev_finder/proof.py)** · **[`example/`](example/trials.json)** · **[`jev_finder/benchmark.py`](jev_finder/benchmark.py)** — Strict-CSP offline `replay.html`, 4-grid `proof.png`, recorded receipts (incl. [`toys_batch.json`](example/toys_batch.json)) & synthetic suites.
+- **[`scripts/check_docs.py`](scripts/check_docs.py)** · **[`scripts/check_repo_hygiene.py`](scripts/check_repo_hygiene.py)** · **[`docs/quality-gates.md`](docs/quality-gates.md)** — OpenAPI schema, link & secret hygiene gates.
 
 #### Research Modules & Agent Docs
-- **[`blind_exam/`](blind_exam/README.md)** · **[`tools/blind_predict.py`](tools/blind_predict.py)** · **[`tools/blind_compare.py`](tools/blind_compare.py)** — 48-board blind exam protocol (`protocol.sha256`, Round 1 summaries, Round 2 scorer).
-- **[`ecoc.py`](ecoc.py)** · **[`jev_gate.py`](jev_gate.py)** · **[`jev_metacog.py`](jev_metacog.py)** — Standalone offline-verified ECOC screening, PR integrity gate & metacognitive extensions.
+- **[`blind_exam/`](blind_exam/README.md)** · **[`scripts/blind_predict.py`](scripts/blind_predict.py)** · **[`scripts/blind_compare.py`](scripts/blind_compare.py)** — 48-board blind exam protocol (`protocol.sha256`, Round 1 summaries, Round 2 scorer).
+- **[`jev_finder/ecoc.py`](jev_finder/ecoc.py)** · **[`jev_finder/jev_gate.py`](jev_finder/jev_gate.py)** · **[`jev_finder/jev_metacog.py`](jev_finder/jev_metacog.py)** — Standalone offline-verified ECOC screening, PR integrity gate & metacognitive extensions.
 - **[`AGENTS.md`](AGENTS.md)** · **[`docs/jev/README.md`](docs/jev/README.md)** — Engineering rules + 11-doc Jev `1.14.0` reference (`openapi.json`, `llms.txt`, `vision-search-playbook.md`).
 
 </details>
