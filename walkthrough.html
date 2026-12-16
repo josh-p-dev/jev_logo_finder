@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
-<title>Real-App Directed 1080p60 Walkthrough — *typesafe logo finder (jev-1.14.0)</title>
+<title>Walkthrough — *typesafe logo finder</title>
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">
-<meta name="description" content="Full ~15m Real-App Directed 1080p60 Walkthrough of *typesafe logo finder (launch.py --web): every tab [0]-[5], BYO-key [L] LIVE Jev jev-1.14.0 hunt on unseen images, [G] Arrange, [->] whip-snap across Waldo, silky UI SFX & live RiveR - Solo deck.">
+<meta name="description" content="15-minute walkthrough of *typesafe logo finder on TypeSafe Jev (jev-1.14.0): locking a 21x30 logo in 361 ms, how System One Jev differs from chat models, and reference-free plain-English search on crowded images.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">
-<meta property="og:title" content="Real-App Directed 1080p60 Walkthrough — *typesafe logo finder (jev-1.14.0)">
-<meta property="og:description" content="Full 1080p60 two-host walkthrough clicking every live tab [0]-[5], BYO TYPESAFE_API_KEY Live Jev [L] hunt, [G] Arrange + [I] Isolate + [->] whip-snap across Waldo.">
+<meta property="og:title" content="Walkthrough — *typesafe logo finder">
+<meta property="og:description" content="15-minute walkthrough covering 361 ms logo lock, causal erase verification, decoy veto, and plain-English multi-target search with your own TYPESAFE_API_KEY.">
 <meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/media/walkthrough-v4-poster.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Real-App Directed 1080p60 Walkthrough — *typesafe logo finder">
-<meta name="twitter:description" content="1920x1080 @ 60 FPS Real-App Directed Walkthrough of *typesafe logo finder + BYO-key Live Jev jev-1.14.0 + silky UI SFX + live RiveR - Solo deck.">
+<meta name="twitter:title" content="Walkthrough — *typesafe logo finder">
+<meta name="twitter:description" content="15-minute walkthrough of *typesafe logo finder on jev-1.14.0: 361 ms logo lock, how Jev works, and reference-free plain-English search.">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 :root{
@@ -405,9 +405,9 @@ h1{
   <nav class="topbar" aria-label="Portfolio Navigation">
     <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver nowrap">jev-1.14.0</span></span>
     <div class="suite-nav">
-      <a class="suite-pill" href="./">Live Showcase</a>
-      <a class="suite-pill active" href="./walkthrough.html" aria-current="page">1080p60 Walkthrough</a>
-      <a class="suite-pill" href="./challenge.html">48-Board Blind Exam</a>
+      <a class="suite-pill" href="./">Demo</a>
+      <a class="suite-pill active" href="./walkthrough.html" aria-current="page">Walkthrough</a>
+      <a class="suite-pill" href="./challenge.html">Blind Exam</a>
       <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer">Download v1.1.0</a>
       <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
@@ -418,19 +418,19 @@ h1{
   <div class="os-cascade">
     <div class="os-window">
       <div class="win-titlebar">
-        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> launch.py --web <span class="dim">// 1920×1080 @ 60 FPS REAL-APP DIRECTED WALKTHROUGH</span></span>
+        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> launch.py --web <span class="dim">// walkthrough (15:16)</span></span>
         <span class="win-ctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
       </div>
 
       <main>
         <div class="status-strip">
-          <span class="status-badge">● REAL-APP DIRECTED WALKTHROUGH // 1920×1080 @ 60 FPS</span>
-          <span class="status-tag">VOICE + REAL APP UI SFX + LIVE RiveR - Solo</span>
+          <span class="status-badge">● FULL WALKTHROUGH · 15:16</span>
+          <span class="status-tag">jev-1.14.0 · 7 CHAPTERS</span>
         </div>
 
-        <h1>REAL-APP 0-TO-100 DIRECTED WALKTHROUGH</h1>
+        <h1>HOW IT WORKS</h1>
         <p class="lead">
-          A full 26-shot, <strong>1920×1080 @ 60 FPS</strong> guided walkthrough captured inside the real running <code>launch.py --web</code> studio and paired with bespoke explainer cutaways: click through every Mode 1 tab (<code>[0] TITLE</code> → <code>[1] AUTO</code> + <code>[TAB]</code> macro loupe → <code>[2] RANK</code> → <code>[4] ERASE</code> → <code>[3] VETO</code> → <code>[5] EXAM</code>), paste your own <code>TYPESAFE_API_KEY</code> into <code>[L] LIVE</code> to hunt comma queries live on <strong>Jev 1.14.0</strong>, and inspect <code>[G] ARRANGE</code> + <code>[I]</code> Isolate + <code>[→]</code> whip-snaps onto Waldo.
+          Start from scratch: find a <code>21×30</code> pink cube among 1,486 lookalikes in <strong>361 ms</strong> (<code>$0.00004</code>), see why TypeSafe’s <strong>Jev 1.14.0</strong> works differently from chat models, then drop the logo file completely and run comma-separated plain-English searches on your own images with <code>TYPESAFE_API_KEY</code>.
         </p>
 
         <div class="theater-frame">
@@ -443,14 +443,14 @@ h1{
             preload="metadata"
             poster="./media/walkthrough-v4-poster.jpg"
             src="./media/app-walkthrough-v4.mp4"
-            aria-label="1080p60 Real-App Directed Walkthrough of *typesafe logo finder"
+            aria-label="Walkthrough of *typesafe logo finder on Jev 1.14.0"
           ></video>
         </div>
 
         <div class="audio-sync-bar">
           <div class="audio-copy">
-            <strong>Voice + Real App UI SFX + <code>RiveR - Solo</code> Soundtrack:</strong>
-            Two-host narration and the real running app&#39;s warm silky <code>SfxEngine</code> UI foley (hover ticks, shutter snaps, whip-snap whooshes, radar pings, mask thuds, lock chimes, veto glitches) are embedded in the video; <code>RiveR - Solo</code> plays automatically via the HTML music deck below (<code>[M]</code> to toggle independently).
+            <strong>Audio:</strong>
+            Narration and app UI sounds are embedded in the video. <code>RiveR - Solo</code> plays separately in the player below (<code>[M]</code> to mute).
           </div>
           <div class="audio-controls">
             <button id="yt-toggle" class="yt-toggle-btn" type="button" aria-pressed="true">
@@ -466,99 +466,99 @@ h1{
           <div id="yt-embed-box" class="yt-embed-box"></div>
           <div class="yt-meta">
             <strong>OFFICIAL STREAM · RiveR - Solo (YouTube ID: 72QAAOaYW2M)</strong><br>
-            <span id="yt-status-txt">Plays automatically behind the voice + app SFX walkthrough and loops seamlessly ([M] to mute independently).</span>
+            <span id="yt-status-txt">Plays at low volume behind the walkthrough and loops ([M] to mute).</span>
           </div>
         </div>
 
         <div class="chapter-hd">
-          <span>Chapter Jumps (Click to Seek &amp; Play)</span>
+          <span>Chapters</span>
           <span id="time-readout" class="time-readout">00:00.0 / 15:16.8</span>
         </div>
         <div id="chapter-grid" class="chapter-grid" role="group" aria-label="Walkthrough video chapters">
           <button class="chap-btn active" type="button" data-seek="0.00">
-            <span class="chap-top"><span>01 · S01–S04</span><span>00:00.0</span></span>
-            <span class="chap-title">48-Hour Contest Dare</span>
-            <span class="chap-sub">Zoom 1,486 pink cubes, boot [0] TITLE &amp; 361 ms live [1] AUTO lock</span>
+            <span class="chap-top"><span>01</span><span>00:00.0</span></span>
+            <span class="chap-title">The Logo Challenge</span>
+            <span class="chap-sub">1,486 pink lookalikes, opening the app, and a 361 ms lock</span>
           </button>
           <button class="chap-btn" type="button" data-seek="118.60">
-            <span class="chap-top"><span>02 · S05–S08</span><span>01:58.6</span></span>
-            <span class="chap-title">What Even IS Jev?</span>
-            <span class="chap-sub">0-to-100 API &amp; tokens explainer, chat vs System One, 4 primitives &amp; 33x packing</span>
+            <span class="chap-top"><span>02</span><span>01:58.6</span></span>
+            <span class="chap-title">What Is Jev?</span>
+            <span class="chap-sub">APIs and tokens from zero, chat models vs System One, 4 primitives, and shared state</span>
           </button>
           <button class="chap-btn" type="button" data-seek="275.75">
-            <span class="chap-top"><span>03 · S09–S13</span><span>04:35.8</span></span>
-            <span class="chap-title">Mode 1 Live Tab Tour</span>
-            <span class="chap-sub">[TAB] macro loupe, [2] RANK, [4] ERASE counter-check, [3] VETO &amp; [5] EXAM</span>
+            <span class="chap-top"><span>03</span><span>04:35.8</span></span>
+            <span class="chap-title">Inside Logo Mode</span>
+            <span class="chap-sub">Macro zoom, 12-crop ranking, erase check (85% → 4%), decoy veto, and 47/48 blind exam</span>
           </button>
           <button class="chap-btn" type="button" data-seek="472.48">
-            <span class="chap-top"><span>04 · S14–S16</span><span>07:52.5</span></span>
-            <span class="chap-title">Mode 2: BYO Key [L] LIVE</span>
-            <span class="chap-sub">Delete the logo PNG, paste TYPESAFE_API_KEY &amp; trigger comma-query Live Jev hunt</span>
+            <span class="chap-top"><span>04</span><span>07:52.5</span></span>
+            <span class="chap-title">Search Without a Logo</span>
+            <span class="chap-sub">Drop any image into [L] LIVE, add TYPESAFE_API_KEY, and search in plain English</span>
           </button>
           <button class="chap-btn" type="button" data-seek="575.15">
-            <span class="chap-top"><span>05 · S17–S20</span><span>09:35.1</span></span>
-            <span class="chap-title">Under the Hood of Mode 2</span>
-            <span class="chap-sub">Wave 1 neon radar, IOR gray mask discovery &amp; Causal Courtroom Part 1 &amp; 2</span>
+            <span class="chap-top"><span>05</span><span>09:35.1</span></span>
+            <span class="chap-title">How Multi-Target Search Works</span>
+            <span class="chap-sub">HD tile sweeps, gray-mask repeat discovery (IOR), and 4-check candidate verification</span>
           </button>
           <button class="chap-btn" type="button" data-seek="742.40">
-            <span class="chap-top"><span>06 · S21–S22</span><span>12:22.4</span></span>
-            <span class="chap-title">60 FPS Studio Tour</span>
-            <span class="chap-sub">[G] Arrange 9 cards, category count filters, [I] Isolate flip &amp; [-&gt;] whip-snap to Waldo</span>
+            <span class="chap-top"><span>06</span><span>12:22.4</span></span>
+            <span class="chap-title">Browsing Results</span>
+            <span class="chap-sub">[G] match grid, category counts, [I] tight crops vs context, and arrow-key jump</span>
           </button>
           <button class="chap-btn" type="button" data-seek="803.55">
-            <span class="chap-top"><span>07 · S23–S26</span><span>13:23.5</span></span>
-            <span class="chap-title">Honesty, Math &amp; Next Builds</span>
-            <span class="chap-sub">4K Odlaw, unseen robots/dinos honesty, real visual inspectors &amp; v1.1.0 1-click install</span>
+            <span class="chap-top"><span>07</span><span>13:23.5</span></span>
+            <span class="chap-title">Limits &amp; What to Build Next</span>
+            <span class="chap-sub">4K Waldo, unseen zero-shot recall (robots/dinosaurs), inspection use cases, and v1.1.0 install</span>
           </button>
         </div>
 
         <div class="cta-row">
-          <a class="btn-cta" href="./">Launch the Interactive Showcase in Your Browser →</a>
+          <a class="btn-cta" href="./">Try the Interactive Demo →</a>
           <a class="btn-sec" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer">Download v1.1.0 ↗</a>
-          <a class="btn-ghost" href="./challenge.html">Inspect 48-Board Blind Exam →</a>
+          <a class="btn-ghost" href="./challenge.html">48-Board Blind Exam →</a>
         </div>
 
         <div class="glitch-rail" aria-hidden="true">
-          <span class="rail-badge"><span class="rail-check"></span> END ARCHITECTURE HIGHLIGHTS <span class="rail-check"></span></span>
+          <span class="rail-badge"><span class="rail-check"></span> UNDER THE HOOD <span class="rail-check"></span></span>
         </div>
 
-        <h2 class="section-hd">What You Are Seeing in the Final Architecture</h2>
+        <h2 class="section-hd">What’s Inside</h2>
         <ul class="build-list">
           <li class="build-item b-lime">
             <span class="build-num">01</span>
             <div class="build-copy">
-              <strong>4-Primitive Jev 1.14.0 Verification (<code>9/9</code>, zero false positives on Toys spread in <code>19.88s</code>)</strong>
-              Pairs counterfactual <code>noul</code> erase checks, <code>choice</code> exact-vs-decoy discrimination, <code>score</code> 0–3 match grading, and tight <code>box</code> localization so lookalikes get filtered out instead of guessed.
+              <strong>4-Primitive Verification (<code>9/9</code>, zero false alarms on Toys in <code>19.88s</code>)</strong>
+              Runs causal erase (<code>noul</code>), order-balanced exact-vs-decoy <code>choice</code>, 0–3 <code>score</code>, and tight <code>box</code> localization together so lookalikes get dropped instead of guessed.
             </div>
           </li>
           <li class="build-item">
             <span class="build-num">02</span>
             <div class="build-copy">
-              <strong>Comma Multi-Category <code>--find</code> + <code>--all</code> Batching</strong>
-              Skip the reference PNG and pass comma-separated plain-English descriptions in one run, finding every instance across categories with clean absent veto when a target isn't there.
+              <strong>Comma-Separated <code>--find --all</code> Search</strong>
+              Skip the reference PNG and pass plain-English queries separated by commas; returns counts per category and exits cleanly (<code>exit 2</code>) when nothing matches.
             </div>
           </li>
           <li class="build-item b-pink">
             <span class="build-num">03</span>
             <div class="build-copy">
-              <strong>60 FPS Tight Isolated Arrangement Mode + Whip-Snap + Tactile WebAudio <code>SfxEngine</code></strong>
-              Hit <code>[I]</code> to isolate detections by category into tight side-by-side cards, click any card to dive in, and step smoothly across targets with <code>[←]</code> / <code>[→]</code> accompanied by zero-dependency procedural UI foley.
+              <strong>Interactive Match Grid &amp; Zoom (<code>launch.py --web</code>)</strong>
+              Press <code>[G]</code> to browse matches by category, flip <code>[I]</code> between tight crops and surrounding context, click any hit to zoom in, and step across matches with <code>[←]</code> / <code>[→]</code>.
             </div>
           </li>
           <li class="build-item b-yellow">
             <span class="build-num">04</span>
             <div class="build-copy">
-              <strong>Zero-Dep Native Rust <code>jev_fast</code> Accelerator (automatic Python fallback)</strong>
-              Standalone Rust kernels hit <code>77×</code> faster 4K ink layers, <code>23.9×</code> NMS box dedupe, <code>18.6×</code> halftone dithering, and <code>5.6×</code> Sixel encoding—falling back cleanly to Python if uncompiled.
+              <strong>Native Rust <code>jev_fast</code> Accelerator (Python fallback)</strong>
+              Zero-dependency Rust kernels speed up 4K ink extraction <code>77×</code>, NMS <code>23.9×</code>, Bayer halftone <code>18.6×</code>, and Sixel encoding <code>5.6×</code>, falling back to Python automatically when uncompiled.
             </div>
           </li>
         </ul>
 
         <details class="archive-details">
-          <summary>Deprecated Day 1 Archive Clip — superseded by final architecture; for historical reference only</summary>
+          <summary>Older Day-1 Clip (archived)</summary>
           <div class="archive-body">
             <p class="archive-note">
-              Historical Day 1 recording (does not show 4-primitive verification, comma multi-category <code>--find --all</code>, Arrangement Mode, or Rust <code>jev_fast</code>). Loaded only when you press play.
+              Earlier prototype clip kept for reference (before multi-category <code>--find --all</code>, the match grid, and Rust <code>jev_fast</code>). Loaded only if you press play.
             </p>
             <video class="archive-video" controls preload="none" playsinline src="./walkthrough.mp4" aria-label="Deprecated Day 1 archive clip for historical reference only"></video>
           </div>
@@ -571,7 +571,7 @@ h1{
 <footer class="receipts-footer">
   <div class="receipts-card">
     <div class="receipts-bar">
-      <h2>Want the PhD Math &amp; Receipts?</h2>
+      <h2>Math, Benchmarks &amp; Source</h2>
       <span class="r-ctl" aria-hidden="true"><b>_</b><b class="x">×</b></span>
     </div>
     <div class="receipts-body">
