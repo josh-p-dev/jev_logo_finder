@@ -264,6 +264,7 @@ class TestLauncherTui(unittest.TestCase):
                 port=0,
             )
             url = srv.start(open_browser=False)
+            self.assertTrue(srv.browser_url.startswith("http://localhost:"), srv.browser_url)
             try:
                 img = Image.new("RGB", (320, 180), (255, 30, 138))
                 srv.update_frame(img, state={"scene": "title", "muted": False, "paused": False})
@@ -1086,13 +1087,16 @@ class TestLauncherTui(unittest.TestCase):
         self.assertIn('localAudio.addEventListener("ended"', _HTML_PAGE)
         self.assertIn("localAudio.currentTime = 0;", _HTML_PAGE)
 
-        # 3. YouTube IFrame infinite loop (loop=1&playlist=, listening + setLoop, onStateChange ENDED -> seekTo(0) + playVideo)
+        # 3. YouTube IFrame infinite loop + localhost Error-150 prevention (#99)
         self.assertIn("loop=1&playlist=", _HTML_PAGE)
         self.assertIn('event: "listening"', _HTML_PAGE)
         self.assertIn('postYT("setLoop", [true])', _HTML_PAGE)
         self.assertIn('msg.event === "onStateChange" && msg.info === 0', _HTML_PAGE)
         self.assertIn('postYT("seekTo", [0, true])', _HTML_PAGE)
         self.assertIn('postYT("playVideo")', _HTML_PAGE)
+        self.assertIn('f.referrerPolicy = "strict-origin-when-cross-origin"', _HTML_PAGE)
+        self.assertIn('window.location.hostname === "127.0.0.1"', _HTML_PAGE)
+        self.assertIn("window.__jevAudio", _HTML_PAGE)
 
         # 4. High-recall max_matches server clamp: default 48, accepts 64, clamps >64 to 64
         seen_caps: list[int] = []

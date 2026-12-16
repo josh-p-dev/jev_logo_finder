@@ -74,6 +74,9 @@ def discover_local_audio(
         common_audio = _repo_common_audio_dir()
         if common_audio is not None and common_audio not in search_dirs:
             search_dirs.append(common_audio)
+        user_cache_audio = Path.home() / ".cache" / "typesafe-logo-finder" / "audio"
+        if user_cache_audio not in search_dirs:
+            search_dirs.append(user_cache_audio)
 
     for folder in search_dirs:
         if not folder.is_dir():

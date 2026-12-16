@@ -392,9 +392,9 @@ class LauncherApp:
                     }
                 )
                 self._web.start(open_browser=self.config.open_browser)
-            elif self.config.open_browser and self._web.url:
+            elif self.config.open_browser and self._web.browser_url:
                 with contextlib.suppress(OSError, webbrowser.Error):
-                    webbrowser.open(self._web.url, new=2)
+                    webbrowser.open(self._web.browser_url, new=2)
         elif k == "l":
             self.run_interactive_live_wizard()
 
@@ -454,7 +454,7 @@ class LauncherApp:
             metrics_line=metrics_line,
             candidates_lines=cand_lines,
             audio_line=audio_line,
-            web_url=self._web.url if self._web is not None else "",
+            web_url=self._web.browser_url if self._web is not None else "",
             paused=self.paused,
             cols=geom.cols,
         )
@@ -517,9 +517,9 @@ class LauncherApp:
                     "fps": 60,
                 }
             )
-            url = self._web.start(open_browser=self.config.open_browser)
+            self._web.start(open_browser=self.config.open_browser)
             # Always emit the live local URL cleanly so users & automated runners can find it instantly
-            print(f"*typesafe logo finder // 60 FPS HD Canvas live at: {url}", flush=True)
+            print(f"*typesafe logo finder // 60 FPS HD Canvas live at: {self._web.browser_url}", flush=True)
 
         old_termios = None
         if os.name != "nt" and not self.config.headless and sys.stdin and sys.stdin.isatty():

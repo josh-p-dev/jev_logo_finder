@@ -251,7 +251,7 @@ _HTML_PAGE = f"""<!doctype html>
     width: 100%; height: 100%; display: block;
   }}
   #yt-wrap {{
-    position: fixed; width: 1px; height: 1px; left: -9999px; top: -9999px;
+    position: fixed; width: 240px; height: 135px; left: -9999px; top: -9999px;
     opacity: 0.001; pointer-events: none;
   }}
 </style>
@@ -542,6 +542,11 @@ _HTML_PAGE = f"""<!doctype html>
   let audioMode = "none";
   let audioUnlocked = false;
   let ytFrame = null;
+  let ytReady = false;
+  let ytPlaying = false;
+  let ytMuted = true;
+  let ytError = null;
+  let ytTime = 0;
 
   // Real WebAudio AnalyserNode FFT + Tactile SfxEngine
   let audioCtx = null, analyser = null, freqBins = null, analyserAttached = false;
@@ -987,19 +992,30 @@ _HTML_PAGE = f"""<!doctype html>
     ytFrame.contentWindow.postMessage(JSON.stringify({{ event: "command", func, args }}), "*");
   }}
 
+  function playYTUnmuted() {{
+    if (!ytFrame || isMuted) return;
+    postYT("setLoop", [true]);
+    postYT("unMute");
+    postYT("setVolume", [100]);
+    postYT("playVideo");
+  }}
+
   function mountYT(unmuted) {{
     if (ytFrame) return;
     const f = document.createElement("iframe");
-    f.allow = "autoplay; encrypted-media";
-    f.src = "https://www.youtube.com/embed/" + YT_ID + "?enablejsapi=1&autoplay=1&loop=1&playlist=" + YT_ID + "&mute=" + (unmuted ? "0" : "1") + "&controls=0&playsinline=1";
+    f.width = "240";
+    f.height = "135";
+    f.referrerPolicy = "strict-origin-when-cross-origin";
+    f.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
+    const startUnmuted = Boolean(unmuted && audioUnlocked && !isMuted);
+    const originParam = encodeURIComponent(window.location.origin);
+    f.src = "https://www.youtube.com/embed/" + YT_ID
+      + "?enablejsapi=1&autoplay=1&loop=1&playlist=" + YT_ID
+      + "&mute=" + (startUnmuted ? "0" : "1")
+      + "&controls=0&playsinline=1&widgetid=1&origin=" + originParam;
     f.onload = () => {{
       try {{
         f.contentWindow?.postMessage(JSON.stringify({{ event: "listening", id: 1, channel: "widget" }}), "*");
-        postYT("setLoop", [true]);
-        if (!isMuted) {{
-          postYT("unMute");
-          postYT("playVideo");
-        }}
       }} catch (_) {{}}
     }};
     document.getElementById("yt-wrap").appendChild(f);
@@ -1015,11 +1031,38 @@ _HTML_PAGE = f"""<!doctype html>
     }}
   }});
 
-  // Bulletproof infinite loop listener for YouTube IFrame API (ENDED === 0 -> seekTo(0) + playVideo)
+  // YouTube IFrame API state, unmute handoff, and infinite loop listener
   window.addEventListener("message", (ev) => {{
     if (audioMode !== "youtube" || typeof ev.data !== "string" || !ev.data.startsWith("{{")) return;
     try {{
       const msg = JSON.parse(ev.data);
+      if (msg.event === "onReady") {{
+        ytReady = true;
+        postYT("setLoop", [true]);
+        if (isMuted) postYT("mute");
+        else if (audioUnlocked) playYTUnmuted();
+        return;
+      }}
+      if (msg.event === "onError") {{
+        ytError = msg.info;
+        if (!isMuted) audioBanner.style.display = "block";
+        return;
+      }}
+      const info = msg.info;
+      if (msg.event === "infoDelivery" && info && typeof info === "object") {{
+        if (typeof info.playerState === "number") ytPlaying = (info.playerState === 1);
+        if (typeof info.muted === "boolean") ytMuted = info.muted;
+        if (typeof info.currentTime === "number") ytTime = info.currentTime;
+        if (ytPlaying && !ytMuted && !isMuted) {{
+          audioBanner.style.display = "none";
+        }}
+      }}
+      if (msg.event === "onStateChange" && typeof info === "number") {{
+        ytPlaying = (info === 1);
+        if (ytPlaying && !ytMuted && !isMuted) {{
+          audioBanner.style.display = "none";
+        }}
+      }}
       const isEnded = (msg.event === "onStateChange" && msg.info === 0)
         || (msg.event === "infoDelivery" && msg.info && msg.info.playerState === 0);
       if (isEnded && !isMuted) {{
@@ -1047,27 +1090,37 @@ _HTML_PAGE = f"""<!doctype html>
         }}).catch(() => {{ audioBanner.style.display = "block"; }});
       }}
     }} else if (audioMode === "youtube") {{
-      if (isMuted) postYT("mute");
-      else {{ mountYT(true); postYT("setLoop", [true]); postYT("unMute"); postYT("playVideo"); }}
+      if (isMuted) {{
+        postYT("mute");
+        audioBanner.style.display = "none";
+      }} else {{
+        mountYT(audioUnlocked);
+        if (audioUnlocked) {{
+          playYTUnmuted();
+        }}
+      }}
     }}
   }}
 
   window.unlockAudio = function() {{
     audioUnlocked = true;
-    audioBanner.style.display = "none";
     if (audioMode === "local") {{
       localAudio.loop = true;
       ensureAnalyser();
       if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {{}});
       localAudio.muted = isMuted;
-      localAudio.play().catch(() => {{}});
+      localAudio.play().then(() => {{
+        audioBanner.style.display = "none";
+      }}).catch(() => {{
+        audioBanner.style.display = "block";
+      }});
     }} else if (audioMode === "youtube") {{
       mountYT(!isMuted);
       if (!isMuted) {{
-        postYT("setLoop", [true]);
-        postYT("unMute");
-        postYT("playVideo");
-        setTimeout(() => {{ postYT("setLoop", [true]); postYT("unMute"); postYT("playVideo"); }}, 300);
+        audioBanner.style.display = "none";
+        playYTUnmuted();
+        setTimeout(() => {{ if (!isMuted && (!ytPlaying || ytMuted)) playYTUnmuted(); }}, 300);
+        setTimeout(() => {{ if (!isMuted && (!ytPlaying || ytMuted)) playYTUnmuted(); }}, 850);
       }}
     }}
     sfx.unlock();
@@ -1312,7 +1365,10 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = dotCol;
     ctx.beginPath(); ctx.arc(x + 14, cy, 3.5, 0, Math.PI * 2); ctx.fill();
 
-    const sec = Math.floor((localAudio.currentTime || (74 + t)) % 208);
+    const rawSec = audioMode === "local"
+      ? (localAudio.currentTime || 0)
+      : (audioMode === "youtube" && ytTime > 0 ? ytTime : t);
+    const sec = Math.floor(rawSec % 228);
     const mm = String(Math.floor(sec / 60)).padStart(2, "0");
     const ss = String(sec % 60).padStart(2, "0");
     ctx.font = '700 15px "Cascadia Mono", Consolas, monospace';
@@ -4196,12 +4252,44 @@ _HTML_PAGE = f"""<!doctype html>
     createOfflineEngine: (offlineCtx, opts = {{}}) => createSfxEngine({{ ...opts, context: offlineCtx }}),
   }};
 
+  window.__jevAudio = () => ({{
+    audioMode,
+    audioUnlocked,
+    isMuted,
+    ytReady,
+    ytPlaying,
+    ytMuted,
+    ytError,
+    ytTime: Number(ytTime.toFixed(2)),
+    localPaused: localAudio.paused,
+    localMuted: localAudio.muted,
+    localTime: Number((localAudio.currentTime || 0).toFixed(2)),
+  }});
+
   // Poll lightweight state sync from terminal (never hijack workspace/hunt with slideshow scenes!)
   async function syncState() {{
     try {{
       const res = await fetch("/api/state");
       if (!res.ok) return;
       const st = await res.json();
+      if (st.has_local_audio && audioMode !== "local") {{
+        // Hot-upgrade to local cached WAV as soon as background yt-dlp finishes!
+        if (ytFrame) {{
+          postYT("mute");
+          postYT("stopVideo");
+          ytFrame.remove();
+          ytFrame = null;
+        }}
+        audioMode = "local";
+        localAudio.src = "/api/audio";
+        localAudio.muted = isMuted;
+        if (!isMuted && audioUnlocked) {{
+          localAudio.play().then(() => {{
+            ensureAnalyser();
+            audioBanner.style.display = "none";
+          }}).catch(() => {{}});
+        }}
+      }}
       if (typeof st.muted === "boolean" && st.muted !== lastServerMuted) {{
         lastServerMuted = st.muted;
         if (st.muted !== isMuted) {{ isMuted = st.muted; applyAudio(); }}
@@ -4215,6 +4303,12 @@ _HTML_PAGE = f"""<!doctype html>
       if (rRes.ok) receipts = await rRes.json();
       if (sRes.ok) {{
         const st = await sRes.json();
+        // YouTube rejects bare IP-literal Referer (http://127.0.0.1) with Error 150, while
+        // http://localhost plays cleanly! Transparently upgrade if opened on 127.0.0.1 without local WAV.
+        if (!st.has_local_audio && window.location.hostname === "127.0.0.1" && !window.location.search.includes("no_localhost_redirect=1")) {{
+          window.location.replace(window.location.href.replace("127.0.0.1", "localhost"));
+          return;
+        }}
         isMuted = !!st.muted; lastServerMuted = st.muted;
         paused = true; lastServerPaused = true;
         hasEnvKey = Boolean(st.has_env_key);
@@ -5440,6 +5534,15 @@ class WebPreviewServer:
         host, port = self._server.server_address[:2]
         return f"http://{host}:{port}/"
 
+    @property
+    def browser_url(self) -> str:
+        """Browser-facing URL using `localhost` so YouTube embeds avoid IP-literal Error 150."""
+        if self._server is None:
+            return ""
+        host, port = self._server.server_address[:2]
+        display_host = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host
+        return f"http://{display_host}:{port}/"
+
     def _current_audio_path(self) -> Path | None:
         if self._audio_path_getter is not None:
             p = self._audio_path_getter()
@@ -5719,7 +5822,7 @@ class WebPreviewServer:
         url = self.url
         if open_browser:
             with contextlib.suppress(OSError, webbrowser.Error):
-                webbrowser.open(url, new=2)
+                webbrowser.open(self.browser_url, new=2)
         return url
 
     def stop(self) -> None:
