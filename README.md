@@ -16,12 +16,12 @@
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
-    <img src="assets/readme/live-demo.gif" alt="Live 4-step hunt on the hero puzzle: fast shortlist, 1 shared-state Jev call, 77% vs 6% instant lock, and 11% clean NO MATCH veto" width="100%">
+    <img src="assets/readme/live-studio-demo.webp" alt="Live 60 FPS studio demo on the 2560x1595 Toys spread: 7/7 zero-FP Tight Isolated Specimen Arrangement Board (1 octopus, 6 red-and-white striped people, 0 school buses), [I] Isolate/Context toggle, #2 Octopus zoom dive, and non-linear horizontal whip-snap across #3, #4 (Waldo), and #5" width="100%">
   </a>
 </p>
 
 <p align="center">
-  <em>Click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> (playable 7/7 zero-FP Toys Arrangement Studio right in your browser, zero API key needed). New 60 FPS showcase video incoming — see <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">Video Status</a>.</em>
+  <em>Real 7/7 zero-FP Toys batch in the 60 FPS Studio: Tight Isolated Specimen Arrangement Board → [I] Isolate/Context flip → #2 Octopus zoom dive → non-linear [←]/[→] whip-snap across Waldo &amp; friends (click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> · see <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">Video Status</a>).</em>
 </p>
 
 ## Try It in 10 Seconds (Zero API Key Needed)
