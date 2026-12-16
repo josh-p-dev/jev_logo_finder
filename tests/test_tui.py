@@ -1021,6 +1021,69 @@ class TestLauncherTui(unittest.TestCase):
                 self.assertTrue(find_png.is_file())
                 self.assertTrue((tmp / "find_out" / "result.json").is_file())
 
+    def test_default_infinite_loop_audio_and_high_recall_max_matches(self) -> None:
+        """Verify default-on infinite loop audio safeguards (WAV + YouTube) and 64-hit max_matches cap."""
+        from jev_finder import finder
+        from jev_finder.tui.web_preview import _HTML_PAGE
+
+        # 1. Auto-unlock on first pointerdown OR keydown anywhere in window
+        self.assertIn('window.addEventListener("pointerdown", unlockOnFirstGesture', _HTML_PAGE)
+        self.assertIn('window.addEventListener("keydown", unlockOnFirstGesture', _HTML_PAGE)
+
+        # 2. Local WAV loop attribute + explicit ended listener safeguard
+        self.assertIn('id="local-audio" preload="metadata" loop', _HTML_PAGE)
+        self.assertIn('localAudio.addEventListener("ended"', _HTML_PAGE)
+        self.assertIn("localAudio.currentTime = 0;", _HTML_PAGE)
+
+        # 3. YouTube IFrame infinite loop (loop=1&playlist=, listening + setLoop, onStateChange ENDED -> seekTo(0) + playVideo)
+        self.assertIn("loop=1&playlist=", _HTML_PAGE)
+        self.assertIn('event: "listening"', _HTML_PAGE)
+        self.assertIn('postYT("setLoop", [true])', _HTML_PAGE)
+        self.assertIn('msg.event === "onStateChange" && msg.info === 0', _HTML_PAGE)
+        self.assertIn('postYT("seekTo", [0, true])', _HTML_PAGE)
+        self.assertIn('postYT("playVideo")', _HTML_PAGE)
+
+        # 4. High-recall max_matches server clamp: default 48, accepts 64, clamps >64 to 64
+        seen_caps: list[int] = []
+
+        def _fake_high_recall(board_bgr, query, api_key, *, find_all=False, max_matches=12, on_event=None):
+            seen_caps.append(max_matches)
+            return {
+                "status": "found",
+                "decision": "causal_verified_all",
+                "box_xywh": [100, 100, 24, 24],
+                "matches": [{"box_xywh": [100, 100, 24, 24], "score": 0.91, "hidden": 0.04, "causal_drop": 0.87}],
+                "metrics": {"requests": 2, "input_tokens": 2000},
+                "search_ms": 150.0,
+            }
+
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        try:
+            with mock.patch.object(finder, "find_anything", new=_fake_high_recall):
+                for req_cap in (None, 64, 120):
+                    payload: dict[str, object] = {
+                        "demo": False,
+                        "mode": "find_all",
+                        "query": "high recall target",
+                        "use_sample": True,
+                        "api_key": "placeholder-key-cap",
+                    }
+                    if req_cap is not None:
+                        payload["max_matches"] = req_cap
+                    req = urllib.request.Request(
+                        url + "api/search/stream",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        resp.read()
+            self.assertEqual(seen_caps, [48, 64, 64])
+        finally:
+            srv.stop()
+
 
 if __name__ == "__main__":
     unittest.main()

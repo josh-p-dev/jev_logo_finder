@@ -897,19 +897,53 @@ _HTML_PAGE = f"""<!doctype html>
 
   const sfx = createSfxEngine();
 
-  function postYT(func) {{
+  function postYT(func, args = []) {{
     if (!ytFrame || !ytFrame.contentWindow) return;
-    ytFrame.contentWindow.postMessage(JSON.stringify({{ event: "command", func, args: [] }}), "*");
+    ytFrame.contentWindow.postMessage(JSON.stringify({{ event: "command", func, args }}), "*");
   }}
 
   function mountYT(unmuted) {{
     if (ytFrame) return;
     const f = document.createElement("iframe");
     f.allow = "autoplay; encrypted-media";
-    f.src = "https://www.youtube.com/embed/" + YT_ID + "?enablejsapi=1&autoplay=1&loop=1&playlist=" + YT_ID + "&mute=" + (unmuted ? "0" : "1") + "&controls=0";
+    f.src = "https://www.youtube.com/embed/" + YT_ID + "?enablejsapi=1&autoplay=1&loop=1&playlist=" + YT_ID + "&mute=" + (unmuted ? "0" : "1") + "&controls=0&playsinline=1";
+    f.onload = () => {{
+      try {{
+        f.contentWindow?.postMessage(JSON.stringify({{ event: "listening", id: 1, channel: "widget" }}), "*");
+        postYT("setLoop", [true]);
+        if (!isMuted) {{
+          postYT("unMute");
+          postYT("playVideo");
+        }}
+      }} catch (_) {{}}
+    }};
     document.getElementById("yt-wrap").appendChild(f);
     ytFrame = f;
   }}
+
+  // Bulletproof infinite loop safeguard for local WAV audio element
+  localAudio.loop = true;
+  localAudio.addEventListener("ended", () => {{
+    if (!isMuted) {{
+      localAudio.currentTime = 0;
+      localAudio.play().catch(() => {{}});
+    }}
+  }});
+
+  // Bulletproof infinite loop listener for YouTube IFrame API (ENDED === 0 -> seekTo(0) + playVideo)
+  window.addEventListener("message", (ev) => {{
+    if (audioMode !== "youtube" || typeof ev.data !== "string" || !ev.data.startsWith("{{")) return;
+    try {{
+      const msg = JSON.parse(ev.data);
+      const isEnded = (msg.event === "onStateChange" && msg.info === 0)
+        || (msg.event === "infoDelivery" && msg.info && msg.info.playerState === 0);
+      if (isEnded && !isMuted) {{
+        postYT("setLoop", [true]);
+        postYT("seekTo", [0, true]);
+        postYT("playVideo");
+      }}
+    }} catch (_) {{}}
+  }});
 
   function applyAudio() {{
     muteBtn.textContent = isMuted ? "[M] MUTED" : "[M] AUDIO ON";
@@ -917,6 +951,7 @@ _HTML_PAGE = f"""<!doctype html>
     sfx.setMuted(isMuted);
     if (!isMuted && audioUnlocked) sfx.unlock();
     if (audioMode === "local") {{
+      localAudio.loop = true;
       localAudio.muted = isMuted;
       if (!isMuted && localAudio.paused) {{
         localAudio.play().then(() => {{
@@ -928,7 +963,7 @@ _HTML_PAGE = f"""<!doctype html>
       }}
     }} else if (audioMode === "youtube") {{
       if (isMuted) postYT("mute");
-      else {{ mountYT(true); postYT("unMute"); postYT("playVideo"); }}
+      else {{ mountYT(true); postYT("setLoop", [true]); postYT("unMute"); postYT("playVideo"); }}
     }}
   }}
 
@@ -936,13 +971,19 @@ _HTML_PAGE = f"""<!doctype html>
     audioUnlocked = true;
     audioBanner.style.display = "none";
     if (audioMode === "local") {{
+      localAudio.loop = true;
       ensureAnalyser();
       if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {{}});
       localAudio.muted = isMuted;
       localAudio.play().catch(() => {{}});
     }} else if (audioMode === "youtube") {{
       mountYT(!isMuted);
-      if (!isMuted) setTimeout(() => {{ postYT("unMute"); postYT("playVideo"); }}, 300);
+      if (!isMuted) {{
+        postYT("setLoop", [true]);
+        postYT("unMute");
+        postYT("playVideo");
+        setTimeout(() => {{ postYT("setLoop", [true]); postYT("unMute"); postYT("playVideo"); }}, 300);
+      }}
     }}
     sfx.unlock();
   }};
@@ -2469,7 +2510,7 @@ _HTML_PAGE = f"""<!doctype html>
     }}
 
     const entry = {{ canvas: oc, rx0, ry0, rx1, ry1 }};
-    if (cardThumbCache.size > 96) {{
+    if (cardThumbCache.size > 128) {{
       const firstKey = cardThumbCache.keys().next().value;
       cardThumbCache.delete(firstKey);
     }}
@@ -3670,9 +3711,16 @@ _HTML_PAGE = f"""<!doctype html>
     }}
   }};
 
-  window.addEventListener("pointerdown", () => {{
-    if (!audioUnlocked && !isMuted) window.unlockAudio();
-  }}, {{ once: true }});
+  function unlockOnFirstGesture(ev) {{
+    if (audioUnlocked || isMuted) return;
+    if (ev && ev.type === "keydown") {{
+      const lk = String(ev.key || "").toLowerCase();
+      if (lk === "m" || lk === "q") return;
+    }}
+    window.unlockAudio();
+  }}
+  window.addEventListener("pointerdown", unlockOnFirstGesture, {{ passive: true }});
+  window.addEventListener("keydown", unlockOnFirstGesture, {{ passive: true }});
 
   window.addEventListener("keydown", ev => {{
     if (modal.classList.contains("open")) {{
@@ -3680,9 +3728,6 @@ _HTML_PAGE = f"""<!doctype html>
       return;
     }}
     const k = ev.key;
-    if (!audioUnlocked && !isMuted && k.toLowerCase() !== "m" && k.toLowerCase() !== "q") {{
-      window.unlockAudio();
-    }}
     if (k === "0") selectScene("title", "0");
     else if (k === "1") selectScene("auto", "1");
     else if (k === "2") selectScene("rank", "2");
@@ -4526,7 +4571,7 @@ class WebPreviewServer:
             logo_du = req.get("logo_data_url")
             query = str(req.get("query") or req.get("prompt") or "").strip()
             where = str(req.get("where") or "").strip()
-            max_matches = max(1, min(24, int(req.get("max_matches") or 12)))
+            max_matches = max(1, min(64, int(req.get("max_matches") or 48)))
 
             with tempfile.TemporaryDirectory(prefix="jev_hunt_") as td:
                 tdir = Path(td)
