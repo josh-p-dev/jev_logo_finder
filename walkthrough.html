@@ -598,6 +598,7 @@ h1{
   const ytEmbedBox = document.getElementById("yt-embed-box");
 
   let ytEnabled = false;
+  let ytReady = false;
   let ytFrame = null;
   let pendingSeek = null;
   let blobSrcPromise = null;
@@ -631,11 +632,28 @@ h1{
   }
 
   function postYT(func, args = []) {
-    if (!ytEnabled || !ytFrame || !ytFrame.contentWindow) return;
+    if (!ytEnabled || !ytReady || !ytFrame || !ytFrame.contentWindow) return;
     try {
       ytFrame.contentWindow.postMessage(JSON.stringify({ event: "command", func, args }), "*");
     } catch (_) {}
   }
+
+  window.addEventListener("message", (ev) => {
+    if (!ytFrame || ev.source !== ytFrame.contentWindow) return;
+    try {
+      const msg = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+      if (msg && (msg.event === "onReady" || msg.event === "initialDelivery" || msg.event === "infoDelivery")) {
+        if (!ytReady) {
+          ytReady = true;
+          if (ytEnabled) {
+            postYT("seekTo", [video.currentTime || 0, true]);
+            postYT("unMute");
+            if (!video.paused) postYT("playVideo");
+          }
+        }
+      }
+    } catch (_) {}
+  });
 
   function mountYouTube(seekSec) {
     if (ytFrame) return;
@@ -646,6 +664,11 @@ h1{
     const start = Math.floor(Math.max(0, seekSec || 0));
     const auto = video.paused ? 0 : 1;
     f.src = `https://www.youtube.com/embed/${YT_ID}?enablejsapi=1&playsinline=1&controls=1&rel=0&autoplay=${auto}&start=${start}`;
+    f.addEventListener("load", () => {
+      try {
+        f.contentWindow.postMessage(JSON.stringify({ event: "listening", id: 1 }), "*");
+      } catch (_) {}
+    });
     ytEmbedBox.appendChild(f);
     ytFrame = f;
   }
@@ -734,11 +757,11 @@ h1{
     ytDrawer.classList.toggle("open", ytEnabled);
     if (ytEnabled) {
       mountYouTube(video.currentTime || 0);
-      setTimeout(() => {
+      if (ytReady) {
         postYT("seekTo", [video.currentTime || 0, true]);
         postYT("unMute");
         if (!video.paused) postYT("playVideo");
-      }, 450);
+      }
     } else {
       postYT("pauseVideo");
     }
