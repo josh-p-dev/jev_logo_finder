@@ -844,7 +844,7 @@ code { font-size: 0.9em; color: var(--cyan); font-weight: 700; }
               <div class="spread-hud" id="spread-hud" aria-live="polite">
                 <div class="hud-primary">
                   <span class="hud-badge" id="hud-rank">C2#3</span>
-                  <span id="hud-name">Striped climber (left margin)</span>
+                  <span id="hud-name">Striped climber (edge margin)</span>
                   <span class="dim" id="hud-box">[32, 512, 13, 47]</span>
                 </div>
                 <div class="hud-scores">
@@ -944,6 +944,11 @@ code { font-size: 0.9em; color: var(--cyan); font-weight: 700; }
         <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/RESEARCH.md" target="_blank" rel="noopener noreferrer">docs/RESEARCH.md</a>
         <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/docs/jev/rank.md" target="_blank" rel="noopener noreferrer">docs/jev/rank.md</a>
         <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/blind_exam/README.md" target="_blank" rel="noopener noreferrer">blind_exam/README.md</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_finder/finder.py" target="_blank" rel="noopener noreferrer">jev_finder/finder.py</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_finder/ranking.py" target="_blank" rel="noopener noreferrer">jev_finder/ranking.py</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_finder/pyramid.py" target="_blank" rel="noopener noreferrer">jev_finder/pyramid.py</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_finder/launch.py" target="_blank" rel="noopener noreferrer">jev_finder/launch.py</a>
+        <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/scripts/bench_rust.py" target="_blank" rel="noopener noreferrer">scripts/bench_rust.py</a>
         <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_finder/ecoc.py" target="_blank" rel="noopener noreferrer">jev_finder/ecoc.py</a>
         <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_finder/jev_gate.py" target="_blank" rel="noopener noreferrer">jev_finder/jev_gate.py</a>
         <a class="receipt-link" href="https://github.com/josh-p-dev/jev_logo_finder/blob/main/jev_finder/jev_metacog.py" target="_blank" rel="noopener noreferrer">jev_finder/jev_metacog.py</a>
@@ -965,10 +970,10 @@ code { font-size: 0.9em; color: var(--cyan); font-weight: 700; }
     { index: 2, query: "bright yellow school bus", short: "SCHOOL BUS", count: 0, peak: 0.19, color: "#FFB800" }
   ];
 
-  // Verified 7/7 zero-FP Toys batch from test3_batch/report.json sorted L->R for natural whip-snap
+  // Verified 7/7 zero-FP Toys batch from example/toys_batch.json ordered for natural whip-snap
   const HITS = [
     {
-      id: "C2#3", cat: 1, catName: "RED & WHITE STRIPES", shortLabel: "Striped climber", label: "Striped climber (left margin)",
+      id: "C2#3", cat: 1, catName: "RED & WHITE STRIPES", shortLabel: "Striped climber", label: "Striped climber (edge margin)",
       box: [32, 512, 13, 47], vis: 0.73, hide: 0.03, drop: 0.70, exact: 0.52, score: 2.03
     },
     {

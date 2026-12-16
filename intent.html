@@ -592,7 +592,7 @@ pre.cli {
   <div class="os-cascade">
     <div class="os-shell">
       <div class="win-titlebar">
-        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> tools/intent_demo.py <span class="dim">// ARCHIVED --where TIE-BREAK · jev-1.14.0 · 3342×941 · 2.20 PX TIE</span></span>
+        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> scripts/intent_demo.py <span class="dim">// ARCHIVED --where TIE-BREAK · jev-1.14.0 · 3342×941 · 2.20 PX TIE</span></span>
         <span class="win-ctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
       </div>
 
@@ -900,7 +900,7 @@ pre.cli {
         </table>
       </div>
       <p style="margin:10px 0 0; font-size:12px; color:var(--muted);">
-        <strong>Proposal count note:</strong> Recorded <code>example/*.json</code> receipts record <code>1,486</code> proposals (<code>2,972</code> doubled); current <code>main</code> (<code>fast_cv.py</code>, <code>--offline</code>) yields <code>1,479</code> proposals with identical Top-1 <code>[1176, 599, 21, 30]</code> and Top-4 box parity.
+        <strong>Proposal count note:</strong> Recorded <code>example/*.json</code> receipts record <code>1,486</code> proposals (<code>2,972</code> doubled); current <code>main</code> (<code>jev_finder/fast_cv.py</code>, <code>--offline</code>) yields <code>1,479</code> proposals with identical Top-1 <code>[1176, 599, 21, 30]</code> and Top-4 box parity.
       </p>
     </div>
   </section>
@@ -940,8 +940,8 @@ pre.cli {
       </div>
 
       <pre class="cli"># Zero-key offline replay of these exact recordings (Python 3.10+):
-python tools/intent_demo.py
-python replay.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/left.json replay.html
+python scripts/intent_demo.py
+python -m jev_finder.replay assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/left.json replay.html
 
 # Run live --where tie-break OR reference-free --find (requires TYPESAFE_API_KEY):
 python finder.py pair.png assets/typesafeLogo.png --mode rank --where "left side of the board"
