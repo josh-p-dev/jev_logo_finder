@@ -1144,7 +1144,7 @@ code { font-size: 0.9em; color: var(--cyan); font-weight: 700; }
     <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver nowrap">jev-1.14.0</span></span>
     <div class="suite-nav">
       <a class="suite-pill active" href="./" aria-current="page">Live Showcase</a>
-      <a class="suite-pill" href="./walkthrough.html">10-Min Walkthrough</a>
+      <a class="suite-pill" href="./walkthrough.html">1080p60 Walkthrough</a>
       <a class="suite-pill" href="./challenge.html">48-Board Blind Exam</a>
       <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer">Download v1.1.0</a>
       <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub</a>
@@ -1414,15 +1414,15 @@ code { font-size: 0.9em; color: var(--cyan); font-weight: 700; }
     </article>
   </section>
 
-  <!-- 10-Min 60 FPS Walkthrough Banner -->
-  <section class="video-banner" style="border-color:var(--cyan)" aria-label="10-Min 60 FPS Walkthrough">
+  <!-- 1080p60 Walkthrough Banner -->
+  <section class="video-banner" style="border-color:var(--cyan)" aria-label="1080p60 Walkthrough">
     <div class="hazard-tape" style="border-bottom-color:var(--cyan);background:linear-gradient(90deg,var(--pink),var(--yellow),var(--lime),var(--cyan))" aria-hidden="true"></div>
     <div class="video-banner-body">
       <div class="vb-copy">
         <span class="vb-badge" style="background:var(--cyan)">60 FPS RUNNING-APP WALKTHROUGH // LIVE NOW</span>
         <p>Plug in your <code>TYPESAFE_API_KEY</code> and hit <strong>RUN LIVE JEV</strong> inside <code>launch.py --web</code> to hunt any logo or object live for <code>$0.00004</code>/lock &mdash; or watch the 60 FPS walkthrough featuring the 361 ms lock, 9/9 Toys Arrangement Board, and 4-Wave Causal Erase Veto.</p>
       </div>
-      <a class="btn-video" href="./walkthrough.html">Open 10-Min Walkthrough &rarr;</a>
+      <a class="btn-video" href="./walkthrough.html">Open 1080p60 Walkthrough &rarr;</a>
     </div>
   </section>
 
@@ -1589,7 +1589,7 @@ code { font-size: 0.9em; color: var(--cyan); font-weight: 700; }
         '<div class="lstat"><div class="v">5/5 Rivals Out</div><div class="k">Decoys scored 0.07&ndash;0.16</div></div>';
 
       explainEl.innerHTML =
-        '<strong>Proof Jev actually saw the cube:</strong> Under zero-CV <code>--mode pure</code> (<code>example/pure.json</code>), painting neutral gray strictly over the predicted <code>20&times;26</code> box slams confidence from <strong>85% &rarr; 4%</strong>.';
+        '<strong>Proof Jev actually saw the cube:</strong> Under zero-CV <code>--mode pure</code> (<code>examples/pure.json</code>), painting neutral gray strictly over the predicted <code>20&times;26</code> box slams confidence from <strong>85% &rarr; 4%</strong>.';
 
       actionsEl.innerHTML =
         `<button type="button" class="btn-erase-toggle" id="btn-hero-action">${erased ? "Restore Cube Pixels (Show 85%)" : "Drop Gray Erase Mask (85% → 4%)"}</button>` +
@@ -1614,7 +1614,7 @@ code { font-size: 0.9em; color: var(--cyan); font-weight: 700; }
       loupePill.textContent = "VETOED · 11% · exit 2";
 
       meterBox.innerHTML =
-        '<div class="meter-row"><span class="meter-lbl">Companion noul Gate (example/absent.json)</span><span class="meter-val" style="color:#FF1E8A">0.11 &le; 0.50 &rarr; VETO</span></div>' +
+        '<div class="meter-row"><span class="meter-lbl">Companion noul Gate (examples/absent.json)</span><span class="meter-val" style="color:#FF1E8A">0.11 &le; 0.50 &rarr; VETO</span></div>' +
         '<div class="meter-track"><div class="meter-fill is-rose" style="width:11%"></div><div class="meter-gate"></div></div>';
 
       statsBox.innerHTML =
@@ -2028,7 +2028,7 @@ code { font-size: 0.9em; color: var(--cyan); font-weight: 700; }
     { index: 2, query: "bright yellow school bus", short: "SCHOOL BUS", count: 0, peak: 0.18, color: "#FFB800" }
   ];
 
-  // Verified 9/9 zero-FP Toys batch from example/toys_batch.json ordered left-to-right for natural whip-snap
+  // Verified 9/9 zero-FP Toys batch from examples/toys_batch.json ordered left-to-right for natural whip-snap
   const HITS = [
     {
       id: "C1#1", cat: 0, catName: "OCTOPUS", shortLabel: "Green octopus", label: "Bright green cartoon toy octopus",
