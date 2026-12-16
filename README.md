@@ -12,16 +12,16 @@
 
 **It find typesafe logo fast — and now it finds literally anything else, too.** Drop in a massive cluttered image + tiny logo, *or* skip the logo file completely and just type what you want: every striped umbrella, every fake Waldo, or one weirdly specific viking under an umbrella. Powered by [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images) — stupid fast, fractions of a penny, and refuses to lie when nothing's there.
 
-**[Download & Run (v1.0.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** · **[Interactive Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/nightmix.html)** · **[Live Explorer](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Blind Exam (47/48)](docs/RESEARCH.md#blind-round-2)**
+**[Live Interactive Showcase](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Download & Run (v1.0.0)](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0)** · **[Video Status (New Clip Incoming)](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
-  <a href="https://josh-p-dev.github.io/jev_logo_finder/nightmix.html">
+  <a href="https://josh-p-dev.github.io/jev_logo_finder/">
     <img src="assets/readme/live-demo.gif" alt="Live 4-step hunt on the hero puzzle: fast shortlist, 1 shared-state Jev call, 77% vs 6% instant lock, and 11% clean NO MATCH veto" width="100%">
   </a>
 </p>
 
 <p align="center">
-  <em>Real recorded receipts in motion: fast shortlist → 1 Jev call → instant lock → clean NO MATCH veto (click to open the interactive walkthrough).</em>
+  <em>Click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> (playable 7/7 zero-FP Toys Arrangement Studio right in your browser, zero API key needed). New 60 FPS showcase video incoming — see <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">Video Status</a>.</em>
 </p>
 
 ## Try It in 10 Seconds (Zero API Key Needed)
@@ -47,11 +47,11 @@
 
 ### Find Literally Anything — Or *Everything* (`--find` & `--find --all`)
 
-No reference logo needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. On our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch command pulled **`2` octopuses** (dead-center green 1-eyed toy `0.91 → 0.02`), **`11` red-and-white striped people** (including Waldo `0.83 → 0.03`), and **`0` school buses** ([`toys_batch.json`](example/toys_batch.json)) — and on a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking even microscopic `36×49 px` occluded Odlaw (`0.77 → 0.09`), while calling BS cleanly (`0` hits, `exit 2`) on *"vikings under umbrellas with red hair and one hand visible"*.
+No reference logo needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. Every candidate has to survive Jev's full **4-primitive close-up audit** (`noul` erase check + exact-vs-decoy `choice` + `0–3` `score` + tight `box`): on our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch command pulled **`7/7` zero-FP hits** — keeping the **`1` green 1-eyed octopus** (`0.91 → 0.02`, kicking out a brown bear decoy), **`6` red-and-white striped people** (including Waldo, rejecting X-strap redcoats & a robot), and **`0` school buses** ([`toys_batch.json`](example/toys_batch.json); multi-pass recall expansion tracked in [#74](https://github.com/josh-p-dev/jev_logo_finder/issues/74)). On a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking even microscopic `36×49 px` occluded Odlaw (`0.88 → 0.09`).
 
 ### Watch Jev Hunt Live at 60 FPS (`launch.py`)
 
-Pop open the 60 FPS GPU studio with `RiveR - Solo` bumping (`[M]` to mute) and explore the real **13-hit Toys spread** or **0-key Demo Hunt** with no API key at all — or drop in any image of your own. Watch neon radar tiles sweep and erase boxes live, hit **`[G]` Arrangement Mode** to see per-category counts and isolated hit cards, click any card to dive into the full scene, and tap **`[←]` / `[→]`** to whip-snap smoothly across hits at locked 60 FPS.
+Pop open the 60 FPS GPU studio with `RiveR - Solo` bumping (`[M]` to mute) and explore the real **`7/7` zero-FP Toys spread** or **0-key Demo Hunt** with no API key at all — or drop in any image of your own. Watch neon radar tiles sweep and erase boxes live, hit **`[G]` Arrangement Mode** with **`[I]` isolated tight-cropped specimen cards** and per-category counts, click any card to dive straight into the full scene, and tap **`[←]` / `[→]`** to whip-snap across hits at locked 60 FPS.
 
 ### Refuses to Hallucinate (`47/48` Blind, `0` False Alarms)
 
@@ -95,8 +95,8 @@ Send the reference logo **once** in Jev's shared `state` and ask every question 
 | **`--find` Waldo (120+ crowd)** | `542.9 ms` | `14` | `22,759` (`$0.000956`) | `[906, 481, 40, 76]` (`support=4`, erase `0.75 → 0.06`) · [PR #40](https://github.com/josh-p-dev/jev_logo_finder/pull/40) |
 | **`--find --all` Market Canopies** | `1,557.6 ms` | `30` | `80,902` (`$0.003398`) | `4/4` canopies (`6` IOR gray-mask rounds, `0` FP) · [PR #49](https://github.com/josh-p-dev/jev_logo_finder/pull/49) |
 | **`--find --all` Absent Vikings** | `402.0 ms` | `12` | `14,940` (`$0.000627`) | `0` hits, clean `exit 2` (`peak_visible 0.08`) · [PR #49](https://github.com/josh-p-dev/jev_logo_finder/pull/49) |
-| **Multi-cat Toys (`2560×1595`)** | `10.18 s` | `209` | `580,615` (`$0.024386`) | `13` hits (`octopus: 2`, `striped people: 11`, `bus: 0`) · [`toys_batch.json`](example/toys_batch.json) |
-| **4K Waldo Odlaw (`3564×2256`)** | `2,610.9 ms` | `33` | `103,671` (`$0.004354`) | `36×49` occluded Odlaw (`0.77 → 0.09`, 4/4 on 4K) · [PR #58](https://github.com/josh-p-dev/jev_logo_finder/pull/58) |
+| **Multi-cat Toys (`2560×1595`)** | `12.83 s` | `218` | `657,336` (`$0.027608`) | `7/7` zero-FP (`octopus: 1`, `striped: 6`, `bus: 0`, 4-prim) · [`toys_batch.json`](example/toys_batch.json) |
+| **4K Waldo Odlaw (`3564×2256`)** | `6,393.2 ms` | `33` | `109,289` (`$0.004590`) | `36×49` occluded Odlaw (`0.88 → 0.09`, `exact 0.51`, `2.43/3`) · [PR #69](https://github.com/josh-p-dev/jev_logo_finder/pull/69) |
 
 *Snapshot note:* Blind Round 2's 144 live queries (`47/48`, `95/96` present, `48/48` absent, `$0.02047`) ran on the archived Round 2 solver snapshot ([reproduce offline](blind_exam/README.md#reproduce-round-2)); current `main` keeps exact Rank `#1` `[1176, 599, 21, 30]` parity with `jev_finder/fast_cv.py` (`1,479` hero proposals).
 
@@ -123,10 +123,10 @@ $$(T - 1) \cdot V_{\text{ref}} < T \cdot (Q - 1) \cdot V_p$$
 
 ```sh
 # Offline receipt replay (toggle Hide region: 0.85 -> 0.04) & 4-grid proof
-python -m jev_finder.replay assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
-  example/pure.json replay.html
-python -m jev_finder.proof assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
-  example/run.json proof.png
+python -m jev_finder.replay assets/HZicDELakAAsa1W.jpg \
+  assets/typesafeLogo.png example/pure.json replay.html
+python -m jev_finder.proof assets/HZicDELakAAsa1W.jpg \
+  assets/typesafeLogo.png example/run.json proof.png
 
 # Full offline CI parity (7/7 checks: Python 3.10-3.13 + Rust Ubuntu/Win)
 ruff check . && python scripts/check_docs.py \
@@ -147,11 +147,11 @@ python scripts/bench_rust.py
 - **[`finder.py`](finder.py)** — Main CLI & search router (`--mode`, `--where`, `--find`, `--all`, `--any-angle`, `--offline`, `--replay`).
 - **[`jev_finder/jev.py`](jev_finder/jev.py)** — Pooled multipart `jev-1.14.0` client, image bounds & `<= 32 MiB` validator, `zstd`/`gzip` compression, telemetry.
 - **[`jev_finder/fast_cv.py`](jev_finder/fast_cv.py)** · **[`jev_finder/imaging.py`](jev_finder/imaging.py)** — Fast CV shortlisting, Strategy A-72 rotation matching, EXIF & alpha matte loader.
-- **[`jev_finder/ranking.py`](jev_finder/ranking.py)** · **[`jev_finder/pyramid.py`](jev_finder/pyramid.py)** · **[`jev_finder/windows.py`](jev_finder/windows.py)** — 1-call ranking + `--where` context crops, 4K/8K tile search + Masked IOR + causal erase checks.
+- **[`jev_finder/ranking.py`](jev_finder/ranking.py)** · **[`jev_finder/pyramid.py`](jev_finder/pyramid.py)** · **[`jev_finder/windows.py`](jev_finder/windows.py)** — 1-call ranking + `--where` context crops, 4K/8K tile search + Masked IOR + 4-primitive close-up audit.
 - **[`jev_finder/jev_fast.py`](jev_finder/jev_fast.py)** · **[`rust/jev_fast/`](rust/jev_fast/Cargo.toml)** · **[`scripts/bench_rust.py`](scripts/bench_rust.py)** — Zero-dep Rust `cdylib` kernels (`ctypes` FFI, `JEV_DISABLE_RUST=1` pure-Python fallback).
 
 #### Launcher, Packaging & Verification
-- **[`launch.py`](launch.py)** · **[`jev_finder/tui/`](jev_finder/tui/__init__.py)** — 60 FPS GPU Live Visual Hunt Studio (`[G]` Arrangement Mode, `[←]/[→]` whip-snap, SSE streaming, 0-key demos, `RiveR - Solo`, `38 FPS` Rust Sixel).
+- **[`launch.py`](launch.py)** · **[`jev_finder/tui/`](jev_finder/tui/__init__.py)** — 60 FPS GPU Live Visual Hunt Studio (`[G]` Arrangement Mode, `[I]` tight isolated specimen cards, `[←]/[→]` whip-snap, SSE streaming, `RiveR - Solo`, `38 FPS` Rust Sixel).
 - **[`pyproject.toml`](pyproject.toml)** · **[`run-windows.bat`](run-windows.bat)** · **[`install-and-run.ps1`](install-and-run.ps1)** · **[`install-and-run.sh`](install-and-run.sh)** · **[`scripts/build_release_bundle.py`](scripts/build_release_bundle.py)** — 1-click installers, wheel/sdist packaging & release bundler.
 - **[`jev_finder/replay.py`](jev_finder/replay.py)** · **[`jev_finder/proof.py`](jev_finder/proof.py)** · **[`example/`](example/trials.json)** · **[`jev_finder/benchmark.py`](jev_finder/benchmark.py)** — Strict-CSP offline `replay.html`, 4-grid `proof.png`, recorded receipts (incl. [`toys_batch.json`](example/toys_batch.json)) & synthetic suites.
 - **[`scripts/check_docs.py`](scripts/check_docs.py)** · **[`scripts/check_repo_hygiene.py`](scripts/check_repo_hygiene.py)** · **[`docs/quality-gates.md`](docs/quality-gates.md)** — OpenAPI schema, link & secret hygiene gates.
