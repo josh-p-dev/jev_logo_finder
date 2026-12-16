@@ -66,10 +66,11 @@ def _identity_answers(
     choice="exact_match",
     exact_prob=0.92,
     score=2.9,
+    subject_prob=None,
     tight_box=None,
     detect_fn=None,
 ):
-    """Build valid 4-primitive Wave-3 identity answers for id_choice/id_score/tight_box."""
+    """Build valid Wave-3 identity answers for id_choice/id_score/id_subject/tight_box."""
     out = {}
     rem = round(max(0.0, 1.0 - exact_prob) / 2.0, 4)
     probs = (
@@ -81,6 +82,8 @@ def _identity_answers(
             "exact_match": exact_prob,
         }
     )
+    ok_identity = choice == "exact_match" and exact_prob >= 0.52 and score >= 2.15
+    subj_val = (0.90 if ok_identity else 0.15) if subject_prob is None else subject_prob
     for qid, q in questions.items():
         if qid.startswith("id_choice"):
             out[qid] = {
@@ -90,6 +93,8 @@ def _identity_answers(
             }
         elif qid.startswith("id_score"):
             out[qid] = {"score": score, "confidence": 0.88}
+        elif qid.startswith(("id_subject", "id_literal", "id_pattern")):
+            out[qid] = {"noul": subj_val}
         elif qid.startswith("tight_box"):
             box = tight_box
             if box is None and detect_fn is not None and assets is not None:
@@ -1908,10 +1913,15 @@ class FindAnythingTests(unittest.TestCase):
         )
         self.assertEqual(len(levels), 1)
         # 2560x1595 fits 7x4 = 28 crisp 466x491 tiles at side=520 (<= MAX_SCREEN_TILES=36).
+        self.assertEqual(pyramid.MAX_TILES_ALL, 36)
         self.assertEqual(len(levels[0]), 28)
-        self.assertEqual(len(tiles), pyramid.MAX_TILES_ALL)
+        self.assertEqual(len(tiles), 28)
         self.assertEqual(len(seen_dims), 28)
         self.assertTrue(all(280 <= min(w, h) and max(w, h) <= 1568 for w, h in seen_dims))
+        self.assertEqual(
+            finder.build_parser().parse_args(["board.png", "--find", "target"]).max_matches,
+            64,
+        )
 
     def test_decoy_veto_rejects_high_causal_drop_when_identity_fails_and_orders_choice_safely(
         self,
@@ -1959,12 +1969,13 @@ class FindAnythingTests(unittest.TestCase):
 
             return mock_jev
 
-        # Case A: Bear-as-octopus / redcoat-as-stripes decoy with huge 0.88->0.02 drop.
+        # Case A: Bear-as-octopus / redcoat-as-stripes decoy or disembodied scrap with huge 0.88->0.02 drop.
         for label, ch, prob, sc in (
             ("similar_decoy", "similar_decoy", 0.12, 1.3),
             ("wrong_object", "wrong_object", 0.05, 0.4),
             ("low_exact_prob", "exact_match", 0.40, 2.4),
             ("low_rubric_score", "exact_match", 0.75, 1.85),
+            ("borderline_scrap_score", "exact_match", 0.75, 2.05),
         ):
             with self.subTest(case=label):
                 self.ask.side_effect = make_mock(ch, prob, sc)
@@ -1976,13 +1987,17 @@ class FindAnythingTests(unittest.TestCase):
                 self.assertFalse(res["checks"][0]["identity_passed"])
                 self.assertFalse(res["checks"][0]["accepted"])
 
-        # Verify AGENTS.md Rule #5 option-order hardening: rejection options FIRST, exact_match LAST.
+        # Verify AGENTS.md Rule #5 option-order balancing: BOTH fwd & rev orders in every Wave-3 call.
         self.assertTrue(seen_choice_order)
-        self.assertTrue(
-            all(
-                order == ["wrong_object", "similar_decoy", "exact_match"]
-                for order in seen_choice_order
-            )
+        fwd_order = ["wrong_object", "similar_decoy", "exact_match"]
+        rev_order = ["exact_match", "similar_decoy", "wrong_object"]
+        self.assertEqual(
+            seen_choice_order.count(fwd_order),
+            seen_choice_order.count(rev_order),
+        )
+        self.assertEqual(
+            len(seen_choice_order),
+            seen_choice_order.count(fwd_order) + seen_choice_order.count(rev_order),
         )
         self.assertTrue(all(n == 4 for n in seen_score_levels))
 
@@ -2027,12 +2042,533 @@ class FindAnythingTests(unittest.TestCase):
         self.assertAlmostEqual(chk["identity_exact_prob"], 0.94)
         self.assertAlmostEqual(chk["identity_score"], 2.95)
         self.assertEqual(chk["estimate"], chk["tight_box"])
-        # Final estimate matches the tight silhouette far closer than the sloppy coarse box!
-        self.assertGreaterEqual(pyramid.iou(chk["estimate"], true_silhouette), 0.85)
+        raw_detected = [180, 170, 30, 45]  # _draw_striped_figure bottom 3px are white
+        expected_expanded = list(
+            pyramid._expand_box(
+                raw_detected,
+                board.shape,
+                frac=pyramid.TIGHT_BOX_MARGIN_FRAC,
+                min_pad=1,
+            )
+        )
+        self.assertEqual(chk["tight_box"], expected_expanded)
+        # Gentle symmetric outward margin avoids clipping while staying far tighter than coarse.
+        self.assertGreaterEqual(pyramid.iou(chk["estimate"], true_silhouette), 0.78)
         self.assertLess(
             chk["estimate"][2] * chk["estimate"][3],
             0.5 * (sloppy_coarse[2] * sloppy_coarse[3]),
         )
+
+        # Edge clamping check: box touching (0, 0) expands outward without negative origin.
+        edge_expanded = pyramid._expand_box((0, 0, 20, 40), board.shape)
+        self.assertEqual(edge_expanded, (0, 0, 21, 42))
+
+    def test_crowded_several_2x2_subdivision_and_resilient_ior_retry(self):
+        # 1) _locate_tile_with_ior: IOR_MAX_PER_TILE=8, probe at >=0.45 when multi=="one",
+        # and repeat-mask retry when a round leaks onto an already-masked box (iou > 0.35).
+        board = np.full((360, 360, 3), (45, 52, 60), dtype=np.uint8)
+        gt8 = [
+            (20 + (i % 4) * 80, 30 + (i // 4) * 140, 24, 34)
+            for i in range(8)
+        ]
+        for b in gt8:
+            _draw_striped_figure(board, b)
+
+        # Case 1a: 8 targets on one tile -> IOR uncovers all 8 (IOR_MAX_PER_TILE == 8).
+        def mock_8_ior(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            px = cv.imdecode(
+                np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+            )
+            found = _find_all_red_striped_targets(px)
+            return {
+                "answers": {
+                    "present": {"noul": 0.90 if found else 0.04},
+                    "locate": {
+                        "box": found[0] if found else _norm_box(0.1, 0.1, 0.2, 0.2),
+                        "confidence": 0.9 if found else 0.1,
+                    },
+                    "multi": {
+                        "choice": "several"
+                        if len(found) >= 2
+                        else ("one" if len(found) == 1 else "none")
+                    },
+                }
+            }
+
+        self.ask.side_effect = mock_8_ior
+        dets = pyramid._locate_tile_with_ior(
+            finder.Jev("mock-key"), board, "striped figure", (0, 0, 360, 360), find_all=True
+        )
+        self.assertEqual(len(dets), 8)
+
+        # Case 1b: multi=="one" with score==0.46 (>=0.45) probes once, hits repeat once, expands mask,
+        # retries 1 more round and uncovers hidden 2nd target!
+        call_seq = {"n": 0}
+        seen_masks = []
+
+        def mock_repeat_retry(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            px = cv.imdecode(
+                np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+            )
+            gray_pixels = int(np.all(np.abs(px.astype(int) - 128) <= 6, axis=2).sum())
+            seen_masks.append(gray_pixels)
+            call_seq["n"] += 1
+            if call_seq["n"] == 1:
+                return {
+                    "answers": {
+                        "present": {"noul": 0.46},
+                        "locate": {"box": _norm_box(0.10, 0.10, 0.25, 0.25), "confidence": 0.8},
+                        "multi": {"choice": "one"},
+                    }
+                }
+            if call_seq["n"] == 2:
+                # Overlapping repeat (IoU > 0.35 with first box) triggers mask expansion + retry!
+                return {
+                    "answers": {
+                        "present": {"noul": 0.62},
+                        "locate": {"box": _norm_box(0.11, 0.11, 0.26, 0.26), "confidence": 0.8},
+                        "multi": {"choice": "one"},
+                    }
+                }
+            if call_seq["n"] == 3:
+                return {
+                    "answers": {
+                        "present": {"noul": 0.81},
+                        "locate": {"box": _norm_box(0.65, 0.65, 0.80, 0.80), "confidence": 0.85},
+                        "multi": {"choice": "none"},
+                    }
+                }
+            return {
+                "answers": {
+                    "present": {"noul": 0.04},
+                    "locate": {"box": _norm_box(0.1, 0.1, 0.2, 0.2), "confidence": 0.1},
+                    "multi": {"choice": "none"},
+                }
+            }
+
+        self.ask.side_effect = mock_repeat_retry
+        retry_dets = pyramid._locate_tile_with_ior(
+            finder.Jev("mock-key"), board, "striped figure", (0, 0, 360, 360), find_all=True
+        )
+        self.assertEqual(len(retry_dets), 2)
+        # Expanded mask on round 3 paints strictly more gray pixels than round 2.
+        self.assertGreater(seen_masks[2], seen_masks[1])
+
+        # 2) Crowded multi=="several" 2x2 subdivision triggers in find_all even with high score >= 0.45.
+        big_board = np.full((1100, 1500, 3), (45, 52, 60), dtype=np.uint8)
+        _draw_striped_figure(big_board, (120, 120, 24, 34))
+        _draw_striped_figure(big_board, (180, 140, 24, 34))
+
+        seen_screen_batches = []
+        seen_sub_sizes = []
+
+        def mock_crowded_subdiv(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                px = cv.imdecode(
+                    np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+                )
+                found = _find_all_red_striped_targets(px)
+                return {
+                    "answers": {
+                        "present": {"noul": 0.90 if found else 0.04},
+                        "locate": {
+                            "box": found[0] if found else _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.90 if found else 0.1,
+                        },
+                        "multi": {
+                            "choice": "several"
+                            if len(found) >= 2
+                            else ("one" if len(found) == 1 else "none")
+                        },
+                    }
+                }
+            if all(qid.isdigit() for qid in questions):
+                seen_screen_batches.append(len(questions))
+                answers = {}
+                for qid, q in questions.items():
+                    px = cv.imdecode(
+                        np.frombuffer(assets[q["instructions"]["tile"]].data, np.uint8),
+                        cv.IMREAD_COLOR,
+                    )
+                    seen_sub_sizes.append(px.shape[:2])
+                    answers[qid] = {"noul": 0.80 if _find_all_red_striped_targets(px) else 0.04}
+                return {"answers": answers}
+            answers = {}
+            for qid, q in questions.items():
+                inst = q["instructions"]
+                tag = inst.get("crop") or inst.get("closeup") or inst.get("specimen")
+                px = cv.imdecode(
+                    np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                )
+                if qid.startswith("present"):
+                    answers[qid] = {"noul": 0.88 if _find_red_striped_target(px) else 0.04}
+                elif qid.startswith("box"):
+                    det = _find_red_striped_target(px) or _norm_box(0.3, 0.3, 0.7, 0.7)
+                    answers[qid] = {"box": det, "confidence": 0.92}
+                elif qid.startswith(("show", "hide")):
+                    answers[qid] = {"noul": 0.90 if _find_red_striped_target(px) else 0.04}
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+            )
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_crowded_subdiv
+        res = finder.find_anything(big_board, "striped figure", "mock-key", find_all=True)
+        self.assertEqual(res["status"], "found")
+        self.assertGreaterEqual(res["match_count"], 2)
+        self.assertTrue(any(r.get("subdivided") for r in res["regions"]))
+        self.assertTrue(seen_screen_batches and all(b <= 4 for b in seen_screen_batches))
+
+    def test_global_masked_pass2_uncovers_shadowed_neighbor_on_multitile_board(self):
+        # 1000x800 multi-tile board where Pass 1 only notices loud Figure A;
+        # after Pass 1 paints Figure A gray (+4px), Global Pass 2 screens with the
+        # masked-gray prompt, uncovers Figure B, and passes A as sibling_boxes.
+        board = np.full((800, 1000, 3), (45, 52, 60), dtype=np.uint8)
+        # Place fig_a + fig_b inside overlap of Tile 0 (x=0..308) and Tile 1 (x=231..539)
+        # so >=2 tiles are active in Pass 1 and Pass 2 runs board-wide masked screening.
+        fig_a = [232, 180, 24, 42]
+        fig_b = [285, 180, 22, 42]
+        _draw_striped_figure(board, fig_a)
+        _draw_striped_figure(board, fig_b)
+
+        saw_masked_screen = False
+        saw_pass2_gray_mask = False
+
+        def mock_pass2_jev(state, questions, assets):
+            nonlocal saw_masked_screen, saw_pass2_gray_mask
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                px = cv.imdecode(
+                    np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+                )
+                found = _find_all_red_striped_targets(px)
+                # Pass 1 simulates missing shadowed neighbor fig_b until Global Pass 2's
+                # board-wide masked screen runs and masks out locked Pass-1 hit fig_a.
+                if not saw_masked_screen:
+                    picked = [found[0]] if len(found) >= 2 else found
+                    if picked:
+                        gray_count = int(
+                            np.all(np.abs(px.astype(int) - 128) <= 6, axis=2).sum()
+                        )
+                        if gray_count > 200:
+                            picked = []
+                else:
+                    picked = found
+                    if picked:
+                        saw_pass2_gray_mask = True
+                return {
+                    "answers": {
+                        "present": {"noul": 0.90 if picked else 0.04},
+                        "locate": {
+                            "box": picked[0] if picked else _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.90 if picked else 0.1,
+                        },
+                        "multi": {"choice": "one" if picked else "none"},
+                    }
+                }
+            if all(qid.isdigit() for qid in questions):
+                answers = {}
+                for qid, q in questions.items():
+                    if "Ignoring any solid gray masked-out boxes" in q["instructions"]["question"]:
+                        saw_masked_screen = True
+                    px = cv.imdecode(
+                        np.frombuffer(assets[q["instructions"]["tile"]].data, np.uint8),
+                        cv.IMREAD_COLOR,
+                    )
+                    answers[qid] = {
+                        "noul": 0.82 if _find_all_red_striped_targets(px) else 0.04
+                    }
+                return {"answers": answers}
+            answers = {}
+            for qid, q in questions.items():
+                inst = q["instructions"]
+                tag = inst.get("crop") or inst.get("closeup") or inst.get("specimen")
+                px = cv.imdecode(
+                    np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                )
+                if qid.startswith("present"):
+                    answers[qid] = {"noul": 0.90 if _find_red_striped_target(px) else 0.04}
+                elif qid.startswith("box"):
+                    det = _find_red_striped_target(px) or _norm_box(0.3, 0.3, 0.7, 0.7)
+                    answers[qid] = {"box": det, "confidence": 0.92}
+                elif qid.startswith(("show", "hide")):
+                    answers[qid] = {"noul": 0.91 if _find_red_striped_target(px) else 0.04}
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+            )
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_pass2_jev
+        res = finder.find_anything(board, "striped figure", "mock-key", find_all=True)
+        self.assertTrue(saw_masked_screen)
+        self.assertTrue(saw_pass2_gray_mask)
+        self.assertEqual(res["status"], "found")
+        self.assertEqual(res["match_count"], 2)
+        self.assertGreaterEqual(
+            max(pyramid.iou(m["box_xywh"], fig_a) for m in res["matches"]), 0.70
+        )
+        self.assertGreaterEqual(
+            max(pyramid.iou(m["box_xywh"], fig_b) for m in res["matches"]), 0.70
+        )
+        self.assertTrue(any(c.get("global_pass") == 2 and c["accepted"] for c in res["checks"]))
+
+    def test_wave2_single_instance_uses_185x_zoom_and_premasks_siblings(self):
+        board = np.full((500, 500, 3), (45, 52, 60), dtype=np.uint8)
+        cand_a = (180, 200, 32, 44)
+        cand_b = (224, 200, 32, 44)
+        _draw_striped_figure(board, cand_a)
+        _draw_striped_figure(board, cand_b)
+
+        seen_crops = []
+
+        def mock_wave2(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            answers = {}
+            for qid, q in questions.items():
+                if qid.startswith("present"):
+                    self.assertIn("center of `crop`", q["instructions"]["question"])
+                    tag = q["instructions"]["crop"]
+                    px = cv.imdecode(
+                        np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                    )
+                    seen_crops.append(px)
+                    # Only the single centered target must remain unmasked inside the 1.85x crop!
+                    det = _find_red_striped_target(px)
+                    self.assertIsNotNone(det)
+                    self.assertGreater(det["left"], 0.25)
+                    self.assertLess(det["right"], 0.75)
+                    answers[qid] = {"noul": 0.90}
+                elif qid.startswith("box"):
+                    answers[qid] = {
+                        "box": _norm_box(0.30, 0.25, 0.70, 0.75),
+                        "confidence": 0.91,
+                    }
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_wave2
+        refined = pyramid.refine_query(
+            finder.Jev("mock-key"),
+            board,
+            "striped figure",
+            [(cand_a, 1), (cand_b, 1)],
+            single_instance=True,
+        )
+        self.assertEqual(len(refined), 2)
+        self.assertEqual(len(seen_crops), 2)
+        self.assertEqual(tuple(refined[0]["box_xywh"]), pyramid.zoom(cand_a, board.shape, 1.85))
+        self.assertEqual(tuple(refined[1]["box_xywh"]), pyramid.zoom(cand_b, board.shape, 1.85))
+
+    def test_wave3_center_focus_138x_tight_agreement_and_order_balanced_choice_avg(self):
+        board = np.full((400, 400, 3), (45, 52, 60), dtype=np.uint8)
+        true_fig = [180, 175, 32, 48]
+        _draw_striped_figure(board, true_fig)
+
+        # Case A: box0 drifts onto corner clutter (iou < 0.2), while tight_box0 aligns with coarse;
+        # plus fwd leans decoy (0.40) while rev leans exact_match (0.64) -> avg = 0.52 >= 0.45 passes!
+        def mock_balanced_pass(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            answers = {
+                "show0": {"noul": 0.88},
+                "hide0": {"noul": 0.05},
+                "box0": {"box": _norm_box(0.01, 0.01, 0.14, 0.14)},
+                "id_choice_fwd0": {
+                    "choice": "similar_decoy",
+                    "confidence": 0.52,
+                    "probabilities": {
+                        "wrong_object": 0.08,
+                        "similar_decoy": 0.52,
+                        "exact_match": 0.40,
+                    },
+                },
+                "id_choice_rev0": {
+                    "choice": "exact_match",
+                    "confidence": 0.64,
+                    "probabilities": {
+                        "exact_match": 0.64,
+                        "similar_decoy": 0.30,
+                        "wrong_object": 0.06,
+                    },
+                },
+                "id_score0": {"score": 2.45, "confidence": 0.85},
+                "id_subject0": {"noul": 0.90},
+                "id_literal0": {"noul": 0.90},
+                "id_pattern0": {"noul": 0.90},
+            }
+            answers.update(
+                _identity_answers(
+                    {k: v for k, v in questions.items() if k.startswith("tight_box")},
+                    assets,
+                    detect_fn=_find_red_striped_target,
+                )
+            )
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_balanced_pass
+        checks = pyramid.verify_query(
+            finder.Jev("mock-key"),
+            board,
+            "striped figure",
+            [(tuple(true_fig), 2)],
+            center_focus=True,
+        )
+        chk = checks[0]
+        self.assertEqual(tuple(chk["box_xywh"]), pyramid.zoom(tuple(true_fig), board.shape, 1.38))
+        self.assertGreaterEqual(chk["overlap"], 0.78)
+        self.assertEqual(chk["identity_choice"], "exact_match")
+        self.assertAlmostEqual(chk["identity_exact_prob"], 0.52)
+        self.assertTrue(chk["identity_passed"])
+        self.assertTrue(chk["accepted"])
+
+        # Case B: averaged P(exact_match) = (0.50 + 0.34)/2 = 0.42 < 0.52 -> rejected cleanly!
+        def mock_balanced_reject(state, questions, assets):
+            out = mock_balanced_pass(state, questions, assets)
+            out["answers"]["id_choice_fwd0"]["probabilities"] = {
+                "wrong_object": 0.05,
+                "similar_decoy": 0.45,
+                "exact_match": 0.50,
+            }
+            out["answers"]["id_choice_rev0"]["probabilities"] = {
+                "exact_match": 0.34,
+                "similar_decoy": 0.58,
+                "wrong_object": 0.08,
+            }
+            return out
+
+        self.ask.side_effect = mock_balanced_reject
+        rejected = pyramid.verify_query(
+            finder.Jev("mock-key"),
+            board,
+            "striped figure",
+            [(tuple(true_fig), 2)],
+            center_focus=True,
+        )
+        self.assertAlmostEqual(rejected[0]["identity_exact_prob"], 0.42)
+        self.assertFalse(rejected[0]["identity_passed"])
+        self.assertFalse(rejected[0]["accepted"])
+
+        # Case C: disembodied scrap (id_subject < 0.58), wrong hue (id_literal < 0.50),
+        # or 1-band/solid garment (id_pattern < 0.56) rejects cleanly
+        # even when id_choice and id_score are borderline high.
+        def mock_subject_veto(state, questions, assets):
+            out = mock_balanced_pass(state, questions, assets)
+            out["answers"]["id_subject0"] = {"noul": 0.25}
+            return out
+
+        self.ask.side_effect = mock_subject_veto
+        veto_chk = pyramid.verify_query(
+            finder.Jev("mock-key"),
+            board,
+            "striped figure",
+            [(tuple(true_fig), 2)],
+            center_focus=True,
+        )[0]
+        self.assertFalse(veto_chk["identity_passed"])
+        self.assertFalse(veto_chk["accepted"])
+
+        def mock_literal_veto(state, questions, assets):
+            out = mock_balanced_pass(state, questions, assets)
+            out["answers"]["id_literal0"] = {"noul": 0.30}
+            return out
+
+        self.ask.side_effect = mock_literal_veto
+        lit_chk = pyramid.verify_query(
+            finder.Jev("mock-key"),
+            board,
+            "striped figure",
+            [(tuple(true_fig), 2)],
+            center_focus=True,
+        )[0]
+        self.assertFalse(lit_chk["identity_passed"])
+        self.assertFalse(lit_chk["accepted"])
+
+        def mock_pattern_veto(state, questions, assets):
+            out = mock_balanced_pass(state, questions, assets)
+            out["answers"]["id_pattern0"] = {"noul": 0.28}
+            return out
+
+        self.ask.side_effect = mock_pattern_veto
+        pat_chk = pyramid.verify_query(
+            finder.Jev("mock-key"),
+            board,
+            "striped figure",
+            [(tuple(true_fig), 2)],
+            center_focus=True,
+        )[0]
+        self.assertFalse(pat_chk["identity_passed"])
+        self.assertFalse(pat_chk["accepted"])
+
+    def test_same_hit_box_dedupes_vertical_shifts_without_merging_peers(self):
+        # Two vertically shifted boxes on the same slim subject (IoU ~0.27, ioa ~0.44) deduplicate cleanly.
+        self.assertTrue(
+            pyramid._same_hit_box((618, 893, 28, 69), (609, 924, 30, 61))
+        )
+        # Adjacent distinct figures on the crowd scene remain distinct.
+        self.assertFalse(
+            pyramid._same_hit_box((618, 893, 28, 69), (549, 993, 41, 84))
+        )
+        self.assertFalse(
+            pyramid._same_hit_box((675, 1276, 37, 91), (808, 1303, 34, 73))
+        )
+
+    def test_specimen_pad_rescue_causal_and_fragment_collapse_guard(self):
+        # 1) _tight_crop_region keeps focused isolation with >=4px minimum pad.
+        tight = pyramid._tight_crop_region((100, 100, 30, 40), (400, 400, 3))
+        self.assertEqual(tight, (95, 94, 40, 52))
+
+        # 2) Partial/tiny Wave-2 crop (<38 or <20) expands to at least 92px context.
+        board = np.full((360, 360, 3), (45, 52, 60), dtype=np.uint8)
+        partial = (160, 160, 32, 18)
+        _draw_striped_figure(board, (150, 130, 42, 60))
+
+        def mock_small_wave2(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            return {
+                "answers": {
+                    "present0": {"noul": 0.85},
+                    "box0": {"box": _norm_box(0.3, 0.2, 0.7, 0.75), "confidence": 0.9},
+                }
+            }
+
+        self.ask.side_effect = mock_small_wave2
+        ref = pyramid.refine_query(
+            finder.Jev("mock-key"), board, "striped figure", [(partial, 1)], single_instance=True
+        )[0]
+        self.assertGreaterEqual(ref["box_xywh"][2], 92)
+        self.assertGreaterEqual(ref["box_xywh"][3], 92)
+
+        # 3) Clean 4.5x+ causal contrast (0.48 -> 0.02, drop=0.46) passes causal gate,
+        # while a <0.45*c_area torso sliver tight_box on a compact coarse (<68px) does NOT collapse base_est.
+        _draw_striped_figure(board, (170, 160, 40, 60))
+
+        def mock_rescue_and_guard(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            answers = {
+                "show0": {"noul": 0.48},
+                "hide0": {"noul": 0.02},
+                "box0": {"box": _norm_box(0.25, 0.20, 0.75, 0.80)},
+                "tight_box0": {"box": _norm_box(0.40, 0.40, 0.56, 0.58)},
+            }
+            answers.update(
+                _identity_answers(
+                    {k: v for k, v in questions.items() if not k.startswith("tight_box")},
+                    choice="exact_match",
+                    exact_prob=0.60,
+                    score=2.25,
+                    subject_prob=0.62,
+                )
+            )
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_rescue_and_guard
+        chk = pyramid.verify_query(
+            finder.Jev("mock-key"), board, "striped figure", [((170, 160, 40, 60), 2)], center_focus=True
+        )[0]
+        self.assertTrue(chk["causal_passed"])
+        self.assertTrue(chk["accepted"])
+        self.assertGreaterEqual(chk["estimate"][2] * chk["estimate"][3], 0.45 * 40 * 60)
 
     def test_cli_exits_1_when_both_reference_and_find_are_omitted(self):
         with tempfile.TemporaryDirectory() as td:
