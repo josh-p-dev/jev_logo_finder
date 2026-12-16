@@ -315,7 +315,7 @@ def validate_options(
     where=None,
     find_query=None,
     find_all=False,
-    max_matches=24,
+    max_matches=64,
     has_reference=True,
     any_angle=False,
     compress="none",
@@ -395,7 +395,7 @@ def find(
     where=None,
     find_query=None,
     find_all=False,
-    max_matches=24,
+    max_matches=64,
     on_event=None,
     quarter_turns=False,
     any_angle=False,
@@ -476,7 +476,7 @@ def find_anything(
     *,
     compress="none",
     find_all=False,
-    max_matches=24,
+    max_matches=64,
     on_event=None,
 ):
     """Reference-free plain-English visual search (no target image required)."""
@@ -661,8 +661,8 @@ def build_parser():
     parser.add_argument(
         "--max-matches",
         type=int,
-        default=24,
-        help="Maximum verified matches to return with --find --all (1 to 64; default 24)",
+        default=64,
+        help="Maximum verified matches to return with --find --all (1 to 64; default 64)",
     )
     parser.add_argument(
         "--mode",

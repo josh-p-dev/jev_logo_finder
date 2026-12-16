@@ -12,11 +12,12 @@ from jev_finder.jev import encode
 
 REF = "img-reference"
 MAX_TILES = 12
-MAX_TILES_ALL = 20
+MAX_TILES_ALL = 36
 MAX_SCREEN_TILES = 36
 SCREEN_CHUNK_SIZE = 4
 REFINE_CHUNK_SIZE = 6
 VERIFY_CHUNK_SIZE = 4
+MAX_WORKERS_PARALLEL = 12
 MIN_SCREEN_SCORE = 0.12
 MIN_SCREEN_SCORE_ALL = 0.08
 MIN_COARSE_SCORE = 0.2
@@ -24,12 +25,16 @@ SUBDIVIDE_MIN_SCREEN_SCORE = 0.12
 SUBDIVIDE_MIN_TILE_SIDE = 420
 SUBDIVIDE_WEAK_CONF = 0.25
 SUBDIVIDE_WEAK_SCORE = 0.45
-SUBDIVIDE_MAX_TILES = 4
-SUBDIVIDE_MAX_LOCATE = 6
+SUBDIVIDE_HOT_SCORE_ALL = 0.15
+SUBDIVIDE_MAX_TILES = 12
+SUBDIVIDE_MAX_LOCATE = 12
+SUBDIVIDE_MAX_LOCATE_ALL = 48
 MAX_BATCH_CATEGORIES = 12
 IOR_MIN_SCORE = 0.35
-IOR_PROBE_ONE_MIN_SCORE = 0.5
-IOR_MAX_PER_TILE = 5
+IOR_PROBE_ONE_MIN_SCORE = 0.45
+IOR_MAX_PER_TILE = 8
+GLOBAL_MASK_PAD_PX = 4
+MAX_GLOBAL_PASSES = 2
 CAUSAL_MIN_SHOW = 0.5
 CAUSAL_MAX_HIDE = 0.35
 CAUSAL_MIN_DROP = 0.35
@@ -37,11 +42,41 @@ STRONG_CAUSAL_MIN_SHOW = 0.7
 STRONG_CAUSAL_MAX_HIDE = 0.25
 STRONG_CAUSAL_MIN_DROP = 0.45
 STRONG_CAUSAL_MAX_AREA_FRAC = 0.6
-IDENTITY_MIN_EXACT_PROB = 0.45
-IDENTITY_MIN_SCORE = 2.0
+IDENTITY_MIN_EXACT_PROB = 0.52
+IDENTITY_MIN_SCORE = 2.15
+IDENTITY_MIN_SUBJECT_PROB = 0.58
+IDENTITY_MIN_LITERAL_PROB = 0.5
+IDENTITY_MIN_PATTERN_PROB = 0.58
+MAX_VERTICAL_ASPECT = 4.6
+TIGHT_BOX_MARGIN_FRAC = 0.05
 DOMINANCE_MIN_SHOW_GAP = 0.2
 DOMINANCE_MIN_DROP_GAP = 0.2
 NEUTRAL_MASK_VALUE = 128
+
+_ID_CHOICE_CRITERIA_FWD = {
+    "wrong_object": (
+        "Completely wrong category of person, creature, or object than `target`, "
+        "background clutter, an inanimate prop or accessory (such as an empty "
+        "hat) when living figures were requested, or a tiny unidentifiable fragment."
+    ),
+    "similar_decoy": (
+        "A lookalike decoy that contradicts a requested visual detail: wrong "
+        "category or species, mismatched pattern colors, solid tunic or "
+        "military/uniform coat showing only collar/cuff/hem trim, waist belt, "
+        "buttons, or crossed straps lacking repeating patterns, or a "
+        "disembodied limb/scrap without a recognizable figure."
+    ),
+    "exact_match": (
+        "Recognizable centered subject matching `target` whose visible attire or "
+        "body faithfully satisfies the requested attributes with no contradicting "
+        "details (small scale, minor blur, or partial occlusion behind foreground "
+        "objects or bystanders is fine)."
+    ),
+}
+_ID_CHOICE_CRITERIA_REV = {
+    opt: _ID_CHOICE_CRITERIA_FWD[opt]
+    for opt in ("exact_match", "similar_decoy", "wrong_object")
+}
 
 
 _CLAUSE_PREFIXES = (
@@ -402,7 +437,9 @@ def _make_emitter(on_event):
     return emit
 
 
-def _screen_query_tiles(client, board, query, tiles, *, emit=None):
+def _screen_query_tiles(
+    client, board, query, tiles, *, emit=None, masked=False, wave=0
+):
     """Score overlapping tiles in parallel batches of <= SCREEN_CHUNK_SIZE."""
     chunks = [
         tiles[i : i + SCREEN_CHUNK_SIZE]
@@ -411,6 +448,26 @@ def _screen_query_tiles(client, board, query, tiles, *, emit=None):
     total = len(tiles)
     progress = {"done": 0}
     progress_lock = threading.Lock()
+    if masked:
+        q_text = (
+            "Ignoring any solid gray masked-out boxes, is ANY OTHER unmasked instance "
+            "of `target` visible anywhere inside `tile`? "
+            "Answer yes even if the subject is small or partially occluded."
+        )
+        c_true = (
+            "At least one unmasked visual match for `target` still appears inside `tile`."
+        )
+        c_false = (
+            "Only unrelated people, objects, background, or already-masked solid gray "
+            "boxes appear in `tile`."
+        )
+    else:
+        q_text = (
+            "Is `target` visible anywhere inside `tile`? "
+            "Answer yes even if the subject is small or partially occluded."
+        )
+        c_true = "A plausible visual match for `target` appears inside `tile`."
+        c_false = "Only unrelated people, objects, symbols, or background appear in `tile`."
 
     def run_chunk(chunk):
         questions, images = {}, {}
@@ -421,17 +478,8 @@ def _screen_query_tiles(client, board, query, tiles, *, emit=None):
             images[tag], _ = frame(cut(board, region), side, jpeg=True)
             questions[str(i)] = {
                 "type": "noul",
-                "instructions": {
-                    "question": (
-                        "Is `target` visible anywhere inside `tile`? "
-                        "Answer yes even if the subject is small or partially occluded."
-                    ),
-                    "tile": tag,
-                },
-                "criteria": {
-                    "true": "A plausible visual match for `target` appears inside `tile`.",
-                    "false": "Only unrelated people, objects, symbols, or background appear in `tile`.",
-                },
+                "instructions": {"question": q_text, "tile": tag},
+                "criteria": {"true": c_true, "false": c_false},
             }
         ans = client.ask({"target": query}, questions, images)["answers"]
         results = []
@@ -445,7 +493,7 @@ def _screen_query_tiles(client, board, query, tiles, *, emit=None):
                 emit(
                     {
                         "type": "screen_tile",
-                        "wave": 0,
+                        "wave": wave,
                         "box_xywh": list(region),
                         "score": score,
                         "done": done,
@@ -456,7 +504,7 @@ def _screen_query_tiles(client, board, query, tiles, *, emit=None):
 
     if len(chunks) == 1:
         return run_chunk(chunks[0])
-    with ThreadPoolExecutor(min(4, len(chunks))) as pool:
+    with ThreadPoolExecutor(min(MAX_WORKERS_PARALLEL, len(chunks))) as pool:
         return [item for part in pool.map(run_chunk, chunks) for item in part]
 
 
@@ -514,6 +562,33 @@ def frontier_query(
         beam = sorted(beam, key=lambda p: -p[1])[:2]
 
 
+def _expand_box(box, shape, *, frac=TIGHT_BOX_MARGIN_FRAC, min_pad=1):
+    """Expand a box symmetrically outward by frac of width/height, clamped to board bounds."""
+    x, y, w, h = box
+    bh, bw = shape[:2]
+    px = max(min_pad, round(w * frac)) if w > 0 else 0
+    py = max(min_pad, round(h * frac)) if h > 0 else 0
+    x0 = max(0, x - px)
+    y0 = max(0, y - py)
+    x1 = min(bw, x + w + px)
+    y1 = min(bh, y + h + py)
+    return (x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+
+
+def _mask_board_boxes(board, boxes, *, pad=GLOBAL_MASK_PAD_PX):
+    """Paint solid neutral gray over verified hit boxes on a copy of board."""
+    masked = board.copy()
+    bh, bw = masked.shape[:2]
+    for bx, by, bw_box, bh_box in boxes:
+        x0 = max(0, bx - pad)
+        y0 = max(0, by - pad)
+        x1 = min(bw, bx + bw_box + pad)
+        y1 = min(bh, by + bh_box + pad)
+        if x1 > x0 and y1 > y0:
+            masked[y0:y1, x0:x1] = NEUTRAL_MASK_VALUE
+    return masked
+
+
 def locate_query(
     client,
     board,
@@ -522,6 +597,7 @@ def locate_query(
     *,
     detect_multi=False,
     mask_boxes=None,
+    masked_hint=False,
 ):
     """Score one overlapping tile for presence (Noul), location (Box), and optional multiplicity."""
     pixels = cut(board, region)
@@ -541,7 +617,8 @@ def locate_query(
         min(1568, max(560, round(1.5 * max(region[2:])))),
         jpeg=True,
     )
-    if mask_boxes:
+    is_masked = bool(mask_boxes) or masked_hint
+    if is_masked:
         questions = {
             "locate": {
                 "type": "box",
@@ -585,7 +662,7 @@ def locate_query(
             "type": "choice",
             "instructions": (
                 "How many distinct unmasked instances of `target` are visible in `tile`?"
-                if mask_boxes
+                if is_masked
                 else "How many distinct instances of `target` are visible in `tile`?"
             ),
             "criteria": {
@@ -620,10 +697,18 @@ def _locate_tile_with_ior(
     *,
     find_all=False,
     max_per_tile=IOR_MAX_PER_TILE,
+    masked_hint=False,
     emit=None,
 ):
     """Locate target(s) in one tile, optionally running neutral-gray masked IOR."""
-    first = locate_query(client, board, query, region, detect_multi=find_all)
+    first = locate_query(
+        client,
+        board,
+        query,
+        region,
+        detect_multi=find_all,
+        masked_hint=masked_hint,
+    )
     if emit is not None:
         emit(
             {
@@ -647,7 +732,9 @@ def _locate_tile_with_ior(
     masked_boxes = [tuple(first["proposal"])]
     max_rounds = (max_per_tile - 1) if multi == "several" else 1
     round_idx = 0
-    while round_idx < max_rounds and len(masked_boxes) < max_per_tile:
+    consecutive_repeats = 0
+    total_repeats = 0
+    while round_idx < max_rounds and len(detections) < max_per_tile:
         round_idx += 1
         nxt = locate_query(
             client,
@@ -656,6 +743,7 @@ def _locate_tile_with_ior(
             region,
             detect_multi=True,
             mask_boxes=masked_boxes,
+            masked_hint=True,
         )
         nxt["ior_round"] = round_idx
         if emit is not None:
@@ -675,43 +763,92 @@ def _locate_tile_with_ior(
             break
         prop_t = tuple(nxt["proposal"])
         if any(iou(prop_t, mb) > 0.35 for mb in masked_boxes):
-            break
+            if consecutive_repeats >= 1 or total_repeats >= 2:
+                break
+            consecutive_repeats += 1
+            total_repeats += 1
+            masked_boxes.append(_expand_box(prop_t, board.shape, frac=0.12, min_pad=4))
+            if round_idx >= max_rounds:
+                max_rounds = min(max_per_tile - 1 + total_repeats, round_idx + 1)
+            continue
+        consecutive_repeats = 0
         detections.append(nxt)
         masked_boxes.append(prop_t)
         if nxt.get("multi") == "none":
             break
         # If an exploratory single-probe uncovered a genuine 2nd target, unlock remaining rounds.
         if nxt.get("multi") == "several" or round_idx == max_rounds:
-            max_rounds = max_per_tile - 1
+            max_rounds = max_per_tile - 1 + total_repeats
     return detections
 
 
-def refine_query(client, board, query, candidates, *, single_instance=False, emit=None):
+def refine_query(
+    client,
+    board,
+    query,
+    candidates,
+    *,
+    single_instance=False,
+    sibling_boxes=None,
+    emit=None,
+):
     """Wave 2: zoom into padded windows around top-K coarse boxes in <= 6-item requests."""
     if not candidates:
         return []
+    all_peer_boxes = [tuple(box) for box, _ in candidates]
+    if sibling_boxes:
+        all_peer_boxes.extend(tuple(b) for b in sibling_boxes)
     indexed = list(enumerate(candidates))
     chunks = [
         indexed[i : i + REFINE_CHUNK_SIZE]
         for i in range(0, len(indexed), REFINE_CHUNK_SIZE)
     ]
+    zoom_scale = 1.85 if single_instance else 3.0
 
     def run_chunk(chunk):
         questions, images, entries = {}, {}, []
         for local_i, (global_i, (box, support)) in enumerate(chunk):
-            region = zoom(box, board.shape, 3.0)
-            tag = f"img-zoom-{local_i}"
-            images[tag], trans = frame(cut(board, region), 560, jpeg=True)
             if single_instance:
-                q_text = "Is an instance of `target` clearly visible inside `crop`?"
-                c_true = "At least one clear instance of `target` is visible inside `crop`."
-                c_false = "No instance of `target` appears inside `crop` (only unrelated objects or weak lookalikes)."
-                b_task = "Tightly bound one clear instance of `target` inside `crop`."
+                bw, bh = box[2], box[3]
+                if max(bw, bh) < 38 or min(bw, bh) < 20:
+                    side = min(
+                        max(board.shape[:2]), max(92, round(zoom_scale * max(bw, bh)))
+                    )
+                    cx, cy = box[0] + bw / 2, box[1] + bh / 2
+                    left = max(0, min(board.shape[1] - side, round(cx - side / 2)))
+                    top = max(0, min(board.shape[0] - side, round(cy - side / 2)))
+                    region = (left, top, min(side, board.shape[1]), min(side, board.shape[0]))
+                else:
+                    region = zoom(box, board.shape, zoom_scale)
+            else:
+                region = zoom(box, board.shape, zoom_scale)
+            pixels = cut(board, region)
+            if single_instance and len(all_peer_boxes) > 1:
+                max_dim = max(1, max(box[2], box[3]))
+                siblings = [
+                    other
+                    for other in all_peer_boxes
+                    if _is_distinct_sibling(box, other, max_dim)
+                ]
+                pixels = _mask_siblings(pixels, region, box, siblings)
+            tag = f"img-zoom-{local_i}"
+            images[tag], trans = frame(pixels, 560, jpeg=True)
+            if single_instance:
+                q_text = "Is a recognizable instance of `target` clearly visible near the center of `crop`?"
+                c_true = "A recognizable instance of `target` is clearly visible in `crop`."
+                c_false = (
+                    "No instance of `target` appears in `crop` "
+                    "(only unrelated objects, solid gray masked boxes, or weak lookalikes)."
+                )
+                b_task = (
+                    "Tightly bound the COMPLETE single centered subject matching `target` inside "
+                    "`crop` (including their full head, torso, and limbs, ignoring any solid gray masked-out boxes)."
+                )
             else:
                 q_text = "Is `target` clearly visible inside `crop`?"
                 c_true = "The requested `target` is clearly visible inside `crop`."
                 c_false = "The requested `target` is absent from `crop` or only a weak lookalike appears."
-                b_task = "Tightly bound `target` inside `crop`."
+                b_task = "Tightly bound ONLY the exact `target` inside `crop`, excluding adjacent bystanders and background."
             questions[f"present{local_i}"] = {
                 "type": "noul",
                 "instructions": {"question": q_text, "crop": tag},
@@ -761,21 +898,46 @@ def refine_query(client, board, query, candidates, *, single_instance=False, emi
 
     if len(chunks) == 1:
         return run_chunk(chunks[0])
-    with ThreadPoolExecutor(min(6, len(chunks))) as pool:
+    with ThreadPoolExecutor(min(MAX_WORKERS_PARALLEL, len(chunks))) as pool:
         return [entry for part in pool.map(run_chunk, chunks) for entry in part]
 
 
-def _tight_crop_region(box, shape, pad_frac=0.16):
-    """Aspect-preserving tight crop (~1.32x) isolating one subject with minimal bleed."""
+def _tight_crop_region(box, shape, pad_frac=0.16, *, unclip_short=False):
+    """Aspect-preserving focused specimen crop (~1.32x) isolating one subject with minimal bleed."""
     x, y, w, h = box
     bh, bw = shape[:2]
-    px = max(3, round(w * pad_frac))
-    py = max(3, round(h * pad_frac))
+    px = max(4, round(w * pad_frac))
+    py = max(4, round(h * pad_frac))
+    if unclip_short and h < 58:
+        # Short torso crops clip head/hat or legs; expand vertically so full attire is visible.
+        target_h = max(h + 2 * py, min(92, round(max(w, h) * 2.0)))
+        cy = y + h / 2
+        y0 = max(0, round(cy - target_h / 2))
+        y1 = min(bh, round(cy + target_h / 2))
+    else:
+        y0 = max(0, y - py)
+        y1 = min(bh, y + h + py)
     x0 = max(0, x - px)
-    y0 = max(0, y - py)
     x1 = min(bw, x + w + px)
-    y1 = min(bh, y + h + py)
     return (x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+
+
+def _is_distinct_sibling(box, other, max_dim):
+    """True when other is a non-self sibling peer rather than an overlapping box for box."""
+    if iou(other, box) >= 0.08:
+        return False
+    ow, oh = other[2], other[3]
+    if ow <= 0 or oh <= 0 or box[2] <= 0 or box[3] <= 0:
+        return False
+    if max(ow, oh) > 2.5 * max_dim or max(ow, oh) / max(1, min(ow, oh)) > 6:
+        return False
+    ix = max(0, min(box[0] + box[2], other[0] + ow) - max(box[0], other[0]))
+    iy = max(0, min(box[1] + box[3], other[1] + oh) - max(box[1], other[1]))
+    inter = ix * iy
+    if inter <= 0:
+        return True
+    min_area = min(box[2] * box[3], ow * oh)
+    return (inter / max(1, min_area)) < 0.08
 
 
 def _mask_siblings(pixels, region, box, siblings):
@@ -798,6 +960,18 @@ def _mask_siblings(pixels, region, box, siblings):
     return out
 
 
+def _choice_prob_map(choice_ans):
+    """Extract calibrated option probabilities across the 3 identity choice labels."""
+    opts = ("wrong_object", "similar_decoy", "exact_match")
+    probs = choice_ans.get("probabilities")
+    if isinstance(probs, dict) and all(k in probs for k in opts):
+        return {k: float(probs[k]) for k in opts}
+    chosen = choice_ans.get("choice")
+    conf = float(choice_ans.get("confidence") or 0.0)
+    rem = max(0.0, 1.0 - conf) / 2.0
+    return {k: (conf if k == chosen else rem) for k in opts}
+
+
 def verify_query(
     client,
     board,
@@ -809,7 +983,7 @@ def verify_query(
     emit=None,
     index_offset=0,
 ):
-    """Wave 3: 4-primitive verification (causal Noul + contrastive Choice + 0..3 Score + tight Box)."""
+    """Wave 3: 4-primitive verification (causal Noul + balanced Choice + 0..3 Score + tight Box)."""
     if not candidates:
         return []
     all_peer_boxes = [tuple(box) for box, _ in candidates]
@@ -820,14 +994,20 @@ def verify_query(
         indexed[i : i + VERIFY_CHUNK_SIZE]
         for i in range(0, len(indexed), VERIFY_CHUNK_SIZE)
     ]
-    zoom_scale = 1.65 if center_focus else 2.0
+    zoom_scale = 1.38 if center_focus else 2.0
 
     def run_chunk(chunk):
         questions, images, checks = {}, {}, []
         for local_i, (global_i, (box, support)) in enumerate(chunk):
             region = zoom(box, board.shape, zoom_scale)
+            bw_box, bh_box = box[2], box[3]
+            max_dim = max(1, max(bw_box, bh_box))
             siblings = (
-                [other for other in all_peer_boxes if iou(other, box) < 0.25]
+                [
+                    other
+                    for other in all_peer_boxes
+                    if _is_distinct_sibling(box, other, max_dim)
+                ]
                 if len(all_peer_boxes) > 1
                 else []
             )
@@ -847,6 +1027,17 @@ def verify_query(
                 cut(board, tight_region), tight_region, box, siblings
             )
             images[tight_tag], tight_trans = frame(tight_pixels, 384, jpeg=True)
+            if bh_box < 58:
+                spec_region = _tight_crop_region(
+                    box, board.shape, pad_frac=0.16, unclip_short=True
+                )
+                spec_tag = f"img-spec-{local_i}"
+                spec_pixels = _mask_siblings(
+                    cut(board, spec_region), spec_region, box, siblings
+                )
+                images[spec_tag], _ = frame(spec_pixels, 384, jpeg=True)
+            else:
+                spec_tag = tight_tag
 
             for kind, tag in (("show", name), ("hide", control)):
                 if center_focus:
@@ -884,60 +1075,145 @@ def verify_query(
                     "closeup": name,
                 },
             }
-            # Order-bias-hardened contrastive Choice: rejection options FIRST, exact_match LAST.
-            questions[f"id_choice{local_i}"] = {
-                "type": "choice",
-                "instructions": {
-                    "question": (
-                        "Inspect ONLY the single centered subject in `specimen`. "
-                        "Does it literally match EVERY visual attribute requested in `target`?"
-                    ),
-                    "specimen": tight_tag,
-                },
-                "criteria": {
-                    "wrong_object": (
-                        "The centered subject is a completely different category of "
-                        "creature, person, or object than `target` (or mostly background)."
-                    ),
-                    "similar_decoy": (
-                        "A lookalike that shares color, theme, or rough silhouette with "
-                        "`target`, but visibly contradicts a requested visual detail "
-                        "(wrong species or category, wrong colors, wrong surface pattern "
-                        "or markings, or missing a requested feature)."
-                    ),
-                    "exact_match": (
-                        "The centered subject literally satisfies every visible visual "
-                        "attribute requested in `target` with no contradicting details "
-                        "(partial occlusion by foreground clutter is fine when visible "
-                        "features unmistakably match)."
-                    ),
-                },
+            # Order-bias-balanced contrastive Choice (AGENTS.md Rule #5): both forward and reverse
+            # option orders share the same Wave-3 state call ($0 extra output tokens) and average P(exact_match).
+            id_choice_inst = {
+                "question": (
+                    "Inspect the primary subject matching `target` near the center of "
+                    "`specimen` (ignoring background clutter or foreground bystanders). "
+                    "Does it faithfully match the visual attributes requested in `target`?"
+                ),
+                "specimen": spec_tag,
             }
-            # 4-level independent Score rubric (0..3) on the tight isolated specimen crop.
+            questions[f"id_choice_fwd{local_i}"] = {
+                "type": "choice",
+                "instructions": id_choice_inst,
+                "criteria": _ID_CHOICE_CRITERIA_FWD,
+            }
+            questions[f"id_choice_rev{local_i}"] = {
+                "type": "choice",
+                "instructions": id_choice_inst,
+                "criteria": _ID_CHOICE_CRITERIA_REV,
+            }
+            # 4-level independent Score rubric (0..3) on the isolated specimen crop.
             questions[f"id_score{local_i}"] = {
                 "type": "score",
                 "instructions": {
                     "question": (
-                        "Rate how strictly the single centered subject in `specimen` "
+                        "Rate how strictly the single centered subject inside `specimen` "
                         "matches every visual detail requested in `target`."
+                    ),
+                    "specimen": spec_tag,
+                },
+                "criteria": [
+                    "Wrong category, background surface, inanimate prop/empty accessory when a living figure is requested, or tiny unidentifiable fragment.",
+                    "Superficial decoy: solid clothing or military/uniform coat with only a waist belt, strap, trim, or buttons lacking repeating patterns; wrong pattern color pairing; or a disembodied limb/scrap (even if held by a differently dressed bystander).",
+                    "Ambiguous or questionable match where visible unoccluded attributes conflict with or fail to confirm `target`.",
+                    "Clear faithful match of a recognizable subject whose visible attire or body satisfies every requested detail of `target` (small scale or partial foreground occlusion is fine).",
+                ],
+            }
+            # Atomic companion Nouls over the same tight specimen crop:
+            # 1) id_subject: whole matching subject vs detached limb, empty hat, or bystander-overlap decoy
+            # 2) id_literal: unoccluded named color/attribute fidelity
+            # 3) id_pattern: genuine repeating pattern on a garment vs solid-coat/single-band decoy
+            questions[f"id_subject{local_i}"] = {
+                "type": "noul",
+                "instructions": {
+                    "question": (
+                        "Does the main centered entity in `specimen` form a whole "
+                        "recognizable member of `target`'s category wearing or having "
+                        "`target`'s features on its OWN body/garments (torso, sleeves, "
+                        "or trousers — NOT merely a disconnected arm/leg, NOT a lone "
+                        "empty hat/accessory without a visible figure inside, and NOT "
+                        "an unrelated solid-clothed bystander merely touching a neighbor)?"
                     ),
                     "specimen": tight_tag,
                 },
-                "criteria": [
-                    "Unrelated object or background.",
-                    "Wrong category or species, or a superficial color/shape decoy that contradicts a requested detail.",
-                    "Ambiguous or incomplete match where key requested attributes are unclear or contradicted.",
-                    "Clear, faithful match where all visible features literally satisfy every detail of `target` (even if partially occluded).",
-                ],
+                "criteria": {
+                    "true": (
+                        "A recognizable whole subject of `target`'s category directly "
+                        "wears or displays `target`'s features on its own body or worn "
+                        "garments (torso, sleeves, or trousers), or is a complete object."
+                    ),
+                    "false": (
+                        "Specimen shows only a detached disembodied arm or leg (even if "
+                        "gripped by someone), only an empty hat/prop without a whole person, "
+                        "an unrelated bystander whose own attire lacks the requested feature "
+                        "while touching a neighbor at the edge, or clutter."
+                    ),
+                },
+            }
+            questions[f"id_literal{local_i}"] = {
+                "type": "noul",
+                "instructions": {
+                    "question": (
+                        "Ignoring foreground props or partially occluded parts, does the "
+                        "centered subject genuinely satisfy `target`'s exact named colors "
+                        "and attributes? (If `target` names two colors for a repeating "
+                        "pattern, check ONLY the striped/patterned garment piece itself — "
+                        "unpatterned trousers, skirts, shoes, or hair in other colors are "
+                        "fine, as long as the patterned bands use ONLY `target`'s exact "
+                        "named hues without swapping one or mixing in a different "
+                        "unrequested middle stripe hue.)"
+                    ),
+                    "specimen": spec_tag,
+                },
+                "criteria": {
+                    "true": (
+                        "Every named color and visual attribute in `target` is faithfully "
+                        "present on the centered subject's own attire or body, and any "
+                        "repeating band pattern uses strictly the requested hues (plain "
+                        "secondary clothes/hair/pants are fine; `target` with no color "
+                        "names passes)."
+                    ),
+                    "false": (
+                        "A named hue or attribute in `target` is missing, swapped for "
+                        "another hue, or polluted inside the striped band pattern itself "
+                        "by an unmentioned third stripe color, or the subject is the "
+                        "wrong category."
+                    ),
+                },
+            }
+            questions[f"id_pattern{local_i}"] = {
+                "type": "noul",
+                "instructions": {
+                    "question": (
+                        "First check `target`: if `target` does NOT ask for a repeating "
+                        "pattern (e.g., stripes, checks, or alternating bands), answer "
+                        "TRUE immediately. Otherwise, check torso, sleeves, trousers, AND "
+                        "hat ONLY (never count pale skin/face/shoes or a solid suit as "
+                        "stripes): does at least ONE single worn garment clearly repeat "
+                        "BOTH requested pattern hues (`>= 2` separate bands of `A` AND "
+                        "`>= 2` separate bands of `B` ON that garment fabric itself, "
+                        "ignoring foreground occlusion) — NOT a solid monochrome suit/coat "
+                        "with thin belt/straps, and NOT a plain torso with only ONE middle "
+                        "chest band?"
+                    ),
+                    "specimen": spec_tag,
+                },
+                "criteria": {
+                    "true": (
+                        "`target` does NOT ask for a repeating pattern (stripes/bands), "
+                        "OR one garment (shirt, sleeves, trousers, or hat) repeats BOTH "
+                        "pattern hues (`>= 2` bands each)."
+                    ),
+                    "false": (
+                        "`target` asks for a repeating pattern, yet NO garment repeats "
+                        "both hues: solid single-color suit/coat (only pale face/hands/"
+                        "shoes/belt/straps differ), one `+` cross, tri-color band lacking "
+                        "repeating stripes, or ONE lone middle chest band."
+                    ),
+                },
             }
             # Tight silhouette Box on the zoomed specimen crop.
             questions[f"tight_box{local_i}"] = {
                 "type": "box",
                 "instructions": {
                     "task": (
-                        "Tightly bound ONLY the exact silhouette of the single centered "
-                        "subject matching `target` inside `specimen`, excluding neighboring "
-                        "people and background."
+                        "Tightly bound the COMPLETE single centered subject matching `target` "
+                        "inside `specimen` (full visible figure including head/hat, torso, "
+                        "and limbs — do not slice off head, arms, or feet, and do not merge "
+                        "adjacent separate figures), excluding neighboring clutter."
                     ),
                     "specimen": tight_tag,
                 },
@@ -964,18 +1240,34 @@ def verify_query(
             coarse = tuple(c["coarse"])
             region = tuple(c["box_xywh"])
             box = unmap(answers[f"box{local_i}"]["box"], trans, region)
-            tight_box = unmap(
+            raw_tight_box = unmap(
                 answers[f"tight_box{local_i}"]["box"], tight_trans, tight_region
+            )
+            tight_box = (
+                _expand_box(
+                    raw_tight_box,
+                    board.shape,
+                    frac=TIGHT_BOX_MARGIN_FRAC,
+                    min_pad=1,
+                )
+                if raw_tight_box is not None
+                else None
             )
             score = answers[f"show{local_i}"]["noul"]
             hidden = answers[f"hide{local_i}"]["noul"]
             drop = round(score - hidden, 4)
-            agreement = iou(box, coarse) if box else 0.0
+            agreement_box = iou(box, coarse) if box else 0.0
+            agreement_tight = iou(tight_box, coarse) if tight_box else 0.0
+            agreement = (
+                max(agreement_box, agreement_tight)
+                if center_focus
+                else agreement_box
+            )
             causal_ok = (
-                score > CAUSAL_MIN_SHOW
+                score >= CAUSAL_MIN_SHOW
                 and hidden <= CAUSAL_MAX_HIDE
                 and drop >= CAUSAL_MIN_DROP
-            )
+            ) or (score >= 0.45 and hidden <= 0.12 and drop >= 0.38)
             area_frac = (coarse[2] * coarse[3]) / max(1, region[2] * region[3])
             strong_causal = (
                 score >= STRONG_CAUSAL_MIN_SHOW
@@ -985,22 +1277,27 @@ def verify_query(
             )
             geom_ok = agreement >= 0.2 or strong_causal
 
-            choice_ans = answers[f"id_choice{local_i}"]
-            id_choice = choice_ans["choice"]
-            probs = choice_ans.get("probabilities") or {}
-            raw_exact = probs.get("exact_match")
-            if raw_exact is None:
-                raw_exact = (
-                    choice_ans.get("confidence", 0.0)
-                    if id_choice == "exact_match"
-                    else 0.0
-                )
-            exact_prob = round(float(raw_exact), 4)
+            fwd_probs = _choice_prob_map(answers[f"id_choice_fwd{local_i}"])
+            rev_probs = _choice_prob_map(answers[f"id_choice_rev{local_i}"])
+            avg_probs = {
+                opt: 0.5 * (fwd_probs[opt] + rev_probs[opt])
+                for opt in ("wrong_object", "similar_decoy", "exact_match")
+            }
+            id_choice = max(
+                avg_probs, key=lambda opt: (avg_probs[opt], opt != "exact_match")
+            )
+            exact_prob = round(avg_probs["exact_match"], 4)
             id_score = round(float(answers[f"id_score{local_i}"]["score"]), 4)
+            id_subject = round(float(answers[f"id_subject{local_i}"]["noul"]), 4)
+            id_literal = round(float(answers[f"id_literal{local_i}"]["noul"]), 4)
+            id_pattern = round(float(answers[f"id_pattern{local_i}"]["noul"]), 4)
             identity_ok = (
                 id_choice == "exact_match"
                 and exact_prob >= IDENTITY_MIN_EXACT_PROB
                 and id_score >= IDENTITY_MIN_SCORE
+                and id_subject >= IDENTITY_MIN_SUBJECT_PROB
+                and id_literal >= IDENTITY_MIN_LITERAL_PROB
+                and id_pattern >= IDENTITY_MIN_PATTERN_PROB
             )
 
             accepted = causal_ok and geom_ok and identity_ok
@@ -1014,28 +1311,61 @@ def verify_query(
                 causal_passed=causal_ok,
                 identity_choice=id_choice,
                 identity_exact_prob=exact_prob,
+                identity_exact_prob_fwd=round(fwd_probs["exact_match"], 4),
+                identity_exact_prob_rev=round(rev_probs["exact_match"], 4),
                 identity_score=id_score,
+                identity_subject=id_subject,
+                identity_literal=id_literal,
+                identity_pattern=id_pattern,
                 identity_passed=identity_ok,
                 accepted=accepted,
             )
             if accepted:
-                if agreement >= 0.2 and box is not None:
+                if agreement_box >= 0.2 and box is not None:
                     base_est = midpoint(coarse, box, board.shape)
+                elif center_focus and agreement_tight >= 0.2 and tight_box is not None:
+                    base_est = midpoint(coarse, tight_box, board.shape)
                 else:
                     # Overwhelming causal deletion proved the masked coarse box directly.
                     base_est = coarse
                     c["causal_override"] = True
-                # Tighten final box to the specimen silhouette when tight_box is well-formed.
-                if (
-                    tight_box is not None
-                    and tight_box[2] >= 6
-                    and tight_box[3] >= 6
-                    and (tight_box[2] * tight_box[3]) >= 0.15 * (coarse[2] * coarse[3])
-                    and max(iou(tight_box, base_est), iou(tight_box, coarse)) >= 0.25
-                ):
-                    c["estimate"] = list(tight_box)
+                # Tighten final box to the unclipped specimen silhouette when tight_box is well-formed.
+                if tight_box is not None and tight_box[2] >= 6 and tight_box[3] >= 6:
+                    t_area = tight_box[2] * tight_box[3]
+                    c_area = max(1, coarse[2] * coarse[3])
+                    ix = max(
+                        0,
+                        min(tight_box[0] + tight_box[2], coarse[0] + coarse[2])
+                        - max(tight_box[0], coarse[0]),
+                    )
+                    iy = max(
+                        0,
+                        min(tight_box[1] + tight_box[3], coarse[1] + coarse[3])
+                        - max(tight_box[1], coarse[1]),
+                    )
+                    tight_ioa = (ix * iy) / max(1, t_area)
+                    t_aspect = max(tight_box[2], tight_box[3]) / max(
+                        1, min(tight_box[2], tight_box[3])
+                    )
+                    tight_size_ok = (
+                        t_aspect <= 5.5
+                        and (tight_box[3] / max(1, tight_box[2])) <= MAX_VERTICAL_ASPECT
+                        and (t_area >= 0.45 * c_area or max(coarse[2:]) >= 68)
+                    )
+                    tight_ok = tight_size_ok and (
+                        (
+                            t_area >= 0.15 * c_area
+                            and max(iou(tight_box, base_est), iou(tight_box, coarse)) >= 0.25
+                        )
+                        or (center_focus and tight_ioa >= 0.65 and t_area >= 0.12 * c_area)
+                    )
                 else:
-                    c["estimate"] = list(base_est)
+                    tight_ok = False
+                est = list(tight_box) if tight_ok else list(base_est)
+                if est[3] / max(1, est[2]) > MAX_VERTICAL_ASPECT:
+                    c["accepted"] = False
+                else:
+                    c["estimate"] = est
             out_checks.append(c)
             if emit is not None:
                 emit(
@@ -1058,7 +1388,7 @@ def verify_query(
 
     if len(chunks) == 1:
         return run_chunk(chunks[0])
-    with ThreadPoolExecutor(min(6, len(chunks))) as pool:
+    with ThreadPoolExecutor(min(MAX_WORKERS_PARALLEL, len(chunks))) as pool:
         return [c for part in pool.map(run_chunk, chunks) for c in part]
 
 
@@ -1097,12 +1427,34 @@ def _select_dominant_hit(hits):
     return None
 
 
+def _same_hit_box(a, b):
+    """True when two estimates bound the same subject (IoU or high overlap on skinny boxes)."""
+    if iou(a, b) > 0.3:
+        return True
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    if inter <= 0:
+        return False
+    area_a, area_b = aw * ah, bw * bh
+    min_area = min(area_a, area_b)
+    if min_area <= 0:
+        return False
+    min_ioa = inter / min_area
+    scale_ratio = max(area_a, area_b) / min_area
+    return (min_ioa >= 0.48 and scale_ratio <= 2.5) or (
+        min_ioa >= 0.38 and scale_ratio <= 1.5
+    )
+
+
 def _dedupe_hits(hits, max_matches):
-    """Greedily deduplicate accepted causal hits by IoU > 0.3 on final estimates."""
+    """Greedily deduplicate accepted causal hits by IoU > 0.3 or shared skinny subject overlap."""
     kept = []
     for hit in hits:
         est = tuple(hit["estimate"])
-        if any(iou(est, tuple(k["estimate"])) > 0.3 for k in kept):
+        if any(_same_hit_box(est, tuple(k["estimate"])) for k in kept):
             continue
         kept.append(hit)
         if len(kept) >= max_matches:
@@ -1126,8 +1478,11 @@ def _format_match(hit, *, category=None, category_index=None, category_rank=None
         "identity_choice",
         "identity_exact_prob",
         "identity_score",
+        "identity_subject",
+        "identity_literal",
         "identity_passed",
         "tight_box",
+        "global_pass",
     ):
         if key in hit:
             out[key] = hit[key]
@@ -1140,13 +1495,254 @@ def _format_match(hit, *, category=None, category_index=None, category_rank=None
     return out
 
 
+def _subdivide_and_locate_tiles(
+    client,
+    board,
+    query,
+    regions,
+    levels,
+    *,
+    find_all=False,
+    masked_hint=False,
+    emit=None,
+):
+    """Run overlapping 2x2 micro-subdivision on weak or crowded hot tiles."""
+    screen_scores = (
+        {tuple(n["box_xywh"]): n["score"] for n in levels[-1]} if levels else {}
+    )
+    if not find_all:
+        if not levels:
+            return [], [], 0
+        has_confident_hit = any(
+            r["score"] >= 0.7 and (r.get("confidence") or 0.0) >= 0.6 for r in regions
+        )
+        if has_confident_hit:
+            return [], [], 0
+        candidates = []
+        for r in regions:
+            if r.get("ior_round"):
+                continue
+            t = tuple(r["box_xywh"])
+            s_score = screen_scores.get(t, 0.0)
+            conf = r.get("confidence")
+            if (
+                s_score >= SUBDIVIDE_MIN_SCREEN_SCORE
+                and max(t[2:]) >= SUBDIVIDE_MIN_TILE_SIDE
+                and (
+                    conf is None
+                    or conf < SUBDIVIDE_WEAK_CONF
+                    or r["score"] < SUBDIVIDE_WEAK_SCORE
+                )
+            ):
+                candidates.append((s_score, t))
+        candidates.sort(key=lambda item: -item[0])
+        selected = candidates[:SUBDIVIDE_MAX_TILES]
+    else:
+        grouped = {}
+        for r in regions:
+            grouped.setdefault(tuple(r["box_xywh"]), []).append(r)
+        candidates = []
+        for t, dets in grouped.items():
+            if max(t[2:]) < SUBDIVIDE_MIN_TILE_SIDE:
+                continue
+            first = dets[0]
+            s_score = screen_scores.get(t, first["score"])
+            is_crowded_hot = (
+                first.get("multi") == "several"
+                or len(dets) >= 2
+                or first["score"] >= SUBDIVIDE_WEAK_SCORE
+            )
+            if is_crowded_hot:
+                candidates.append((max(s_score, first["score"]), t))
+        candidates.sort(key=lambda item: -item[0])
+        selected = candidates
+
+    sub_tiles = []
+    seen_sub = set()
+    for _, tile_box in selected:
+        max_side = max(tile_box[2:])
+        if max_side <= 520:
+            sub_side = 320
+        elif max_side <= 672:
+            sub_side = 384
+        else:
+            sub_side = max(384, math.ceil(max_side / 1.75))
+        for sub in split(tile_box, sub_side):
+            if sub not in seen_sub:
+                seen_sub.add(sub)
+                sub_tiles.append(sub)
+    if not sub_tiles:
+        return [], [], 0
+
+    extra_levels = []
+    extra_waves = 0
+    if find_all or len(sub_tiles) > 4:
+        sub_scored = _screen_query_tiles(
+            client,
+            board,
+            query,
+            sub_tiles,
+            emit=emit,
+            masked=masked_hint,
+        )
+        extra_levels.append([{"box_xywh": list(b), "score": s} for b, s in sub_scored])
+        extra_waves += 1
+        min_sub_score = SUBDIVIDE_HOT_SCORE_ALL if find_all else MIN_COARSE_SCORE
+        sub_cap = SUBDIVIDE_MAX_LOCATE_ALL if find_all else SUBDIVIDE_MAX_LOCATE
+        hot_subs = sorted(
+            ((b, s) for b, s in sub_scored if s >= min_sub_score),
+            key=lambda p: -p[1],
+        )
+        sub_tiles = [b for b, _ in hot_subs[:sub_cap]]
+
+    extra_regions = []
+    if sub_tiles:
+        with ThreadPoolExecutor(min(MAX_WORKERS_PARALLEL, len(sub_tiles))) as pool:
+            sub_nested = list(
+                pool.map(
+                    lambda region: _locate_tile_with_ior(
+                        client,
+                        board,
+                        query,
+                        region,
+                        find_all=find_all,
+                        masked_hint=masked_hint,
+                        emit=emit,
+                    ),
+                    sub_tiles,
+                )
+            )
+        for group in sub_nested:
+            for det in group:
+                det["subdivided"] = True
+                extra_regions.append(det)
+        extra_waves += 1
+    return extra_regions, extra_levels, extra_waves
+
+
+def _run_refine_and_verify_wave(
+    client,
+    board,
+    query,
+    hot_regions,
+    *,
+    find_all,
+    max_matches,
+    sibling_boxes=None,
+    emit=None,
+    check_index_offset=0,
+):
+    """Run Wave 2 refinement + Wave 3 causal/identity verification + recenter retry."""
+    cluster_iou = 0.35 if find_all else 0.3
+    coarse_limit = min(96, max(max_matches, round(max_matches * 1.5))) if find_all else 4
+    coarse_beam = list(cluster(hot_regions, iou_threshold=cluster_iou))[:coarse_limit]
+    refinements = (
+        refine_query(
+            client,
+            board,
+            query,
+            coarse_beam,
+            single_instance=find_all,
+            sibling_boxes=sibling_boxes,
+            emit=emit,
+        )
+        if coarse_beam
+        else []
+    )
+    waves_spent = int(bool(refinements))
+
+    stable_refined = [
+        {**entry, "proposal": _stabilize_refined(entry, board.shape)}
+        for entry in refinements
+        if entry["score"] >= MIN_COARSE_SCORE
+    ]
+    verify_pool = []
+    for box, sup in list(cluster(stable_refined, iou_threshold=cluster_iou))[
+        :coarse_limit
+    ]:
+        # Preserve multi-tile Wave 1 support across clustered refinements.
+        best_sup = max(
+            (
+                e["support"]
+                for e in stable_refined
+                if e["proposal"] and iou(tuple(e["proposal"]), box) >= cluster_iou
+            ),
+            default=sup,
+        )
+        verify_pool.append((box, max(sup, best_sup)))
+    if not verify_pool and coarse_beam:
+        verify_pool = coarse_beam[: (max_matches if find_all else 2)]
+    if sibling_boxes and verify_pool:
+        sib_tuples = [tuple(b) for b in sibling_boxes]
+        verify_pool = [
+            (box, sup)
+            for box, sup in verify_pool
+            if not any(iou(box, sb) > 0.35 for sb in sib_tuples)
+        ]
+
+    checks = (
+        verify_query(
+            client,
+            board,
+            query,
+            verify_pool,
+            center_focus=find_all,
+            sibling_boxes=sibling_boxes,
+            emit=emit,
+            index_offset=check_index_offset,
+        )
+        if verify_pool
+        else []
+    )
+    if checks:
+        waves_spent += 1
+
+    hits = [c for c in checks if c["accepted"]]
+    need_retry = (not hits) or find_all
+    if need_retry:
+        retry = [
+            (fuse([tuple(c["coarse"]), tuple(c["proposal"])]), c["support"])
+            for c in checks
+            if not c["accepted"]
+            and c.get("causal_passed")
+            and c.get("identity_passed")
+            and c["proposal"] is not None
+            and c["overlap"] > 0
+        ][: (16 if find_all else 4)]
+        if retry:
+            peer_boxes = None
+            if find_all:
+                peer_boxes = [tuple(c["estimate"]) for c in hits]
+                if sibling_boxes:
+                    peer_boxes.extend(tuple(b) for b in sibling_boxes)
+            again = verify_query(
+                client,
+                board,
+                query,
+                retry,
+                center_focus=find_all,
+                sibling_boxes=peer_boxes,
+                emit=emit,
+                index_offset=check_index_offset + len(checks),
+            )
+            for c in again:
+                c["recentered"] = True
+            checks.extend(again)
+            if find_all:
+                hits.extend(c for c in again if c["accepted"])
+            else:
+                hits = [c for c in again if c["accepted"]]
+            waves_spent += 1
+    return refinements, checks, hits, waves_spent
+
+
 def _search_single_query(
     client,
     board,
     query,
     *,
     find_all=False,
-    max_matches=24,
+    max_matches=64,
     emit=None,
     emit_lifecycle=True,
     category_index=0,
@@ -1220,9 +1816,7 @@ def _search_single_query(
             emit(payload)
         return result
 
-    hot_tile_cap = (
-        min(MAX_TILES_ALL, max(MAX_TILES, max_matches)) if find_all else MAX_TILES
-    )
+    hot_tile_cap = MAX_TILES_ALL if find_all else MAX_TILES
     tiles, levels = frontier_query(
         client,
         board,
@@ -1256,7 +1850,7 @@ def _search_single_query(
             res.update(find_all=True, matches=[], match_count=0)
         return _finish(res)
 
-    with ThreadPoolExecutor(min(6, len(tiles))) as pool:
+    with ThreadPoolExecutor(min(MAX_WORKERS_PARALLEL, len(tiles))) as pool:
         nested = list(
             pool.map(
                 lambda region: _locate_tile_with_ior(
@@ -1268,74 +1862,18 @@ def _search_single_query(
     regions = [det for group in nested for det in group]
     waves = len(levels) + 1
 
-    # General 4K micro-target recovery (#55 Finding 1): if Wave 0 flagged large hot
-    # tiles (>= 500 px) whose Wave 1 box was low-confidence or weak, subdivide the
-    # top <= 2 hot tiles 2x2 (<= 8 extra tiles) so tiny 30-50 px targets grow ~4x in area.
-    if levels:
-        screen_scores = {tuple(n["box_xywh"]): n["score"] for n in levels[-1]}
-        has_confident_hit = (not find_all) and any(
-            r["score"] >= 0.7 and (r.get("confidence") or 0.0) >= 0.6 for r in regions
-        )
-        if not has_confident_hit:
-            weak_hot = []
-            for r in regions:
-                if r.get("ior_round"):
-                    continue
-                t = tuple(r["box_xywh"])
-                s_score = screen_scores.get(t, 0.0)
-                conf = r.get("confidence")
-                if (
-                    s_score >= SUBDIVIDE_MIN_SCREEN_SCORE
-                    and max(t[2:]) >= SUBDIVIDE_MIN_TILE_SIDE
-                    and (
-                        conf is None
-                        or conf < SUBDIVIDE_WEAK_CONF
-                        or r["score"] < SUBDIVIDE_WEAK_SCORE
-                    )
-                ):
-                    weak_hot.append((s_score, t))
-            weak_hot.sort(key=lambda item: -item[0])
-            sub_tiles = []
-            seen_sub = set()
-            for _, tile_box in weak_hot[:SUBDIVIDE_MAX_TILES]:
-                sub_side = 320 if max(tile_box[2:]) <= 520 else 384
-                for sub in split(tile_box, sub_side):
-                    if sub not in seen_sub:
-                        seen_sub.add(sub)
-                        sub_tiles.append(sub)
-            if len(sub_tiles) > 4:
-                sub_scored = _screen_query_tiles(
-                    client, board, query, sub_tiles, emit=emit
-                )
-                levels.append(
-                    [{"box_xywh": list(b), "score": s} for b, s in sub_scored]
-                )
-                waves += 1
-                hot_subs = sorted(
-                    ((b, s) for b, s in sub_scored if s >= MIN_COARSE_SCORE),
-                    key=lambda p: -p[1],
-                )
-                sub_tiles = [b for b, _ in hot_subs[:SUBDIVIDE_MAX_LOCATE]]
-            if sub_tiles:
-                with ThreadPoolExecutor(min(4, len(sub_tiles))) as pool:
-                    sub_nested = list(
-                        pool.map(
-                            lambda region: _locate_tile_with_ior(
-                                client,
-                                board,
-                                query,
-                                region,
-                                find_all=find_all,
-                                emit=emit,
-                            ),
-                            sub_tiles,
-                        )
-                    )
-                for group in sub_nested:
-                    for det in group:
-                        det["subdivided"] = True
-                        regions.append(det)
-                waves += 1
+    extra_regions, extra_levels, extra_waves = _subdivide_and_locate_tiles(
+        client,
+        board,
+        query,
+        regions,
+        levels,
+        find_all=find_all,
+        emit=emit,
+    )
+    regions.extend(extra_regions)
+    levels.extend(extra_levels)
+    waves += extra_waves
 
     peak_coarse = max((r["score"] for r in regions), default=0.0)
     if peak_coarse < MIN_COARSE_SCORE:
@@ -1359,94 +1897,150 @@ def _search_single_query(
             res.update(find_all=True, matches=[], match_count=0)
         return _finish(res)
 
-    if find_all:
-        hot_regions = [r for r in regions if r["score"] >= MIN_COARSE_SCORE]
-        coarse_beam = list(cluster(hot_regions, iou_threshold=0.35))[:max_matches]
-    else:
-        coarse_beam = list(cluster(regions))[:4]
-    refinements = (
-        refine_query(
-            client, board, query, coarse_beam, single_instance=find_all, emit=emit
-        )
-        if coarse_beam
-        else []
+    hot_regions = (
+        [r for r in regions if r["score"] >= MIN_COARSE_SCORE]
+        if find_all
+        else regions
     )
-    if refinements:
-        waves += 1
-
-    stable_refined = []
-    for entry in refinements:
-        if entry["score"] >= MIN_COARSE_SCORE:
-            stable_refined.append(
-                {**entry, "proposal": _stabilize_refined(entry, board.shape)}
-            )
-    cluster_iou = 0.35 if find_all else 0.3
-    pool_limit = max_matches if find_all else 4
-    verify_pool = []
-    for box, sup in list(cluster(stable_refined, iou_threshold=cluster_iou))[
-        :pool_limit
-    ]:
-        # Preserve multi-tile Wave 1 support across clustered refinements.
-        best_sup = max(
-            (
-                e["support"]
-                for e in stable_refined
-                if e["proposal"] and iou(tuple(e["proposal"]), box) >= cluster_iou
-            ),
-            default=sup,
-        )
-        verify_pool.append((box, max(sup, best_sup)))
-    if not verify_pool and coarse_beam:
-        verify_pool = coarse_beam[: (max_matches if find_all else 2)]
-    checks = (
-        verify_query(
-            client,
-            board,
-            query,
-            verify_pool,
-            center_focus=find_all,
-            emit=emit,
-        )
-        if verify_pool
-        else []
+    refinements, checks, hits, pass1_waves = _run_refine_and_verify_wave(
+        client,
+        board,
+        query,
+        hot_regions,
+        find_all=find_all,
+        max_matches=max_matches,
+        emit=emit,
+        check_index_offset=0,
     )
-    if checks:
-        waves += 1
+    waves += pass1_waves
 
-    hits = [c for c in checks if c["accepted"]]
-    # If causal deletion passed moderately but Wave 3's tight box drifted slightly,
-    # recenter once on the fused box (mirroring pyramid.search's recenter retry).
-    need_retry = (not hits) or find_all
-    if need_retry:
-        retry = [
-            (fuse([tuple(c["coarse"]), tuple(c["proposal"])]), c["support"])
-            for c in checks
-            if not c["accepted"]
-            and c.get("causal_passed")
-            and c.get("identity_passed")
-            and c["proposal"] is not None
-            and c["overlap"] > 0
-        ][: (6 if find_all else 4)]
-        if retry:
-            peer_boxes = [tuple(c["estimate"]) for c in hits] if find_all else None
-            again = verify_query(
-                client,
-                board,
-                query,
-                retry,
-                center_focus=find_all,
-                sibling_boxes=peer_boxes,
-                emit=emit,
-                index_offset=len(checks),
+    # Global Board-Wide Masked IOR Pass 2 (find_all=True): mask ALL Pass-1 verified hits
+    # in neutral gray across a working copy of board, re-screen active tiles, and uncover
+    # quiet neighbors shadowed during Pass 1.
+    if find_all and hits:
+        for global_pass in range(2, MAX_GLOBAL_PASSES + 1):
+            unique_so_far = _dedupe_hits(hits, max_matches)
+            if len(unique_so_far) >= max_matches:
+                break
+            verified_boxes = [tuple(hit["estimate"]) for hit in unique_so_far]
+            masked_board = _mask_board_boxes(
+                board, verified_boxes, pad=GLOBAL_MASK_PAD_PX
             )
-            for c in again:
-                c["recentered"] = True
-            checks.extend(again)
-            if find_all:
-                hits.extend(c for c in again if c["accepted"])
+            tile_max_score = {}
+            for det in regions:
+                t_key = tuple(det["box_xywh"])
+                tile_max_score[t_key] = max(
+                    tile_max_score.get(t_key, 0.0), float(det.get("score") or 0.0)
+                )
+            active_tiles = [
+                t
+                for t in tiles
+                if tile_max_score.get(t, 0.0) >= MIN_COARSE_SCORE
+                or any(iou(t, vb) > 0 for vb in verified_boxes)
+            ]
+            if not active_tiles:
+                break
+            pass_levels = []
+            if len(active_tiles) > 1:
+                pass_scored = _screen_query_tiles(
+                    client,
+                    masked_board,
+                    query,
+                    active_tiles,
+                    emit=emit,
+                    masked=True,
+                    wave=waves,
+                )
+                pass_lvl = [{"box_xywh": list(b), "score": s} for b, s in pass_scored]
+                levels.append(pass_lvl)
+                pass_levels = [pass_lvl]
+                waves += 1
+                still_hot = [
+                    b
+                    for b, s in sorted(pass_scored, key=lambda p: -p[1])
+                    if s >= MIN_SCREEN_SCORE_ALL
+                ]
             else:
-                hits = [c for c in again if c["accepted"]]
+                still_hot = active_tiles
+            if not still_hot:
+                break
+
+            with ThreadPoolExecutor(min(MAX_WORKERS_PARALLEL, len(still_hot))) as pool:
+                p_nested = list(
+                    pool.map(
+                        lambda region, _mb=masked_board: _locate_tile_with_ior(
+                            client,
+                            _mb,
+                            query,
+                            region,
+                            find_all=True,
+                            masked_hint=True,
+                            emit=emit,
+                        ),
+                        still_hot,
+                    )
+                )
+            p_regions = [det for group in p_nested for det in group]
             waves += 1
+
+            p_sub_regions, p_sub_levels, p_sub_waves = _subdivide_and_locate_tiles(
+                client,
+                masked_board,
+                query,
+                p_regions,
+                pass_levels,
+                find_all=True,
+                masked_hint=True,
+                emit=emit,
+            )
+            p_regions.extend(p_sub_regions)
+            levels.extend(p_sub_levels)
+            waves += p_sub_waves
+            for det in p_regions:
+                det["global_pass"] = global_pass
+            regions.extend(p_regions)
+
+            p_hot = [
+                r
+                for r in p_regions
+                if r["score"] >= MIN_COARSE_SCORE
+                and r["proposal"] is not None
+                and not any(
+                    iou(tuple(r["proposal"]), vb) > 0.35 for vb in verified_boxes
+                )
+            ]
+            if not p_hot:
+                break
+
+            p_refs, p_checks, p_hits, p_waves = _run_refine_and_verify_wave(
+                client,
+                masked_board,
+                query,
+                p_hot,
+                find_all=True,
+                max_matches=max_matches,
+                sibling_boxes=verified_boxes,
+                emit=emit,
+                check_index_offset=len(checks),
+            )
+            for ref in p_refs:
+                ref["global_pass"] = global_pass
+            for chk in p_checks:
+                chk["global_pass"] = global_pass
+            refinements.extend(p_refs)
+            checks.extend(p_checks)
+            waves += p_waves
+            new_hits = [
+                h_new
+                for h_new in p_hits
+                if not any(
+                    _same_hit_box(tuple(h_new["estimate"]), vb)
+                    for vb in verified_boxes
+                )
+            ]
+            if not new_hits:
+                break
+            hits.extend(new_hits)
 
     hits.sort(key=lambda c: (c["score"] - c["hidden"], c["score"]), reverse=True)
     peak_visible = max((c["score"] for c in checks), default=peak_coarse)
@@ -1476,7 +2070,7 @@ def _search_single_query(
         elif any(c.get("causal_passed") for c in checks):
             decision = "overlap_veto"
             box = presence = hidden = causal_drop = None
-        elif any(c["score"] > CAUSAL_MIN_SHOW for c in checks):
+        elif any(c["score"] >= CAUSAL_MIN_SHOW for c in checks):
             decision = "causal_veto"
             box = presence = hidden = causal_drop = None
         else:
@@ -1514,7 +2108,7 @@ def _search_single_query(
         decision = "decoy_veto"
     elif any(c.get("causal_passed") for c in checks):
         decision = "overlap_veto"
-    elif any(c["score"] > CAUSAL_MIN_SHOW for c in checks):
+    elif any(c["score"] >= CAUSAL_MIN_SHOW for c in checks):
         decision = "causal_veto"
     else:
         decision = "no_verified_match"
@@ -1552,7 +2146,7 @@ def search_queries(
     board,
     queries,
     *,
-    max_matches=24,
+    max_matches=64,
     on_event=None,
 ):
     """Run concurrent multi-category --find --all search with per-category counts."""
@@ -1736,7 +2330,7 @@ def search_query(
     query,
     *,
     find_all=False,
-    max_matches=24,
+    max_matches=64,
     on_event=None,
 ):
     """Reference-free hierarchical beam search + zoom-refine + causal deletion verification."""
