@@ -18,8 +18,8 @@ set -euo pipefail
 
 REPO_OWNER="josh-p-dev"
 REPO_NAME="jev_logo_finder"
-TARGET_VERSION="1.1.2"
-DEFAULT_RELEASE_ZIP_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download/typesafe-logo-finder-v1.1.2.zip"
+TARGET_VERSION="1.1.3"
+DEFAULT_RELEASE_ZIP_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download/typesafe-logo-finder-v1.1.3.zip"
 DEFAULT_MAIN_TAR_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/archive/refs/heads/main.tar.gz"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
