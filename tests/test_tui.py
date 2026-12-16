@@ -5,6 +5,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -734,6 +737,54 @@ class TestLauncherTui(unittest.TestCase):
                 self.assertIn("RiveR - Solo", st.track_title)
             finally:
                 silent_eng.stop()
+
+    def test_tactile_webaudio_sfx_engine_contract_and_js_syntax(self) -> None:
+        """Issue #72: verify WebAudio SfxEngine methods, event wiring, mute compliance, and valid JS."""
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        try:
+            with urllib.request.urlopen(url, timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                html = resp.read().decode("utf-8")
+        finally:
+            srv.stop()
+
+        match = re.search(r"<script>\s*(.*?)\s*</script>", html, re.DOTALL)
+        self.assertIsNotNone(match, "Expected inline <script> block in web_preview HTML")
+        assert match is not None
+        js_code = match.group(1)
+        self.assertNotIn("{{", js_code)
+        self.assertNotIn("}}", js_code)
+
+        for token in (
+            "function createSfxEngine",
+            "window.__jevSfx",
+            "createDynamicsCompressor",
+            "createStereoPanner",
+            "sfx.setMuted(isMuted)",
+            "sfx.hoverTick(",
+            "sfx.shutterClick(",
+            "sfx.whipWhoosh(",
+            "sfx.radarPing(",
+            "sfx.maskThud(",
+            "sfx.eraseZap(",
+            "sfx.lockChime(",
+            "sfx.vetoGlitch(",
+        ):
+            self.assertIn(token, js_code, f"Missing SfxEngine token: {token}")
+
+        node_exe = shutil.which("node")
+        if node_exe:
+            with tempfile.TemporaryDirectory() as td:
+                js_path = Path(td) / "web_preview_app.js"
+                js_path.write_text(js_code, encoding="utf-8")
+                proc = subprocess.run(
+                    [node_exe, "--check", str(js_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f"node --check failed:\n{proc.stderr}")
 
     # -----------------------------------------------------------------------
     # 5. BYO-Key Hygiene, Live Schema, Zero Banned/Cosplay Copy, & No Shebang EXE001

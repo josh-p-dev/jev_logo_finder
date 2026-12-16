@@ -456,8 +456,8 @@ _HTML_PAGE = f"""<!doctype html>
   let audioUnlocked = false;
   let ytFrame = null;
 
-  // Real WebAudio AnalyserNode FFT
-  let audioCtx = null, analyser = null, freqBins = null;
+  // Real WebAudio AnalyserNode FFT + Tactile SfxEngine
+  let audioCtx = null, analyser = null, freqBins = null, analyserAttached = false;
   const eqLevels = new Float32Array(11);
 
   // FPS measurement
@@ -516,20 +516,386 @@ _HTML_PAGE = f"""<!doctype html>
   logoImg.src = "/api/logo";
 
   // Audio setup (Real RiveR - Solo via /api/audio + AnalyserNode, or YouTube Embed fallback)
+  function ensureAudioContext(allowCreate) {{
+    if (!audioCtx && allowCreate) {{
+      try {{
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }} catch (_) {{}}
+    }}
+    return audioCtx;
+  }}
+
   function ensureAnalyser() {{
-    if (audioCtx || audioMode !== "local") return;
+    if (analyserAttached || audioMode !== "local") return;
+    const ac = ensureAudioContext(true);
+    if (!ac) return;
     try {{
-      const AC = window.AudioContext || window.webkitAudioContext;
-      audioCtx = new AC();
-      const src = audioCtx.createMediaElementSource(localAudio);
-      analyser = audioCtx.createAnalyser();
+      const src = ac.createMediaElementSource(localAudio);
+      analyser = ac.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.78;
       src.connect(analyser);
-      analyser.connect(audioCtx.destination);
+      analyser.connect(ac.destination);
       freqBins = new Uint8Array(analyser.frequencyBinCount);
+      analyserAttached = true;
     }} catch (_) {{}}
   }}
+
+  // Sleek, modern tactile WebAudio SfxEngine layered subtly below RiveR - Solo
+  // (zero chiptune loops/melodies, clean headroom compressor, silent degradation)
+  function createSfxEngine(opts = {{}}) {{
+    const SAMPLE_FALLBACK = 48000;
+    const isExternal = Boolean(opts.context);
+    let ctx = opts.context || null;
+    const masterGainVal = typeof opts.masterGain === "number" ? opts.masterGain : 0.34;
+    let muted = typeof opts.muted === "boolean" ? opts.muted : isMuted;
+    let sfxBus = null;
+    let sfxComp = null;
+    let sfxMaster = null;
+    let pinkBuf = null;
+    let clickBuf = null;
+    let disabled = false;
+    let errorCount = 0;
+    const lastAt = Object.create(null);
+    const triggered = Object.create(null);
+    const played = Object.create(null);
+    const mutedBlocked = Object.create(null);
+
+    function clamp(v, lo, hi) {{ return v < lo ? lo : (v > hi ? hi : v); }}
+
+    function mulberry32(seed) {{
+      let a = seed >>> 0;
+      return function() {{
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      }};
+    }}
+
+    function buildNoiseBuffers(ac) {{
+      const sr = ac.sampleRate || SAMPLE_FALLBACK;
+      const rng = mulberry32(0x725F01);
+      const pLen = Math.max(1, Math.floor(sr * 1.0));
+      const pBuf = ac.createBuffer(1, pLen, sr);
+      const pData = pBuf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      let maxAbs = 1e-6;
+      for (let i = 0; i < pLen; i++) {{
+        const white = rng() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        const sample = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+        b6 = white * 0.115926;
+        pData[i] = sample;
+        const av = Math.abs(sample);
+        if (av > maxAbs) maxAbs = av;
+      }}
+      const pScale = 0.82 / maxAbs;
+      for (let i = 0; i < pLen; i++) pData[i] *= pScale;
+
+      const cLen = Math.max(1, Math.floor(sr * 0.04));
+      const cBuf = ac.createBuffer(1, cLen, sr);
+      const cData = cBuf.getChannelData(0);
+      for (let i = 0; i < cLen; i++) cData[i] = (rng() * 2 - 1) * 0.82;
+
+      pinkBuf = pBuf;
+      clickBuf = cBuf;
+    }}
+
+    function ensureGraph(allowCreate) {{
+      if (disabled) return null;
+      if (!isExternal && audioCtx && ctx !== audioCtx) {{
+        ctx = audioCtx;
+        sfxBus = null;
+      }}
+      if (ctx && sfxBus) return ctx;
+      try {{
+        if (!ctx) {{
+          if (!allowCreate) return null;
+          ctx = isExternal ? opts.context : ensureAudioContext(true);
+          if (!ctx) {{ disabled = true; return null; }}
+        }}
+        if (!sfxBus) {{
+          sfxBus = ctx.createGain();
+          sfxBus.gain.value = 0.92;
+          sfxComp = ctx.createDynamicsCompressor();
+          sfxComp.threshold.value = -14;
+          sfxComp.knee.value = 12;
+          sfxComp.ratio.value = 4;
+          sfxComp.attack.value = 0.002;
+          sfxComp.release.value = 0.08;
+          sfxMaster = ctx.createGain();
+          sfxMaster.gain.value = muted ? 0 : masterGainVal;
+          sfxBus.connect(sfxComp);
+          sfxComp.connect(sfxMaster);
+          sfxMaster.connect(ctx.destination);
+          buildNoiseBuffers(ctx);
+        }}
+        return ctx;
+      }} catch (_) {{
+        errorCount++;
+        disabled = true;
+        return null;
+      }}
+    }}
+
+    function connectOut(node, panVal) {{
+      if (typeof ctx.createStereoPanner === "function" && Math.abs(panVal) > 0.01) {{
+        const p = ctx.createStereoPanner();
+        p.pan.value = clamp(panVal, -0.85, 0.85);
+        node.connect(p);
+        p.connect(sfxBus);
+        return p;
+      }}
+      node.connect(sfxBus);
+      return null;
+    }}
+
+    function canTrigger(name, cooldownMs, whenSec) {{
+      triggered[name] = (triggered[name] || 0) + 1;
+      if (muted) {{
+        mutedBlocked[name] = (mutedBlocked[name] || 0) + 1;
+        return null;
+      }}
+      const ac = ensureGraph(false);
+      if (!ac) return null;
+      const isOffline = typeof OfflineAudioContext !== "undefined" && ac instanceof OfflineAudioContext;
+      if (!isOffline && (!audioUnlocked || ac.state === "closed")) return null;
+      const t = typeof whenSec === "number" ? whenSec : ac.currentTime;
+      if (typeof whenSec !== "number") {{
+        const prev = lastAt[name] ?? -1e9;
+        if ((t - prev) * 1000 < cooldownMs) return null;
+        lastAt[name] = t;
+      }}
+      played[name] = (played[name] || 0) + 1;
+      return t;
+    }}
+
+    function playNoise(buf, t0, dur, filterType, fStart, fEnd, qVal, peakGain, panVal) {{
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const filt = ctx.createBiquadFilter();
+      filt.type = filterType;
+      filt.Q.value = qVal;
+      filt.frequency.setValueAtTime(Math.max(20, fStart), t0);
+      if (fEnd && fEnd !== fStart) {{
+        filt.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t0 + dur * 0.92);
+      }}
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain), t0 + Math.min(0.003, dur * 0.15));
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(filt);
+      filt.connect(g);
+      connectOut(g, panVal || 0);
+      src.start(t0);
+      src.stop(t0 + dur + 0.005);
+    }}
+
+    function playOsc(type, fStart, fEnd, t0, dur, attack, peakGain, panVal, filterOpts) {{
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, fStart), t0);
+      if (fEnd && fEnd !== fStart) {{
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t0 + dur * 0.95);
+      }}
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain), t0 + Math.max(0.001, attack));
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      if (filterOpts) {{
+        const filt = ctx.createBiquadFilter();
+        filt.type = filterOpts.type || "bandpass";
+        filt.Q.value = filterOpts.Q || 2.0;
+        filt.frequency.setValueAtTime(Math.max(20, filterOpts.fStart), t0);
+        if (filterOpts.fEnd && filterOpts.fEnd !== filterOpts.fStart) {{
+          filt.frequency.exponentialRampToValueAtTime(Math.max(20, filterOpts.fEnd), t0 + dur * 0.95);
+        }}
+        osc.connect(filt);
+        filt.connect(g);
+      }} else {{
+        osc.connect(g);
+      }}
+      connectOut(g, panVal || 0);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.005);
+    }}
+
+    return {{
+      hoverTick(pan = 0, whenSec) {{
+        const t0 = canTrigger("hoverTick", 34, whenSec);
+        if (t0 === null) return false;
+        try {{
+          playOsc("sine", 1720, 620, t0, 0.011, 0.001, 0.19, pan);
+          playNoise(clickBuf, t0, 0.010, "highpass", 3000, 3000, 1.1, 0.15, pan);
+          return true;
+        }} catch (_) {{ errorCount++; return false; }}
+      }},
+      shutterClick(isolated = true, whenSec) {{
+        const t0 = canTrigger("shutterClick", 55, whenSec);
+        if (t0 === null) return false;
+        try {{
+          playNoise(pinkBuf, t0, 0.019, "bandpass", isolated ? 2150 : 1450, isolated ? 1650 : 1100, 1.9, 0.36, 0);
+          playOsc("triangle", 980, 310, t0, 0.017, 0.001, 0.22, 0);
+          const t1 = t0 + (isolated ? 0.020 : 0.026);
+          playNoise(clickBuf, t1, 0.015, "highpass", isolated ? 2700 : 1900, isolated ? 2700 : 1900, 1.1, 0.28, 0);
+          playOsc("sine", isolated ? 260 : 190, 88, t1, 0.024, 0.0015, 0.22, 0);
+          return true;
+        }} catch (_) {{ errorCount++; return false; }}
+      }},
+      whipWhoosh(dir = 1, whenSec) {{
+        const t0 = canTrigger("whipWhoosh", 80, whenSec);
+        if (t0 === null) return false;
+        try {{
+          const d = dir === 0 ? 0 : (dir > 0 ? 1 : -1);
+          const src = ctx.createBufferSource();
+          src.buffer = pinkBuf;
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.Q.value = 1.45;
+          bp.frequency.setValueAtTime(240, t0);
+          bp.frequency.exponentialRampToValueAtTime(2150, t0 + 0.088);
+          bp.frequency.exponentialRampToValueAtTime(480, t0 + 0.215);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t0);
+          g.gain.exponentialRampToValueAtTime(0.52, t0 + 0.082);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.218);
+          src.connect(bp);
+          bp.connect(g);
+          if (typeof ctx.createStereoPanner === "function" && d !== 0) {{
+            const pan = ctx.createStereoPanner();
+            pan.pan.setValueAtTime(-0.55 * d, t0);
+            pan.pan.linearRampToValueAtTime(0.55 * d, t0 + 0.20);
+            g.connect(pan);
+            pan.connect(sfxBus);
+          }} else {{
+            g.connect(sfxBus);
+          }}
+          src.start(t0);
+          src.stop(t0 + 0.225);
+
+          playNoise(pinkBuf, t0, 0.19, "lowpass", 720, 320, 0.9, 0.24, d * 0.2);
+          playOsc("sine", 112, 52, t0, 0.165, 0.052, 0.18, d * 0.25);
+          const tLock = t0 + 0.186;
+          playOsc("triangle", 1580, 410, tLock, 0.021, 0.0012, 0.30, d * 0.45);
+          playOsc("sine", 240, 105, tLock, 0.022, 0.0012, 0.20, d * 0.45);
+          playNoise(clickBuf, tLock, 0.013, "highpass", 3100, 3100, 1.1, 0.22, d * 0.45);
+          return true;
+        }} catch (_) {{ errorCount++; return false; }}
+      }},
+      radarPing(hot = true, pan = 0, whenSec) {{
+        const t0 = canTrigger("radarPing", 70, whenSec);
+        if (t0 === null) return false;
+        try {{
+          if (hot) {{
+            playOsc("sine", 1318.51, 1318.51, t0, 0.165, 0.004, 0.18, pan);
+            playOsc("sine", 2639.5, 2637.02, t0, 0.125, 0.004, 0.048, pan);
+          }} else {{
+            playOsc("sine", 659.25, 659.25, t0, 0.045, 0.003, 0.055, pan);
+          }}
+          return true;
+        }} catch (_) {{ errorCount++; return false; }}
+      }},
+      maskThud(whenSec) {{
+        const t0 = canTrigger("maskThud", 65, whenSec);
+        if (t0 === null) return false;
+        try {{
+          playOsc("sine", 150, 46, t0, 0.115, 0.003, 0.42, 0);
+          playNoise(pinkBuf, t0, 0.065, "lowpass", 520, 340, 1.0, 0.26, 0);
+          playNoise(clickBuf, t0, 0.010, "bandpass", 1400, 1400, 1.8, 0.12, 0);
+          return true;
+        }} catch (_) {{ errorCount++; return false; }}
+      }},
+      eraseZap(whenSec) {{
+        const t0 = canTrigger("eraseZap", 60, whenSec);
+        if (t0 === null) return false;
+        try {{
+          playOsc("sawtooth", 2400, 340, t0, 0.056, 0.002, 0.23, 0, {{ type: "bandpass", fStart: 3400, fEnd: 680, Q: 2.4 }});
+          playNoise(clickBuf, t0, 0.025, "highpass", 3500, 3500, 1.2, 0.11, 0);
+          return true;
+        }} catch (_) {{ errorCount++; return false; }}
+      }},
+      lockChime(delaySec = 0, whenSec) {{
+        const base = canTrigger("lockChime", 85, whenSec);
+        if (base === null) return false;
+        try {{
+          const t0 = base + Math.max(0, delaySec || 0);
+          playOsc("sine", 880, 880, t0, 0.20, 0.004, 0.22, 0);
+          playOsc("sine", 1760, 1760, t0, 0.16, 0.004, 0.07, 0);
+          playNoise(clickBuf, t0, 0.014, "bandpass", 4200, 4200, 1.8, 0.075, 0);
+          const t1 = t0 + 0.044;
+          playOsc("sine", 1318.51, 1318.51, t1, 0.26, 0.004, 0.22, 0);
+          playOsc("sine", 2637.02, 2637.02, t1, 0.20, 0.004, 0.06, 0);
+          return true;
+        }} catch (_) {{ errorCount++; return false; }}
+      }},
+      vetoGlitch(delaySec = 0, whenSec) {{
+        const base = canTrigger("vetoGlitch", 80, whenSec);
+        if (base === null) return false;
+        try {{
+          const t0 = base + Math.max(0, delaySec || 0);
+          playOsc("sawtooth", 310, 185, t0, 0.026, 0.001, 0.24, -0.15, {{ type: "bandpass", fStart: 1850, fEnd: 1120, Q: 3.4 }});
+          playNoise(clickBuf, t0, 0.024, "bandpass", 2600, 1800, 2.8, 0.24, 0.15);
+          const t1 = t0 + 0.040;
+          playOsc("sawtooth", 165, 82, t1, 0.046, 0.001, 0.23, 0.12, {{ type: "bandpass", fStart: 780, fEnd: 360, Q: 3.0 }});
+          playNoise(pinkBuf, t1, 0.040, "bandpass", 1150, 620, 2.2, 0.19, -0.12);
+          return true;
+        }} catch (_) {{ errorCount++; return false; }}
+      }},
+      setMuted(m) {{
+        muted = Boolean(m);
+        if (sfxMaster && ctx) {{
+          try {{
+            const now = ctx.currentTime;
+            sfxMaster.gain.cancelScheduledValues(now);
+            sfxMaster.gain.setValueAtTime(sfxMaster.gain.value, now);
+            sfxMaster.gain.linearRampToValueAtTime(muted ? 0 : masterGainVal, now + 0.010);
+          }} catch (_) {{
+            sfxMaster.gain.value = muted ? 0 : masterGainVal;
+          }}
+        }}
+      }},
+      unlock() {{
+        const ac = ensureGraph(true);
+        if (!ac) return false;
+        try {{
+          if (!isExternal && ac.state === "suspended" && typeof ac.resume === "function") {{
+            ac.resume().catch(() => {{}});
+          }}
+          if (sfxMaster) {{
+            const now = ac.currentTime;
+            sfxMaster.gain.cancelScheduledValues(now);
+            sfxMaster.gain.setValueAtTime(muted ? 0 : masterGainVal, now);
+          }}
+          return true;
+        }} catch (_) {{
+          errorCount++;
+          return false;
+        }}
+      }},
+      isMuted: () => muted,
+      isUnlocked: () => audioUnlocked,
+      hasContext: () => Boolean(ctx),
+      contextState: () => (ctx ? ctx.state : "none"),
+      masterGain: () => (sfxMaster ? sfxMaster.gain.value : (muted ? 0 : masterGainVal)),
+      targetGain: () => (muted ? 0 : masterGainVal),
+      getStats: () => ({{
+        triggered: {{ ...triggered }},
+        played: {{ ...played }},
+        mutedBlocked: {{ ...mutedBlocked }},
+        errors: errorCount,
+      }}),
+      init: () => ensureGraph(true),
+    }};
+  }}
+
+  const sfx = createSfxEngine();
 
   function postYT(func) {{
     if (!ytFrame || !ytFrame.contentWindow) return;
@@ -548,12 +914,15 @@ _HTML_PAGE = f"""<!doctype html>
   function applyAudio() {{
     muteBtn.textContent = isMuted ? "[M] MUTED" : "[M] AUDIO ON";
     muteBtn.classList.toggle("muted", isMuted);
+    sfx.setMuted(isMuted);
+    if (!isMuted && audioUnlocked) sfx.unlock();
     if (audioMode === "local") {{
       localAudio.muted = isMuted;
       if (!isMuted && localAudio.paused) {{
         localAudio.play().then(() => {{
           ensureAnalyser();
-          if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+          if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {{}});
+          sfx.unlock();
           audioBanner.style.display = "none";
         }}).catch(() => {{ audioBanner.style.display = "block"; }});
       }}
@@ -568,13 +937,14 @@ _HTML_PAGE = f"""<!doctype html>
     audioBanner.style.display = "none";
     if (audioMode === "local") {{
       ensureAnalyser();
-      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume().catch(() => {{}});
       localAudio.muted = isMuted;
       localAudio.play().catch(() => {{}});
     }} else if (audioMode === "youtube") {{
       mountYT(!isMuted);
       if (!isMuted) setTimeout(() => {{ postYT("unMute"); postYT("playVideo"); }}, 300);
     }}
+    sfx.unlock();
   }};
 
   function sampleEQ(t) {{
@@ -1520,6 +1890,7 @@ _HTML_PAGE = f"""<!doctype html>
     cardTargets: [],
     actionTargets: [],
     cardHoverLift: {{}},
+    lastHoveredCardIdx: -1,
   }};
 
   function parseClientQueries(raw) {{
@@ -1639,6 +2010,7 @@ _HTML_PAGE = f"""<!doctype html>
     whip.lockPulse = 0;
     whip.accentCol = catColor(target.category_index ?? 0);
     whip.active = true;
+    sfx.whipWhoosh(whip.dir);
   }}
 
   function stepWhipInspect(dir) {{
@@ -1653,6 +2025,7 @@ _HTML_PAGE = f"""<!doctype html>
 
   function diveIntoMatch(origIdx) {{
     hunt.viewMode = "inspect";
+    hunt.lastHoveredCardIdx = -1;
     triggerCameraWhip(origIdx, 0, "dive");
     updateDockButtons();
   }}
@@ -1660,6 +2033,7 @@ _HTML_PAGE = f"""<!doctype html>
   function enterArrangeMode() {{
     hunt.viewMode = "arrange";
     hunt.arrangeEnterAt = performance.now() / 1000;
+    hunt.lastHoveredCardIdx = -1;
     whip.active = false;
     whip.velNorm = 0;
     whip.lockPulse = 0;
@@ -1675,6 +2049,7 @@ _HTML_PAGE = f"""<!doctype html>
 
   function toggleArrangeIsolate() {{
     hunt.arrangeIsolate = !hunt.arrangeIsolate;
+    sfx.shutterClick(hunt.arrangeIsolate);
   }}
 
   function cycleCategoryFilter(dir) {{
@@ -1734,6 +2109,7 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.cardTargets = [];
     hunt.actionTargets = [];
     hunt.cardHoverLift = {{}};
+    hunt.lastHoveredCardIdx = -1;
     whip.active = false;
     whip.velNorm = 0;
     whip.lockPulse = 0;
@@ -1791,6 +2167,10 @@ _HTML_PAGE = f"""<!doctype html>
         }});
         if (hunt.tiles.length > 56) hunt.tiles.shift();
       }}
+      if (sc >= 0.45) {{
+        const pan = Array.isArray(box) ? (((box[0] + box[2] * 0.5) / Math.max(1, hunt.boardW)) - 0.5) * 0.6 : 0;
+        sfx.radarPing(true, pan);
+      }}
       const doneCnt = ev.done || hunt.tiles.length;
       const totCnt = ev.total || Math.max(doneCnt, 8);
       const hotCnt = hunt.tiles.filter(x => x.hot).length;
@@ -1815,6 +2195,7 @@ _HTML_PAGE = f"""<!doctype html>
       }});
       hunt.stageHead = `IOR MASK ROUND #${{ev.round || hunt.iorMasks.length}} · HUNTING EXTRAS`;
       hunt.storyLine = `Masking hit #${{masked.length || 1}} in neutral gray so Jev hunts for hidden extras without double-counting.`;
+      sfx.maskThud();
     }} else if (kind === "refine_candidate") {{
       hunt.wave = Math.max(hunt.wave, 2);
       hunt.stepNum = 2;
@@ -1881,6 +2262,9 @@ _HTML_PAGE = f"""<!doctype html>
       hunt.storyLine = acc
         ? `Erasing only the target drops Jev from ${{Math.round(show * 100)}}% to ${{Math.round(hide * 100)}}% — proof it isn't bluffing!`
         : `Decoy stayed flat (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%) when masked — vetoed cleanly!`;
+      sfx.eraseZap();
+      if (acc) sfx.lockChime(0.075);
+      else sfx.vetoGlitch(0.075);
     }} else if (kind === "complete") {{
       hunt.running = false;
       hunt.done = true;
@@ -1957,6 +2341,10 @@ _HTML_PAGE = f"""<!doctype html>
       }} else {{
         hunt.stageHead = "NO MATCH · CLEAN ABSTENTION (EXIT 2)";
         hunt.storyLine = "Nothing passed the live causal erase gate — Jev cleanly refused instead of hallucinating!";
+      }}
+      if (hunt.checks.length === 0) {{
+        if (mc > 0) sfx.lockChime(0);
+        else sfx.vetoGlitch(0);
       }}
       updateDockButtons();
       if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
@@ -2251,6 +2639,7 @@ _HTML_PAGE = f"""<!doctype html>
       const ox0 = sx + Math.floor((sw - gridW) * 0.5);
       const oy0 = sy + Math.floor((sh - gridH) * 0.5);
       const liftK = 1 - Math.exp(-Math.max(0.004, dt) * 16);
+      let hoveredCardIdx = -1;
 
       for (let i = 0; i < count; i++) {{
         const {{ m, origIdx }} = pageItems[i];
@@ -2259,6 +2648,7 @@ _HTML_PAGE = f"""<!doctype html>
         const baseY = oy0 + row * (ch + gap);
 
         const isHov = mouseX >= baseX && mouseX <= baseX + cw && mouseY >= baseY && mouseY <= baseY + ch;
+        if (isHov) hoveredCardIdx = origIdx;
         const prevLift = hunt.cardHoverLift[origIdx] || 0;
         const curLift = prevLift + ((isHov ? 5 : 0) - prevLift) * liftK;
         hunt.cardHoverLift[origIdx] = curLift;
@@ -2370,6 +2760,14 @@ _HTML_PAGE = f"""<!doctype html>
         ctx.fillText(cue, thumbX + thumbW - ctx.measureText(cue).width, fy + 28);
 
         hunt.cardTargets.push({{ origIdx, x0: cx, y0: cy, x1: cx + cw, y1: cy + ch }});
+      }}
+      if (hoveredCardIdx !== hunt.lastHoveredCardIdx) {{
+        hunt.lastHoveredCardIdx = hoveredCardIdx;
+        if (hoveredCardIdx >= 0 && mouseX >= 0) {{
+          const hovCard = hunt.cardTargets.find(c => c.origIdx === hoveredCardIdx);
+          const pan = hovCard ? (((hovCard.x0 + hovCard.x1) * 0.5 / W) - 0.5) * 0.6 : 0;
+          sfx.hoverTick(pan);
+        }}
       }}
     }}
 
@@ -2938,6 +3336,7 @@ _HTML_PAGE = f"""<!doctype html>
     currentScene = scene;
     sceneElapsed = 0;
     wipeT = 0;
+    hunt.lastHoveredCardIdx = -1;
     updateDockButtons();
   }}
 
@@ -2994,6 +3393,7 @@ _HTML_PAGE = f"""<!doctype html>
     }});
   }};
   window.stepScene = (dir) => {{
+    if (!audioUnlocked && !isMuted) window.unlockAudio();
     if (currentScene === "hunt") {{
       if (hunt.viewMode === "arrange") {{
         const filtered = getFilteredMatches(true);
@@ -3038,7 +3438,7 @@ _HTML_PAGE = f"""<!doctype html>
     }}
     canvas.style.cursor = hit ? "pointer" : "default";
   }});
-  canvas.addEventListener("mouseleave", () => {{ mouseX = -1000; mouseY = -1000; canvas.style.cursor = "default"; }});
+  canvas.addEventListener("mouseleave", () => {{ mouseX = -1000; mouseY = -1000; hunt.lastHoveredCardIdx = -1; canvas.style.cursor = "default"; }});
 
   canvas.addEventListener("wheel", (ev) => {{
     if (currentScene !== "hunt" || hunt.viewMode !== "arrange") return;
@@ -3280,6 +3680,9 @@ _HTML_PAGE = f"""<!doctype html>
       return;
     }}
     const k = ev.key;
+    if (!audioUnlocked && !isMuted && k.toLowerCase() !== "m" && k.toLowerCase() !== "q") {{
+      window.unlockAudio();
+    }}
     if (k === "0") selectScene("title", "0");
     else if (k === "1") selectScene("auto", "1");
     else if (k === "2") selectScene("rank", "2");
@@ -3328,6 +3731,25 @@ _HTML_PAGE = f"""<!doctype html>
     frames: window.__jevFrameCount,
   }});
 
+  window.__jevSfx = {{
+    hoverTick: (pan, whenSec) => sfx.hoverTick(pan, whenSec),
+    shutterClick: (isolated, whenSec) => sfx.shutterClick(isolated, whenSec),
+    whipWhoosh: (dir, whenSec) => sfx.whipWhoosh(dir, whenSec),
+    radarPing: (hot, pan, whenSec) => sfx.radarPing(hot, pan, whenSec),
+    maskThud: (whenSec) => sfx.maskThud(whenSec),
+    eraseZap: (whenSec) => sfx.eraseZap(whenSec),
+    lockChime: (delaySec, whenSec) => sfx.lockChime(delaySec, whenSec),
+    vetoGlitch: (delaySec, whenSec) => sfx.vetoGlitch(delaySec, whenSec),
+    isMuted: () => sfx.isMuted(),
+    isUnlocked: () => sfx.isUnlocked(),
+    hasContext: () => sfx.hasContext(),
+    contextState: () => sfx.contextState(),
+    masterGain: () => sfx.masterGain(),
+    targetGain: () => sfx.targetGain(),
+    getStats: () => sfx.getStats(),
+    createOfflineEngine: (offlineCtx, opts = {{}}) => createSfxEngine({{ ...opts, context: offlineCtx }}),
+  }};
+
   // Poll lightweight state sync from terminal (only apply when server value itself changes!)
   async function syncState() {{
     try {{
@@ -3372,7 +3794,7 @@ _HTML_PAGE = f"""<!doctype html>
           localAudio.muted = isMuted;
           if (!isMuted) {{
             localAudio.play().then(() => {{
-              audioUnlocked = true; ensureAnalyser();
+              audioUnlocked = true; ensureAnalyser(); sfx.unlock();
             }}).catch(() => {{ audioBanner.style.display = "block"; }});
           }}
         }} else {{
