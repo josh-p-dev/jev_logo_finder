@@ -24,7 +24,9 @@
   <em>1-call TypeSafe pink 3D cube lock (<code>361.1 ms · $0.000040</code>) → Causal Erase (<code>85% → 4%</code>) → Decoy Veto (<code>11% · exit 2</code>) → <code>47/48</code> Blind Exam (<code>0</code> false alarms) — click to open the <a href="https://josh-p-dev.github.io/jev_logo_finder/">Live Interactive Showcase</a> · <a href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">60 FPS Walkthrough</a>.</em>
 </p>
 
-## Try It in 10 Seconds (Zero API Key Needed)
+## Hunt Anything With Jev in 10 Seconds
+
+Drop in your `TYPESAFE_API_KEY` (as an env var or pasted straight into `[L] LIVE` → **`RUN LIVE JEV`**, localhost-only) and run live on any image for **`$0.00004`** per logo lock *(recorded contest replays are bundled too for instant preview)*:
 
 - **Windows 1-click:** Download [`typesafe-logo-finder-v1.0.0.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.0.0), unzip, and double-click `run-windows.bat`, or run:
   ```powershell
@@ -34,8 +36,9 @@
   ```sh
   curl -fsSL https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.sh | bash
   ```
-- **Or straight from Python (`3.10+`, set `TYPESAFE_API_KEY` only for live hunts):**
+- **Or straight from Python (`3.10+`):**
   ```sh
+  export TYPESAFE_API_KEY="your_key"
   python launch.py
   python finder.py assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png \
     --mode auto --replay
@@ -69,7 +72,7 @@ Send the reference logo **once** in Jev's shared `state` and ask every question 
 
 No reference PNG needed — type one thing or a comma-separated list in plain English, all the way up to 8MP 4K spreads. Every candidate has to survive Jev's full **4-primitive close-up audit** (`noul` erase check + exact-vs-decoy `choice` + `0–3` `score` + tight `box`): on our full-res `2560×1595` [Toys spread](assets/toys_spread.jpg), one batch pulled **`9/9` zero-FP hits** in `19.88 s` (`887` calls, `$0.1195`, [PR #84](https://github.com/josh-p-dev/jev_logo_finder/pull/84)) — the **`1` green 1-eyed octopus** (`0.92 → 0.02`, `2.82/3`, rejecting a brown bear), **`8` red-and-white striped people** (`2.37–2.95/3` incl. Waldo, ship-rail climbers & slide puppet, rejecting X-strap redcoats & a robot), and **`0` school buses** (`peak 0.18`, [`toys_batch.json`](example/toys_batch.json)). On a real 4K Where's Waldo spread (`3564×2256`), it went **`4/4`**, locking `36×49 px` occluded Odlaw (`0.88 → 0.09`). *(Zero-shot, never tuned on vague 1-word `"robots, dinosaurs"`: robots `18/24` at `42.9%` precision, dinosaurs `4/4` at `26.7%` — specific descriptions like the `9/9` run stay clean.)*
 
-Pop open `launch.py` (`RiveR - Solo` bumping, `[M]` to mute) to explore the real **`9/9` Toys spread** or **0-key Demo Hunt** with no API key, hit **`[G]` Arrangement Mode** with **`[I]` tight isolated specimen cards**, click any card to zoom straight in, and tap **`[←]` / `[→]`** for locked 60 FPS non-linear whip-snap.
+Pop open `launch.py` (`RiveR - Solo` bumping, `[M]` to mute), paste your key into `[L] LIVE` → **`RUN LIVE JEV`** on any image you want (or inspect the bundled **`9/9` Toys spread**), hit **`[G]` Arrangement Mode** with **`[I]` tight isolated specimen cards**, click any card to zoom straight in, and tap **`[←]` / `[→]`** for locked 60 FPS non-linear whip-snap.
 
 ## Want the PhD Math, Full Receipts & Source Code?
 
