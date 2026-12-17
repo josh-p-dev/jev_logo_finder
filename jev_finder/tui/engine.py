@@ -515,11 +515,9 @@ def save_live_run_artifacts(
     # 4. Zero-key standalone replay.html (uses replay.render(board, ref, result) when available)
     html_path = out_dir / "replay.html"
     try:
-        from jev_finder import imaging, replay
+        from jev_finder import replay
 
-        board_cv = imaging.read_image(str(board_path))
-        ref_cv = imaging.read_image(str(logo_path)) if logo_path is not None else None
-        html_text = replay.render(board_cv, ref_cv, result)
+        html_text = replay.render(board_path, logo_path, result)
         html_path.write_text(html_text, encoding="utf-8")
     except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError):
         status = str(result.get("status", "unknown"))

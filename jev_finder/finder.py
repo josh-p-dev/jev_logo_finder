@@ -167,7 +167,8 @@ def hybrid(
     any_angle=False,
 ):
     start = perf_counter()
-    if adaptive or rank:
+    try_pair = adaptive and screen == 4
+    if try_pair or rank:
         screen = ranking.POOL
     ink, ref, candidates, count = shortlist(
         board,
@@ -179,7 +180,7 @@ def hybrid(
     )
     probe = []
     probe_ms = 0.0
-    if adaptive and len(candidates) >= 2:
+    if try_pair and len(candidates) >= 2:
         # The descriptors have unit length. Squared distance is 2 * (1 - NCC).
         first, second = candidates[0][0], candidates[1][0]
         if 1 - first < 0.5 * (1 - second):
@@ -187,24 +188,23 @@ def hybrid(
                 board, ink, ref, candidates[:2], 2, quarter_turns, any_angle=any_angle
             )
             then = perf_counter()
-            scores = verify_split(client, ref, make_tiles([ink], pair))
-            probe_ms = (perf_counter() - then) * 1000
-            probe = [
-                {**c, "score": p} for c, p in zip(pair, scores, strict=True)
-            ]
-            if scores[0] >= 0.75 and scores[1] <= 0.25:
-                return {
-                    "mode": "hybrid",
-                    "decision": "clear_pair",
-                    "proposals": count,
-                    "candidates": pair,
-                    "screen": probe,
-                    "local_ms": round((then - start) * 1000, 1),
-                    "waves": 1,
-                    "status": "found",
-                    "presence": scores[0],
-                    "box_xywh": pair[0]["box_xywh"],
-                }
+            pair_result = ranking.search(
+                client, ref, patches_for([ink], pair), pair, board.shape, None,
+                fit=fit, tile=tile, probe_pair=True,
+            )
+            if pair_result is not None:
+                probe_ms = (perf_counter() - then) * 1000
+                probe = pair_result["screen"]
+                if probe[0]["score"] >= 0.75 and probe[1]["score"] <= 0.25:
+                    return {
+                        **pair_result,
+                        "mode": "rank",
+                        "decision": "clear_pair",
+                        "proposals": count,
+                        "candidates": pair,
+                        "local_ms": round((then - start) * 1000, 1),
+                        "presence": probe[0]["score"],
+                    }
     layers, items = proposals(
         board, ink, ref, candidates, screen, quarter_turns, any_angle=any_angle
     )
@@ -219,22 +219,33 @@ def hybrid(
     }
     if probe:
         result["initial_pair"] = probe
-    if rank:
+    if rank or adaptive:
         result["mode"] = "rank"
         if items:
-            result.update(
-                ranking.search(
-                    client,
-                    ref,
-                    patches_for(layers, items),
-                    items,
-                    board.shape,
-                    where,
-                    fit=fit,
-                    tile=tile,
-                    board=board,
-                )
+            ranked = ranking.search(
+                client,
+                ref,
+                patches_for(layers, items),
+                items,
+                board.shape,
+                where,
+                fit=fit,
+                tile=tile,
+                board=board,
             )
+            ranked["waves"] += result["waves"]
+            result.update(ranked)
+            if adaptive:
+                rows = result["screen"]
+                # Auto keeps its negative-screen veto even when one crop is
+                # a relative leader. Standalone Rank permits a weak winner.
+                if max(row["score"] for row in rows) < 0.25:
+                    result.update(status="uncertain", decision="no_screen_support", box_xywh=None)
+                    result.pop("selected_rank", None)
+                elif result["status"] == "found":
+                    result["presence"] = next(
+                        row["score"] for row in rows if row["rank"] == result["selected_rank"]
+                    )
         return result
     if not items:
         return result
@@ -453,16 +464,14 @@ def find(
                 client,
                 screen,
                 quarter_turns,
-                adaptive=effective_mode == "auto" and screen == 4,
+                adaptive=effective_mode == "auto",
                 rank=effective_mode == "rank",
                 where=where,
                 any_angle=any_angle,
             )
-            if (
-                effective_mode == "auto"
-                and not result["box_xywh"]
-                and result.get("decision") != "no_screen_support"
-            ):
+            # A stroke veto or a tie is an abstention. Only missing local
+            # proposals warrant switching to an independent tile search.
+            if effective_mode == "auto" and result["status"] == "no_candidates":
                 first = result
                 result = pyramid.search(client, board, reference)
                 result["fallback_from"] = first
@@ -698,7 +707,7 @@ def build_parser():
         "--mode",
         choices=("hybrid", "pure", "auto", "rank", "find"),
         default="hybrid",
-        help="Balanced grids, Jev-only search, adaptive fallback, single-request ranking, or reference-free --find",
+        help="Balanced grids, Jev-only search, adaptive Rank verification, single-request ranking, or reference-free --find",
     )
     parser.add_argument(
         "--where",

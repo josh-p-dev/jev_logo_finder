@@ -2845,6 +2845,10 @@ _HTML_PAGE = f"""<!doctype html>
           ? "OFFLINE RUST+CV · TOP MATCH"
           : "OFFLINE RUST+CV · RUNNER-UP";
         hunt.storyLine = "Local Rust + OpenCV shortlist running with zero API calls.";
+      }} else if (ev.verification_method === "logo_rank") {{
+        const stroke = ev.stroke_distance == null ? "" : " · STROKE ERROR " + Number(ev.stroke_distance).toFixed(2) + " px";
+        hunt.stageHead = "LOGO MATCH · " + Math.round(show * 100) + "%" + stroke;
+        hunt.storyLine = acc ? "Verified match." : "Comparing candidate logos.";
       }} else {{
         const stage = ev.verification_method === "relocated" ? "RELOCATED"
           : ev.verification_method === "context_retry" ? "CONTEXT RETRY" : "VERIFICATION";
@@ -5797,6 +5801,23 @@ def _match_audit(match: dict[str, Any], check: dict[str, Any] | None = None) -> 
     return audit
 
 
+def _logo_screen(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """Show the verified crop first, then Jev rank, without changing proposal order on disk."""
+    box = list(result.get("box_xywh") or [])
+    rank = result.get("selected_rank")
+    rows = [
+        row for row in result.get("screen") or []
+        if isinstance(row, dict) and isinstance(row.get("box_xywh"), (list, tuple))
+        and len(row["box_xywh"]) == 4
+    ]
+
+    def order(row):
+        selected = list(row["box_xywh"]) == box and (rank is None or row.get("rank") == rank)
+        return (not selected, row.get("rank", 0))
+
+    return sorted(rows, key=order)
+
+
 def _normalize_matches(
     result: dict[str, Any],
     *,
@@ -5851,49 +5872,46 @@ def _normalize_matches(
         bx, by, bw, bh = (int(v) for v in box)
         box_i = [bx, by, bw, bh]
         check_list = checks if isinstance(checks, list) else []
-        screen_list = result.get("screen") or []
-        pool = check_list or (screen_list if isinstance(screen_list, list) else [])
-        accepted = [c for c in pool if isinstance(c, dict) and c.get("accepted")]
+        screen_list = _logo_screen(result)
+        pool = check_list or screen_list
+        accepted = [c for c in check_list if isinstance(c, dict) and c.get("accepted")]
         top = next(
             (c for c in accepted if list(c.get("estimate") or c.get("box_xywh") or []) == box_i),
             accepted[0] if accepted else pool[0] if pool else {},
         )
         sc = float(result.get("presence", top.get("score", 0.90) if isinstance(top, dict) else 0.90))
-        raw_drop = result.get("causal_drop", top.get("causal_drop") if isinstance(top, dict) else None)
-        if result.get("hidden") is not None:
-            hi = float(result["hidden"])
-        elif isinstance(top, dict) and top.get("hidden") is not None:
-            hi = float(top["hidden"])
-        else:
-            hi = _lookup_hidden_from_checks(
-                box_i,
-                check_list,
-                score=sc,
-                causal_drop=float(raw_drop) if raw_drop is not None else None,
-            )
-        drop = float(raw_drop) if raw_drop is not None else round(sc - hi, 4)
         single: dict[str, Any] = {
             "box_xywh": box_i,
             "center_xy": [bx + bw // 2, by + bh // 2],
             "score": sc,
-            "hidden": hi,
-            "causal_drop": drop,
             "category": str(default_category or ""),
             "category_index": int(default_category_index),
             "category_rank": 1,
         }
-        if not check_list and isinstance(screen_list, list) and screen_list:
+        if not check_list and screen_list:
             single["match_kind"] = "logo_rank"
+            if "rank" in top:
+                single.update(score=top["score"], rank=top["rank"], stroke_distance=top["stroke_distance"])
             runner_scores = [
-                float(s.get("visual_context_score", s.get("score", 0.0)))
-                for s in screen_list
-                if isinstance(s, dict)
-                and isinstance(s.get("box_xywh"), (list, tuple))
-                and len(s["box_xywh"]) == 4
-                and [int(v) for v in s["box_xywh"]] != box_i
+                float(s.get("score", 0.0)) for s in screen_list if list(s["box_xywh"]) != box_i
             ]
             if runner_scores:
                 single["runner_up"] = round(max(runner_scores), 4)
+        else:
+            raw_drop = result.get("causal_drop", top.get("causal_drop") if isinstance(top, dict) else None)
+            if result.get("hidden") is not None:
+                hi = float(result["hidden"])
+            elif isinstance(top, dict) and top.get("hidden") is not None:
+                hi = float(top["hidden"])
+            else:
+                hi = _lookup_hidden_from_checks(
+                    box_i,
+                    check_list,
+                    score=sc,
+                    causal_drop=float(raw_drop) if raw_drop is not None else None,
+                )
+            single["hidden"] = hi
+            single["causal_drop"] = float(raw_drop) if raw_drop is not None else round(sc - hi, 4)
         single.update(_match_audit(result, top if isinstance(top, dict) else None))
         return [single]
     return []
@@ -6985,28 +7003,24 @@ class WebPreviewServer:
                     )
                     categories, matches, counts = _normalize_categories_and_matches(result, [logo_query])
                     matched_box = matches[0]["box_xywh"] if matches else None
-                    for idx, sc in enumerate((result.get("screen") or [])[:4]):
-                        if isinstance(sc, dict) and isinstance(sc.get("box_xywh"), (list, tuple)) and len(sc["box_xywh"]) == 4:
-                            sc_box = [int(v) for v in sc["box_xywh"]]
-                            sc_val = float(sc.get("visual_context_score", sc.get("score", 0.0)))
-                            is_acc = bool(matched_box and sc_box == matched_box)
-                            job.emit(
-                                {
-                                    "type": "causal_check",
-                                    "wave": 3,
-                                    "index": idx,
-                                    "category": logo_query,
-                                    "category_index": 0,
-                                    "region_xywh": sc_box,
-                                    "box_xywh": sc_box,
-                                    "score": sc_val,
-                                    "hidden": 0.0 if is_acc else sc_val,
-                                    "causal_drop": sc_val if is_acc else 0.0,
-                                    "accepted": is_acc,
-                                    "verification_method": "logo_rank",
-                                },
-                                secret=api_key,
-                            )
+                    for idx, sc in enumerate(_logo_screen(result)[:4]):
+                        sc_box = [int(v) for v in sc["box_xywh"]]
+                        job.emit(
+                            {
+                                "type": "causal_check",
+                                "wave": 3,
+                                "index": idx,
+                                "category": logo_query,
+                                "category_index": 0,
+                                "region_xywh": sc_box,
+                                "box_xywh": sc_box,
+                                "score": float(sc.get("score", 0.0)),
+                                "accepted": idx == 0 and sc_box == matched_box,
+                                "verification_method": "logo_rank",
+                                **{k: sc[k] for k in ("rank", "stroke_distance") if k in sc},
+                            },
+                            secret=api_key,
+                        )
                     saved = next((n.split("::", 1)[1].strip() for n in payload.extra_notes if n.startswith("SAVED")), "")
                     res_box = result.get("box_xywh")
                     res_box_list = (

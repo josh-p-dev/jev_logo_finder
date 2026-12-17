@@ -6,13 +6,13 @@ A request can ask several questions about one image. A search can also send seve
 
 | Input | Flag | First question | Escalation |
 | --- | --- | --- | --- |
-| One clear shape | `--mode auto` | Does either crop match? Skip this step unless the best squared descriptor distance is less than half the second best. | Screen up to 12 proposals, then use the pyramid if unresolved |
+| Logo matching | `--mode auto` | Compare two crops only when the best squared descriptor distance is less than half the second best and only the leader passes the stroke check. | Otherwise use [Rank verification](rank.md) on up to 12 proposals by default. Use the pyramid only when no local proposals exist. |
 | One request or a location hint | [`--mode rank`](rank.md) | How closely does each crop match? Optional `--where` asks which quadrants fit a phrase. | No grids. Verify ink displacement and abstain on failure. |
 | Touching or disconnected marks | `--screen 12` | Which individual crops match? | Judge up to four in balanced grids |
 | Separated icons | Default | Where is the reference in this 2 × 2 grid, and is it present? | Verify a split with individual crops |
 | Unknown segmentation | `--mode pure` | Where is the reference in each overlapping tile? | Zoom, compare visible and masked views, optionally recenter |
 
-The target can be missing. Each result represents one prediction or an abstention. A full screen with uniformly low support can stop auto early. Pure can miss a small mark or localize a similar one. Live modes send image data to TypeSafe. Auto and pure can send portions of the original board including its surroundings.
+The target can be missing. Each result represents one prediction or an abstention. Auto abstains if all scores are below 0.25, if no shortlisted crop passes the stroke check, or if verified winners tie. Setting `--screen` to 5–16 in Auto skips the two-crop probe and ranks that many proposals at most. Pure can miss a small mark or localize a similar one. Live modes send image data to TypeSafe. Auto and pure can send portions of the original board including its surroundings.
 
 ## Pay for the reference once
 

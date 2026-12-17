@@ -291,9 +291,13 @@ def decide(screen):
     return result
 
 
-def search(client, ref, patches, items, board_shape, where, *, fit, tile, board=None):
-    """Keep distances for the full pool so the no-Jev control is auditable."""
+def search(
+    client, ref, patches, items, board_shape, where, *, fit, tile, board=None, probe_pair=False
+):
+    """Rank the pool, or skip Auto's probe when the strokes cannot isolate its leader."""
     distances = _stroke_distances(ref, patches, fit)
+    if probe_pair and not (distances[0] <= MAX_DISTANCE < distances[1]):
+        return None
     use_context = bool(where and board is not None)
     if use_context:
         pos_details = [board_position(c["box_xywh"], board_shape) for c in items]
