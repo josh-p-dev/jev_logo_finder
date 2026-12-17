@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "typesafe-logo-finder"
-version = "1.2.0"
+version = "1.2.1"
 description = "1-request Jev 1.16.0 (LTSafe) visual logo search with zero-hallucination abstention, visual-context filtering, and interactive launcher."
 readme = "README.md"
 requires-python = ">=3.10"

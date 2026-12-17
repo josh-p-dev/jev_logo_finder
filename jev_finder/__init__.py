@@ -5,7 +5,7 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "Jev": ("jev_finder.jev", "Jev"),

@@ -466,7 +466,9 @@ _HTML_PAGE = f"""<!doctype html>
   const TOUR = ["title", "auto", "rank", "absent", "pure", "exam"];
   const SCENE_DUR = 5.4;
 
+  const stageEl = document.getElementById("stage");
   const canvas = document.getElementById("canvas");
+  let renderScale = 1;
   const ctx = canvas.getContext("2d", {{ alpha: false }});
   const localAudio = document.getElementById("local-audio");
   const audioBanner = document.getElementById("audio-banner");
@@ -531,37 +533,69 @@ _HTML_PAGE = f"""<!doctype html>
   prevSnapCanvas.width = W; prevSnapCanvas.height = H;
   const prevSnapCtx = prevSnapCanvas.getContext("2d");
 
-  // Offscreen caches for locked 60 FPS board viewport & macro loupe (zero per-frame 1671x941 rescale!)
+  // Cache the full-resolution board and crop between camera moves.
   const boardViewCanvas = document.createElement("canvas");
-  boardViewCanvas.width = 998; boardViewCanvas.height = 562;
   const boardViewCtx = boardViewCanvas.getContext("2d");
   let lastBoardViewKey = "";
 
-  // Downscaled live display texture (<= 1920px wide) keeps 4K/8K whip-pans locked at 60 FPS!
-  const liveDisplayCanvas = document.createElement("canvas");
-  const liveDisplayCtx = liveDisplayCanvas.getContext("2d");
-  let liveDisplayReady = false;
-  let liveDisplayScale = 1.0;
-
-  function prepareLiveDisplayCanvas() {{
-    if (!liveBoardImg.complete || !liveBoardImg.naturalWidth) return;
-    const nw = liveBoardImg.naturalWidth, nh = liveBoardImg.naturalHeight;
-    const maxW = 1920;
-    liveDisplayScale = nw > maxW ? (maxW / nw) : 1.0;
-    liveDisplayCanvas.width = Math.max(1, Math.round(nw * liveDisplayScale));
-    liveDisplayCanvas.height = Math.max(1, Math.round(nh * liveDisplayScale));
-    liveDisplayCtx.drawImage(liveBoardImg, 0, 0, liveDisplayCanvas.width, liveDisplayCanvas.height);
-    liveDisplayReady = true;
-  }}
-
   const loupeCropCanvas = document.createElement("canvas");
-  loupeCropCanvas.width = 330; loupeCropCanvas.height = 198;
   const loupeCropCtx = loupeCropCanvas.getContext("2d");
   let lastLoupeCropKey = "";
 
   // Pre-cached 60 FPS GPU thumbnail tiles for Arrangement Mode cards
   const cardThumbCache = new Map();
   function clearCardThumbCache() {{ cardThumbCache.clear(); }}
+
+  function syncCanvasResolution() {{
+    const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+    const cssW = Math.max(W, Math.round(stageEl.clientWidth || W));
+    const backingW = Math.min(3840, Math.max(W, Math.round(cssW * dpr)));
+    const backingH = Math.round(backingW * H / W);
+    if (canvas.width === backingW && canvas.height === backingH) return;
+
+    canvas.width = backingW; canvas.height = backingH;
+    prevSnapCanvas.width = backingW; prevSnapCanvas.height = backingH;
+    renderScale = backingW / W;
+    wipeT = 1; // Resizing clears the previous scene snapshot.
+    lastBoardViewKey = "";
+    lastLoupeCropKey = "";
+    clearCardThumbCache();
+  }}
+
+  function drawBoardView(imgFull, vx, vy, vw, vh, ox, oy, sw, sh) {{
+    const width = Math.round(vw * renderScale), height = Math.round(vh * renderScale);
+    const camera = [ox, oy, sw, sh].map(v => Math.round(v * renderScale)).join(",");
+    const viewKey = `${{imgFull.src}}|${{renderScale}}|${{vw}}x${{vh}}|${{camera}}`;
+    if (viewKey !== lastBoardViewKey) {{
+      if (boardViewCanvas.width !== width || boardViewCanvas.height !== height) {{
+        boardViewCanvas.width = width; boardViewCanvas.height = height;
+      }}
+      boardViewCtx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+      boardViewCtx.imageSmoothingEnabled = true;
+      boardViewCtx.imageSmoothingQuality = "high";
+      boardViewCtx.fillStyle = "#06060A";
+      boardViewCtx.fillRect(0, 0, vw, vh);
+      boardViewCtx.drawImage(imgFull, ox, oy, sw, sh);
+      lastBoardViewKey = viewKey;
+    }}
+    ctx.drawImage(boardViewCanvas, vx, vy, vw, vh);
+  }}
+
+  function drawLoupeCrop(imgFull, sx0, sy0, sW, sH, cx0, cy0, cw, ch) {{
+    const cropKey = `${{imgFull.src}}|${{renderScale}}|${{sx0}},${{sy0}},${{sW}},${{sH}}|${{cw}}x${{ch}}`;
+    if (cropKey !== lastLoupeCropKey) {{
+      const width = Math.round(cw * renderScale), height = Math.round(ch * renderScale);
+      if (loupeCropCanvas.width !== width || loupeCropCanvas.height !== height) {{
+        loupeCropCanvas.width = width; loupeCropCanvas.height = height;
+      }}
+      loupeCropCtx.imageSmoothingEnabled = true;
+      loupeCropCtx.imageSmoothingQuality = "high";
+      loupeCropCtx.clearRect(0, 0, width, height);
+      loupeCropCtx.drawImage(imgFull, sx0, sy0, sW, sH, 0, 0, width, height);
+      lastLoupeCropKey = cropKey;
+    }}
+    ctx.drawImage(loupeCropCanvas, cx0, cy0, cw, ch);
+  }}
 
   // General 6-color '07 neon category palette (works dynamically for ANY comma-separated query!)
   const CAT_PALETTE = ["#00F0FF", "#FF1E8A", "#CCFF00", "#FFB800", "#B366FF", "#FF5E5B"];
@@ -674,6 +708,8 @@ _HTML_PAGE = f"""<!doctype html>
   let ytTime = 0;
   let audioMuteRect = null;
   let activeView = null;
+  const keyButtonTargets = [];
+  const loupeBtnRects = {{ min: null, max: null, close: null, restore: null }};
   const wsCam = {{ fx: 0, fy: 0, zoom: 1.0, imgKey: "" }};
   const panDrag = {{ active: false, moved: false, pointerId: null, startMx: 0, startMy: 0, startFx: 0, startFy: 0, scale: 1, mode: "" }};
   let suppressNextClick = false;
@@ -1387,10 +1423,12 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.fillRect(gx + w - 20, gy + 6, 14, 14);
     }}
 
-    // Crisp multi-tier feathered drop shadow (50x faster than shadowBlur in software Skia!)
-    ctx.fillStyle = "rgba(0,0,0,0.14)"; ctx.fillRect(x - 22, y - 4, w + 44, h + 38);
-    ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(x - 13, y + 2, w + 26, h + 24);
-    ctx.fillStyle = "rgba(0,0,0,0.34)"; ctx.fillRect(x - 6, y + 6, w + 12, h + 14);
+    // Leave the board below a minimized titlebar unobstructed.
+    if (h > barH) {{
+      ctx.fillStyle = "rgba(0,0,0,0.14)"; ctx.fillRect(x - 22, y - 4, w + 44, h + 38);
+      ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(x - 13, y + 2, w + 26, h + 24);
+      ctx.fillStyle = "rgba(0,0,0,0.34)"; ctx.fillRect(x - 6, y + 6, w + 12, h + 14);
+    }}
     ctx.fillStyle = "rgba(6,6,10,0.95)"; ctx.fillRect(x, y, w, h);
 
     // Titlebar gradient
@@ -1407,7 +1445,7 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = pinkBar ? stripePatPink : stripePatDark;
     ctx.fillRect(x + 1, y + 1, w - 2, barH - 1);
 
-    drawIridescentBar(x + 1, y + barH, w - 2, 2);
+    if (h > barH) drawIridescentBar(x + 1, y + barH, w - 2, 2);
 
     if (checker) {{
       ctx.save();
@@ -1440,24 +1478,29 @@ _HTML_PAGE = f"""<!doctype html>
 
     // Classic [_] [□] [×] buttons
     const bs = Math.max(14, barH - 10), by = y + Math.floor((barH - bs) / 2);
-    const bx = [x + w - 8 - bs, x + w - 12 - bs * 2, x + w - 16 - bs * 3];
-    // [x]
-    ctx.fillStyle = "#FF1E8A"; ctx.fillRect(bx[0], by, bs, bs);
-    ctx.strokeStyle = "#FFFFFF"; ctx.strokeRect(bx[0] + 0.5, by + 0.5, bs - 1, bs - 1);
+    function drawControl(left, highlight, fill) {{
+      const rect = buttonRect(left, by, bs, bs);
+      const hovered = opts.interactive && inRect(mouseX, mouseY, rect);
+      ctx.fillStyle = hovered ? highlight : fill;
+      ctx.fillRect(left, by, bs, bs);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = hovered ? "#FFFFFF" : "#C8D4E6";
+      ctx.strokeRect(left + 0.5, by + 0.5, bs - 1, bs - 1);
+      ctx.strokeStyle = ctx.fillStyle = hovered ? "#06060A" : "#FFFFFF";
+      return rect;
+    }}
+    const min = drawControl(x + w - 16 - bs * 3, "#00F0FF", "#0E111B");
+    ctx.fillRect(min.x0 + 4, by + bs - 5, bs - 8, 2);
+    const max = drawControl(x + w - 12 - bs * 2, "#CCFF00", "#0E111B");
+    ctx.strokeRect(max.x0 + 4.5, by + 4.5, bs - 9, bs - 9);
+    const close = drawControl(x + w - 8 - bs, "#FFFFFF", "#FF1E8A");
     ctx.beginPath();
-    ctx.moveTo(bx[0] + 4, by + 4); ctx.lineTo(bx[0] + bs - 4, by + bs - 4);
-    ctx.moveTo(bx[0] + bs - 4, by + 4); ctx.lineTo(bx[0] + 4, by + bs - 4);
+    ctx.moveTo(close.x0 + 4, by + 4); ctx.lineTo(close.x1 - 4, by + bs - 4);
+    ctx.moveTo(close.x1 - 4, by + 4); ctx.lineTo(close.x0 + 4, by + bs - 4);
     ctx.lineWidth = 1.8; ctx.stroke();
-    // [□]
-    ctx.fillStyle = "#0E111B"; ctx.fillRect(bx[1], by, bs, bs);
-    ctx.strokeStyle = "#C8D4E6"; ctx.lineWidth = 1; ctx.strokeRect(bx[1] + 0.5, by + 0.5, bs - 1, bs - 1);
-    ctx.strokeStyle = "#FFFFFF"; ctx.strokeRect(bx[1] + 4.5, by + 4.5, bs - 9, bs - 9);
-    // [_]
-    ctx.fillStyle = "#0E111B"; ctx.fillRect(bx[2], by, bs, bs);
-    ctx.strokeStyle = "#C8D4E6"; ctx.strokeRect(bx[2] + 0.5, by + 0.5, bs - 1, bs - 1);
-    ctx.fillStyle = "#FFFFFF"; ctx.fillRect(bx[2] + 4, by + bs - 5, bs - 8, 2);
+    ctx.lineWidth = 1;
 
-    return {{ ix: x + (checker ? 10 : 1), iy: y + barH + 2, iw: w - (checker ? 11 : 2), ih: h - barH - 3 }};
+    return {{ ix: x + (checker ? 10 : 1), iy: y + barH + 2, iw: w - (checker ? 11 : 2), ih: h - barH - 3, winBtns: {{ min, max, close }} }};
   }}
 
   function drawStar(cx, cy, r, col = "#FFFFFF") {{
@@ -1631,20 +1674,20 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "#E8EEF8"; ctx.fillText(plain, x + 14, y + 39);
   }}
 
-  function drawProbBar(x, y, w, val, active, vetoed) {{
-    ctx.fillStyle = "#181C2A"; ctx.fillRect(x, y, w, 6);
+  function drawProbBar(x, y, w, val, active, vetoed, h = 6) {{
+    ctx.fillStyle = "#181C2A"; ctx.fillRect(x, y, w, h);
     const fw = Math.max(2, Math.round(w * clamp01(val)));
     if (active) {{
       const g = ctx.createLinearGradient(x, y, x + fw, y);
       g.addColorStop(0, "#FF1E8A"); g.addColorStop(1, "#00F0FF");
-      ctx.fillStyle = g; ctx.fillRect(x, y, fw, 6);
-      ctx.fillStyle = "#FFFFFF"; ctx.fillRect(x + fw, y - 1, 1.5, 8);
+      ctx.fillStyle = g; ctx.fillRect(x, y, fw, h);
+      ctx.fillStyle = "#FFFFFF"; ctx.fillRect(x + fw, y - 1, 1.5, h + 2);
     }} else {{
       ctx.fillStyle = vetoed ? "#FF1E8A" : "#748098";
-      ctx.fillRect(x, y, fw, 6);
+      ctx.fillRect(x, y, fw, h);
     }}
     // Threshold tick at 0.50
-    ctx.fillStyle = "#FF1E8A"; ctx.fillRect(x + Math.round(w * 0.5), y - 3, 1.5, 12);
+    ctx.fillStyle = "#FF1E8A"; ctx.fillRect(x + Math.round(w * 0.5), y - 3, 1.5, h + 6);
   }}
 
   function drawBayerCurtain(x, y, w, h, reveal) {{
@@ -1865,14 +1908,7 @@ _HTML_PAGE = f"""<!doctype html>
       oy = sh <= vh ? (vh - sh) / 2 : Math.min(0, Math.max(vh - sh, oy));
       sx = sy = scale;
 
-      const viewKey = `${{img.src}}|${{Math.round(ox)}}|${{Math.round(oy)}}|${{Math.round(sw)}}|${{Math.round(sh)}}`;
-      if (viewKey !== lastBoardViewKey) {{
-        boardViewCtx.fillStyle = "#06060A";
-        boardViewCtx.fillRect(0, 0, vw, vh);
-        boardViewCtx.drawImage(img, ox, oy, sw, sh);
-        lastBoardViewKey = viewKey;
-      }}
-      ctx.drawImage(boardViewCanvas, vx, vy);
+      drawBoardView(img, vx, vy, vw, vh, ox, oy, sw, sh);
 
       // Sweeping cyan/pink scanline during proposal phase
       if (p < 0.72) {{
@@ -1953,15 +1989,7 @@ _HTML_PAGE = f"""<!doctype html>
         const sW = Math.min(img.naturalWidth, side), sH = Math.min(img.naturalHeight, side * (ch / cw));
         const sx0 = Math.max(0, Math.min(img.naturalWidth - sW, bx + bwC / 2 - sW / 2));
         const sy0 = Math.max(0, Math.min(img.naturalHeight - sH, by + bhC / 2 - sH / 2));
-        const cropKey = `${{img.src}}|${{Math.round(sx0)}}|${{Math.round(sy0)}}|${{Math.round(sW)}}|${{Math.round(sH)}}|${{cw}}|${{ch}}`;
-        if (cropKey !== lastLoupeCropKey) {{
-          if (loupeCropCanvas.width !== cw || loupeCropCanvas.height !== ch) {{
-            loupeCropCanvas.width = cw; loupeCropCanvas.height = ch;
-          }}
-          loupeCropCtx.drawImage(img, sx0, sy0, sW, sH, 0, 0, cw, ch);
-          lastLoupeCropKey = cropKey;
-        }}
-        ctx.drawImage(loupeCropCanvas, cx0, cy0);
+        drawLoupeCrop(img, sx0, sy0, sW, sH, cx0, cy0, cw, ch);
         drawBayerCurtain(cx0, cy0, cw, ch, easeExpoOut(clamp01((p - 0.28) / 0.42)));
         if (p >= 0.52) {{
           const tx0 = cx0 + ((bx - sx0) / sW) * cw - 6;
@@ -2208,6 +2236,7 @@ _HTML_PAGE = f"""<!doctype html>
     camFy: 470,
     camZoom: 1.0,
     userZoomPan: false,
+    loupeState: "normal",
     loupeRevealAt: 0,
     hitTargets: [],
     chipTargets: [],
@@ -2375,6 +2404,7 @@ _HTML_PAGE = f"""<!doctype html>
 
   function toggleArrangeIsolate() {{
     hunt.arrangeIsolate = !hunt.arrangeIsolate;
+    updateDockButtons();
     sfx.shutterClick(hunt.arrangeIsolate);
   }}
 
@@ -2434,6 +2464,7 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.useLiveImg = Boolean(opts.useLiveImg);
     hunt.camZoom = 1.0;
     hunt.userZoomPan = false;
+    hunt.loupeState = "normal";
     hunt.loupeRevealAt = performance.now() / 1000;
     hunt.hitTargets = [];
     hunt.chipTargets = [];
@@ -2737,7 +2768,7 @@ _HTML_PAGE = f"""<!doctype html>
   // Pre-cached 60 FPS GPU tight isolated specimen (default) OR 2.2x context card generator!
   function getCardThumbEntry(img, box, tw, th, isolated, accentHex, topClear = 20) {{
     const modeTag = isolated ? "iso" : "ctx";
-    const key = `${{img.src}}|${{box.join(",")}}|${{tw}}x${{th}}|${{modeTag}}|${{accentHex}}|${{topClear}}`;
+    const key = `${{img.src}}|${{box.join(",")}}|${{tw}}x${{th}}|${{renderScale}}|${{modeTag}}|${{accentHex}}|${{topClear}}`;
     const cached = cardThumbCache.get(key);
     if (cached) return cached;
     if (!img.complete || !img.naturalWidth) return null;
@@ -2745,8 +2776,9 @@ _HTML_PAGE = f"""<!doctype html>
     const [bx, by, bwC, bhC] = box;
 
     const oc = document.createElement("canvas");
-    oc.width = tw; oc.height = th;
+    oc.width = Math.round(tw * renderScale); oc.height = Math.round(th * renderScale);
     const ox = oc.getContext("2d");
+    ox.setTransform(renderScale, 0, 0, renderScale, 0, 0);
     ox.imageSmoothingEnabled = true;
     ox.imageSmoothingQuality = "high";
 
@@ -2850,6 +2882,51 @@ _HTML_PAGE = f"""<!doctype html>
     }}
     cardThumbCache.set(key, entry);
     return entry;
+  }}
+
+  function buttonRect(x, y, w, h) {{
+    return {{ x0: x, y0: y, x1: x + w, y1: y + h }};
+  }}
+
+  function drawPill(rect, label, accent) {{
+    const {{ x0, y0, x1, y1 }} = rect;
+    const hovered = inRect(mouseX, mouseY, rect);
+    const w = x1 - x0, h = y1 - y0;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x0 + 0.5, y0 + 0.5, w - 1, h - 1, h / 2);
+    if (hovered) {{
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 7 * renderScale;
+    }}
+    ctx.fillStyle = hovered ? accent : "#111625";
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = hovered ? "#FFFFFF" : hexAlpha(accent, 0.65);
+    ctx.stroke();
+    ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
+    ctx.fillStyle = hovered ? "#06060A" : "#E8EEF8";
+    ctx.textAlign = "center";
+    ctx.fillText(label, x0 + w / 2, y0 + h / 2 + 4, w - 12);
+    ctx.restore();
+  }}
+
+  function drawKeyButtonBar(x, y, w, h, buttons, accent) {{
+    ctx.fillStyle = "#08090F"; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = hexAlpha(accent, 0.48); ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    const gap = 8;
+    const units = buttons.reduce((sum, [label]) => sum + label.length + 5, 0);
+    const unitWidth = (w - gap * (buttons.length + 1)) / units;
+    let left = x + gap;
+    for (const [label, action] of buttons) {{
+      const width = (label.length + 5) * unitWidth;
+      const rect = buttonRect(Math.round(left), y + 6, Math.round(left + width) - Math.round(left), h - 12);
+      drawPill(rect, label, accent);
+      keyButtonTargets.push({{ action, ...rect }});
+      left += width + gap;
+    }}
   }}
 
   function drawArrangeTopButton(x, y, w, h, label, accentCol, hovered, action) {{
@@ -3056,7 +3133,7 @@ _HTML_PAGE = f"""<!doctype html>
         const topClear = rows === 3 ? 19 : 22;
         const entry = getCardThumbEntry(img, m.box_xywh, thumbW, thumbH, hunt.arrangeIsolate, accent, topClear);
         if (entry) {{
-          ctx.drawImage(entry.canvas, thumbX, thumbY);
+          ctx.drawImage(entry.canvas, thumbX, thumbY, thumbW, thumbH);
           // Razor-sharp neon category CV corner brackets hugging exact box_xywh!
           const bPad = hunt.arrangeIsolate ? 2 : 5;
           const tx0 = Math.max(thumbX + 2, thumbX + entry.rx0 - bPad);
@@ -3161,12 +3238,13 @@ _HTML_PAGE = f"""<!doctype html>
 
     // Bottom Audio Deck + Arrangement Shortcut Strip
     drawAudioDeck(26, H - 54, 412, 44, t);
-    ctx.fillStyle = "rgba(8,9,15,0.90)"; ctx.fillRect(452, H - 54, W - 478, 44);
-    ctx.strokeStyle = "rgba(204,255,0,0.48)"; ctx.strokeRect(452.5, H - 53.5, W - 479, 43);
-    ctx.fillStyle = "#CCFF00"; ctx.fillRect(452, H - 54, 3, 44);
-    ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = "#E8EEF8";
-    ctx.fillText("MATCH GRID:  CLICK CARD TO ZOOM  ·  [I] TIGHT/CONTEXT  ·  [UP/DOWN] FILTER  ·  [O] SORT  ·  [G] FULL FRAME  ·  [S] SEARCH", 464, H - 28);
+    drawKeyButtonBar(452, H - 54, W - 478, 44, [
+      ["[I] TIGHT/CONTEXT", "toggle_isolate"],
+      ["[UP/DN] FILTER", "cycle_filter"],
+      ["[O] SORT", "cycle_sort"],
+      ["[G] FULL FRAME", "toggle_arrange"],
+      ["[S] SEARCH", "toggle_sidebar"],
+    ], "#CCFF00");
   }}
 
   // ---- FULL-FRAME INSPECT & LIVE STREAMING MODE (60 FPS + 3-Phase Whip-Snap!) ----
@@ -3175,8 +3253,15 @@ _HTML_PAGE = f"""<!doctype html>
     drawEdgeRails(t);
 
     const imgFull = (hunt.useLiveImg && liveBoardReady) ? liveBoardImg : boardImg;
-    const imgPan = (hunt.useLiveImg && liveDisplayReady) ? liveDisplayCanvas : imgFull;
-    const vx = 26, vy = 54, vw = 998, vh = 562;
+    const minimized = hunt.loupeState === "minimized";
+    const maximized = hunt.loupeState === "maximized";
+    const closed = hunt.loupeState === "closed";
+    const normal = hunt.loupeState === "normal";
+    const vx = 26, vy = 54, vw = normal ? 998 : W - 52, vh = 562;
+    const loupeX = maximized ? 260 : 896, loupeY = maximized ? 66 : 74;
+    const loupeW = maximized ? 760 : 358, loupeH = minimized ? 28 : (maximized ? 544 : 520);
+    const loupe = closed ? null : buttonRect(loupeX, loupeY, loupeW, loupeH);
+    const overlayRight = normal ? loupeX - 10 : vx + vw;
     const boardClip = {{ x: vx + 1, y: vy + 1, w: vw - 2, h: vh - 62 }};
     const nowS = performance.now() / 1000;
 
@@ -3310,18 +3395,9 @@ _HTML_PAGE = f"""<!doctype html>
       ox = sw <= vw ? (vw - sw) / 2 : Math.min(0, Math.max(vw - sw, ox));
       oy = sh <= vh ? (vh - sh) / 2 : Math.min(0, Math.max(vh - sh, oy));
       sx = sy = scale;
-      activeView = {{ vx, vy, vw, vh, bw, bh, baseScale, scale, ox, oy, mode: "hunt", loupe: {{ x0: 896, y0: 74, x1: 896 + 358, y1: 74 + 520 }} }};
+      activeView = {{ vx, vy, vw, vh, bw, bh, baseScale, scale, ox, oy, mode: "hunt", loupe }};
 
-      const renderSrc = (hunt.camZoom > 1.35 || hunt.userZoomPan) ? imgFull : imgPan;
-      const srcKey = (renderSrc === liveDisplayCanvas) ? `liveDisp|${{liveBoardImg.src}}` : imgFull.src;
-      const viewKey = `${{srcKey}}|${{Math.round(ox)}}|${{Math.round(oy)}}|${{Math.round(sw)}}|${{Math.round(sh)}}`;
-      if (viewKey !== lastBoardViewKey) {{
-        boardViewCtx.fillStyle = "#06060A";
-        boardViewCtx.fillRect(0, 0, vw, vh);
-        boardViewCtx.drawImage(renderSrc, ox, oy, sw, sh);
-        lastBoardViewKey = viewKey;
-      }}
-      ctx.drawImage(boardViewCanvas, vx, vy);
+      drawBoardView(imgFull, vx, vy, vw, vh, ox, oy, sw, sh);
       if (hunt.userZoomPan && hunt.camZoom > 1.04) {{
         const zLbl = `${{hunt.camZoom.toFixed(1)}}x · DRAG TO PAN · DBL-CLICK RESET`;
         ctx.font = '700 9.5px "Cascadia Mono", Consolas, monospace';
@@ -3340,8 +3416,6 @@ _HTML_PAGE = f"""<!doctype html>
       vy + (b[1] + b[3]) * sy + oy,
     ];
 
-    const loupeX = 896, loupeY = 74, loupeW = 358, loupeH = 520;
-
     // ---- ALL BOARD OVERLAYS STRICTLY CLIPPED INSIDE boardClip ----
     ctx.save();
     ctx.beginPath(); ctx.rect(boardClip.x, boardClip.y, boardClip.w, boardClip.h); ctx.clip();
@@ -3351,8 +3425,8 @@ _HTML_PAGE = f"""<!doctype html>
       const sm = Math.max(2, Math.round(whip.velNorm * 10)) * whip.dir;
       ctx.save();
       ctx.globalAlpha = Math.min(0.24, whip.velNorm * 0.22);
-      ctx.drawImage(boardViewCanvas, vx - sm, vy);
-      ctx.drawImage(boardViewCanvas, vx + sm, vy);
+      ctx.drawImage(boardViewCanvas, vx - sm, vy, vw, vh);
+      ctx.drawImage(boardViewCanvas, vx + sm, vy, vw, vh);
       // Thin RGB prism edge wash
       ctx.fillStyle = "rgba(0,240,255,0.14)";
       ctx.fillRect(whip.dir > 0 ? vx : vx + vw - 18, vy, 18, vh);
@@ -3386,7 +3460,7 @@ _HTML_PAGE = f"""<!doctype html>
         const cCol = catColor(c.index);
         const lbl = `${{c.query.slice(0, 15).toUpperCase()}} · ${{c.count}}`;
         const bwP = Math.ceil(ctx.measureText(lbl).width + 20);
-        if (bx + bwP > loupeX - 18) break;
+        if (bx + bwP > (closed ? vx + vw - 106 : loupeX - 18)) break;
         ctx.fillStyle = "rgba(6,7,12,0.88)"; ctx.fillRect(bx, by, bwP, 18);
         ctx.strokeStyle = c.count === 0 ? "rgba(130,142,166,0.45)" : cCol;
         ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, bwP - 1, 17);
@@ -3420,7 +3494,7 @@ _HTML_PAGE = f"""<!doctype html>
         ctx.strokeStyle = hunt.done ? hexAlpha(tCol, 0.28) : tCol;
         ctx.lineWidth = hunt.done ? 1 : 1.5;
         ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
-        if (!hunt.done && x0 < loupeX - 70) {{
+        if (!hunt.done && x0 < overlayRight - 60) {{
           const tag = `${{Math.round(tl.score * 100)}}%${{tl.multi === "several" ? " MULTI" : ""}}`;
           ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
           const tw = ctx.measureText(tag).width + 10;
@@ -3463,7 +3537,7 @@ _HTML_PAGE = f"""<!doctype html>
     for (const ck of hunt.checks) {{
       const age = Math.max(0, nowS - ck.addedAt);
       const [x0, y0, x1, y1] = toScreen(ck.box);
-      if (x1 < boardClip.x || x0 > loupeX - 8 || y1 < boardClip.y || y0 > boardClip.y + boardClip.h) continue;
+      if (x1 < boardClip.x || x0 > overlayRight || y1 < boardClip.y || y0 > boardClip.y + boardClip.h) continue;
       if (age < 0.72) {{
         const hideOn = Math.floor(age * 9) % 2 === 0;
         if (hideOn) {{
@@ -3491,7 +3565,7 @@ _HTML_PAGE = f"""<!doctype html>
 
     // Wave 4: Category-Colored Numbered Verified Matches + Elastic Snap-Lock Flash!
     const navOrdered = getFilteredMatches(true);
-    const visibleClip = {{ x: boardClip.x, y: boardClip.y, w: Math.min(boardClip.w, loupeX - boardClip.x - 10), h: boardClip.h }};
+    const visibleClip = {{ x: boardClip.x, y: boardClip.y, w: Math.min(boardClip.w, overlayRight - boardClip.x), h: boardClip.h }};
     let activeCtr = null;
     for (let k = 0; k < navOrdered.length; k++) {{
       const {{ m, origIdx }} = navOrdered[k];
@@ -3541,25 +3615,60 @@ _HTML_PAGE = f"""<!doctype html>
     }}
     ctx.restore();
 
-    // ---- FLOATING RIGHT-MARGIN '07 MACRO LOUPE & MULTI-MATCH GALLERY ----
-    const activeAccent = activeMatch ? catColor(activeMatch.category_index ?? 0) : (isLocked ? "#CCFF00" : "#00F0FF");
-    const loupeTitle = hunt.isOffline
-      ? (hunt.isReplay ? "saved replay // offline rust+cv" : "offline match // rust + opencv")
-      : (hunt.isReplay ? "saved replay // jev-1.16.0" : (hunt.isDemo ? "recorded run // jev-1.16.0" : `finder.py --${{hunt.mode}}`));
-    const lw = drawScene07Window(loupeX, loupeY, loupeW, loupeH, loupeTitle, {{
-      ghosts: 1, dx: 12, dy: -10, barH: 28, pinkBar: isVeto, checker: false
-    }});
-    if (activeCtr && activeCtr.cx >= vx && activeCtr.cx <= loupeX) {{
-      ctx.save();
-      ctx.setLineDash([7, 4]); ctx.lineDashOffset = -t * 36;
-      ctx.strokeStyle = activeCtr.col; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(activeCtr.cx + 16, activeCtr.cy); ctx.lineTo(loupeX, lw.iy + 108); ctx.stroke();
-      ctx.restore();
-      ctx.fillStyle = activeCtr.col; ctx.beginPath(); ctx.arc(loupeX, lw.iy + 108, 4, 0, Math.PI * 2); ctx.fill();
+    if (closed) {{
+      loupeBtnRects.restore = buttonRect(vx + vw - 98, vy + 10, 88, 24);
+      drawPill(loupeBtnRects.restore, "+ LOUPE", "#00F0FF");
+      hunt.actionTargets.push({{ action: "loupe_restore", ...loupeBtnRects.restore }});
+    }} else {{
+      const loupeTitle = hunt.isOffline
+        ? (hunt.isReplay ? "saved replay // offline rust+cv" : "offline match // rust + opencv")
+        : (hunt.isReplay ? "saved replay // jev-1.16.0" : (hunt.isDemo ? "recorded run // jev-1.16.0" : `finder.py --${{hunt.mode}}`));
+      const lw = drawScene07Window(loupeX, loupeY, loupeW, loupeH, loupeTitle, {{
+        ghosts: minimized ? 0 : 1, dx: 12, dy: -10, barH: 28, pinkBar: isVeto, checker: false, interactive: true
+      }});
+      Object.assign(loupeBtnRects, lw.winBtns);
+      hunt.actionTargets.push(
+        {{ action: "loupe_min", ...lw.winBtns.min }},
+        {{ action: "loupe_max", ...lw.winBtns.max }},
+        {{ action: "loupe_close", ...lw.winBtns.close }}
+      );
+      if (minimized) {{
+        hunt.actionTargets.push({{ action: "loupe_restore", ...loupe, x1: lw.winBtns.min.x0 - 1 }});
+      }} else {{
+        if (normal && activeCtr && activeCtr.cx >= vx && activeCtr.cx <= loupeX) {{
+          ctx.save();
+          ctx.setLineDash([7, 4]); ctx.lineDashOffset = -t * 36;
+          ctx.strokeStyle = activeCtr.col; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(activeCtr.cx + 16, activeCtr.cy); ctx.lineTo(loupeX, lw.iy + 108); ctx.stroke();
+          ctx.restore();
+          ctx.fillStyle = activeCtr.col; ctx.beginPath(); ctx.arc(loupeX, lw.iy + 108, 4, 0, Math.PI * 2); ctx.fill();
+        }}
+        drawHuntLoupe(lw, imgFull, focusBox, activeMatch, navOrdered, isVeto, nowS, maximized);
+      }}
     }}
 
+    // Plain-English Story Ribbon along bottom of board
+    const ribW = normal ? loupeX - vx - 20 : vw - 16;
+    const ribY = maximized ? loupeY + loupeH + 4 : vy + vh - 56;
+    const ribAcc = isLocked ? "#CCFF00" : (isVeto ? "#FF1E8A" : "#00F0FF");
+    drawNarrativeRibbon(vx + 8, ribY, ribW, 48, hunt.stepNum, hunt.stageHead, hunt.storyLine, ribAcc);
+
+    // Bottom Audio Deck + Shortcut Strip
+    drawAudioDeck(26, H - 54, 412, 44, t);
+    drawKeyButtonBar(452, H - 54, W - 478, 44, [
+      ["[<-] PREV", "step_prev"],
+      ["[->] NEXT", "step_next"],
+      ["[G] MATCH GRID", "toggle_arrange"],
+      ["[I] CROPS", "open_crops"],
+      ["[TAB] ZOOM", "toggle_zoom"],
+      ["[S] SEARCH", "toggle_sidebar"],
+    ], ribAcc);
+  }}
+
+  function drawHuntLoupe(lw, imgFull, focusBox, activeMatch, navOrdered, isVeto, nowS, maximized) {{
+    const activeAccent = activeMatch ? catColor(activeMatch.category_index ?? 0) : "#00F0FF";
     // Macro zoomed crop straight from native full-res board image + 1px ordered Bayer dissolve!
-    const cx0 = lw.ix + 14, cy0 = lw.iy + 14, cw = lw.iw - 28, ch = 184;
+    const cx0 = lw.ix + 14, cy0 = lw.iy + 14, cw = lw.iw - 28, ch = maximized ? 330 : 184;
     const loupeBox = focusBox;
     if (loupeBox && imgFull.complete && imgFull.naturalWidth > 0) {{
       const [bx, by, bwC, bhC] = loupeBox;
@@ -3567,22 +3676,17 @@ _HTML_PAGE = f"""<!doctype html>
       const sW = Math.min(imgFull.naturalWidth, side), sH = Math.min(imgFull.naturalHeight, side * (ch / cw));
       const sx0 = Math.max(0, Math.min(imgFull.naturalWidth - sW, bx + bwC / 2 - sW / 2));
       const sy0 = Math.max(0, Math.min(imgFull.naturalHeight - sH, by + bhC / 2 - sH / 2));
-      const cropKey = `hunt|${{imgFull.src}}|${{Math.round(sx0)}}|${{Math.round(sy0)}}|${{Math.round(sW)}}|${{Math.round(sH)}}|${{cw}}|${{ch}}`;
-      if (cropKey !== lastLoupeCropKey) {{
-        if (loupeCropCanvas.width !== cw || loupeCropCanvas.height !== ch) {{
-          loupeCropCanvas.width = cw; loupeCropCanvas.height = ch;
-        }}
-        loupeCropCtx.drawImage(imgFull, sx0, sy0, sW, sH, 0, 0, cw, ch);
-        lastLoupeCropKey = cropKey;
-      }}
-      ctx.drawImage(loupeCropCanvas, cx0, cy0);
+      drawLoupeCrop(imgFull, sx0, sy0, sW, sH, cx0, cy0, cw, ch);
       const rev = easeExpoOut(clamp01((nowS - hunt.loupeRevealAt) / 0.36));
       drawBayerCurtain(cx0, cy0, cw, ch, rev);
       const tx0 = cx0 + ((bx - sx0) / sW) * cw - 6;
       const ty0 = cy0 + ((by - sy0) / sH) * ch - 6;
       const tx1 = cx0 + ((bx + bwC - sx0) / sW) * cw + 6;
       const ty1 = cy0 + ((by + bhC - sy0) / sH) * ch + 6;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(cx0, cy0, cw, ch); ctx.clip();
       drawCvBox(tx0, ty0, tx1, ty1, activeAccent, 10, true, "", "");
+      ctx.restore();
     }} else {{
       ctx.fillStyle = "#0B0D16"; ctx.fillRect(cx0, cy0, cw, ch);
       ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
@@ -3626,19 +3730,22 @@ _HTML_PAGE = f"""<!doctype html>
     }}
 
     // Clickable Match Gallery / Causal Check List inside loupe (ordered left-to-right!)
-    let ry = cy0 + ch + 58;
+    const galleryY = cy0 + ch + (maximized ? 54 : 58);
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#6E7A90";
     ctx.fillText(
       navOrdered.length > 0 ? (hunt.isOffline ? "LOCAL RUST+CV MATCH" : "VERIFIED MATCHES") : "LIVE CAUSAL CHECKS",
       cx0,
-      ry
+      galleryY
     );
     if (navOrdered.length > 1) {{
       ctx.fillStyle = "#CCFF00";
-      ctx.fillText("[<- / ->]", cx0 + cw - 54, ry);
+      ctx.fillText("[<- / ->]", cx0 + cw - 54, galleryY);
     }}
-    ry += 14;
+    const colW = maximized ? (cw - 20) / 2 : cw;
+    const colX = j => cx0 + (maximized && j % 2 ? colW + 20 : 0);
+    const rowY = j => galleryY + 14 + Math.floor(j / (maximized ? 2 : 1)) * 43;
+    const barH = maximized ? 10 : 6;
 
     if (navOrdered.length > 0) {{
       const selNavIdx = Math.max(0, navOrdered.findIndex(item => item.origIdx === hunt.selectedMatchIdx));
@@ -3649,11 +3756,12 @@ _HTML_PAGE = f"""<!doctype html>
         const {{ m, origIdx }} = slice[j];
         const sel = origIdx === hunt.selectedMatchIdx;
         const mCol = catColor(m.category_index ?? 0);
-        hunt.chipTargets.push({{ idx: origIdx, x0: cx0 - 4, y0: ry - 4, x1: cx0 + cw + 4, y1: ry + 34 }});
+        const rx = colX(j), ry = rowY(j);
+        hunt.chipTargets.push({{ idx: origIdx, x0: rx - 4, y0: ry - 4, x1: rx + colW + 4, y1: ry + 34 }});
         if (sel) {{
-          ctx.fillStyle = "rgba(18,24,28,0.94)"; ctx.fillRect(cx0 - 4, ry - 4, cw + 8, 38);
-          ctx.strokeStyle = mCol; ctx.strokeRect(cx0 - 3.5, ry - 3.5, cw + 7, 37);
-          ctx.fillStyle = mCol; ctx.fillRect(cx0 - 4, ry - 4, 3, 38);
+          ctx.fillStyle = "rgba(18,24,28,0.94)"; ctx.fillRect(rx - 4, ry - 4, colW + 8, 38);
+          ctx.strokeStyle = mCol; ctx.strokeRect(rx - 3.5, ry - 3.5, colW + 7, 37);
+          ctx.fillStyle = mCol; ctx.fillRect(rx - 4, ry - 4, 3, 38);
         }}
         const sh = Number(m.score ?? 0), hi = Number(m.hidden ?? 0);
         ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
@@ -3661,28 +3769,27 @@ _HTML_PAGE = f"""<!doctype html>
         const cLabel = String(m.category || "");
         const cShort = cLabel.length > 14 ? cLabel.slice(0, 13) + "…" : cLabel;
         const cPrefix = hunt.categories.length > 1 ? ` ${{cShort}}` : ` [${{m.box_xywh[0]}}, ${{m.box_xywh[1]}}]`;
-        ctx.fillText(`#${{navIdx + 1}}${{cPrefix}}`, cx0 + 4, ry + 10);
+        ctx.fillText(`#${{navIdx + 1}}${{cPrefix}}`, rx + 4, ry + 10);
         const stxt = hunt.isOffline
           ? `${{Math.round(sh * 100)}}% CORR`
           : (m.match_kind === "logo_rank"
             ? `${{Math.round(sh * 100)}}% LOCK`
             : `${{Math.round(sh * 100)}}% -> ${{Math.round(hi * 100)}}% LOCK`);
         ctx.fillStyle = mCol;
-        ctx.fillText(stxt, cx0 + cw - 4 - ctx.measureText(stxt).width, ry + 10);
-        drawProbBar(cx0 + 4, ry + 20, cw - 8, sh, sel, false);
-        ry += 43;
+        ctx.fillText(stxt, rx + colW - 4 - ctx.measureText(stxt).width, ry + 10);
+        drawProbBar(rx + 4, ry + 20, colW - 8, sh, sel, false, barH);
       }}
     }} else {{
       for (let j = 0; j < Math.min(4, hunt.checks.length); j++) {{
+        const rx = colX(j), ry = rowY(j);
         const ck = hunt.checks[j];
         ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
         ctx.fillStyle = "#D6DFEE";
-        ctx.fillText(`CHECK #${{j + 1}}`, cx0 + 4, ry + 10);
+        ctx.fillText(`CHECK #${{j + 1}}`, rx + 4, ry + 10);
         const stxt = `${{Math.round(ck.score * 100)}}% -> ${{Math.round(ck.hidden * 100)}}% ${{ck.accepted ? "LOCK" : "VETO"}}`;
         ctx.fillStyle = ck.accepted ? "#CCFF00" : "#FF1E8A";
-        ctx.fillText(stxt, cx0 + cw - 4 - ctx.measureText(stxt).width, ry + 10);
-        drawProbBar(cx0 + 4, ry + 20, cw - 8, ck.score, ck.accepted, !ck.accepted);
-        ry += 43;
+        ctx.fillText(stxt, rx + colW - 4 - ctx.measureText(stxt).width, ry + 10);
+        drawProbBar(rx + 4, ry + 20, colW - 8, ck.score, ck.accepted, !ck.accepted, barH);
       }}
     }}
 
@@ -3695,22 +3802,7 @@ _HTML_PAGE = f"""<!doctype html>
         : (hunt.isDemo
           ? "RECORDED JEV RUN · [G] MATCH GRID · [<-/->] STEP"
           : `${{hunt.requests}} req · ${{hunt.tokens.toLocaleString()}} tok · $${{hunt.costUsd.toFixed(6)}}`));
-    ctx.fillText(footTxt, cx0, lw.iy + lw.ih - 12);
-
-    // Plain-English Story Ribbon along bottom of board
-    const ribW = Math.min(vw - 16, loupeX - vx - 20);
-    const ribAcc = isLocked ? "#CCFF00" : (isVeto ? "#FF1E8A" : "#00F0FF");
-    drawNarrativeRibbon(vx + 8, vy + vh - 56, ribW, 48, hunt.stepNum, hunt.stageHead, hunt.storyLine, ribAcc);
-
-    // Bottom Audio Deck + Shortcut Strip
-    drawAudioDeck(26, H - 54, 412, 44, t);
-    ctx.fillStyle = "rgba(8,9,15,0.90)"; ctx.fillRect(452, H - 54, W - 478, 44);
-    ctx.strokeStyle = isLocked ? "rgba(204,255,0,0.48)" : "rgba(0,240,255,0.45)";
-    ctx.strokeRect(452.5, H - 53.5, W - 479, 43);
-    ctx.fillStyle = ribAcc; ctx.fillRect(452, H - 54, 3, 44);
-    ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = "#E8EEF8";
-    ctx.fillText("KEYS:  [<-/->] STEP  ·  [G / ESC] MATCH GRID  ·  [I] CROPS  ·  [TAB] ZOOM  ·  [S] SEARCH", 466, H - 28);
+    ctx.fillText(footTxt, cx0, lw.iy + lw.ih - 12, cw);
   }}
 
   function renderWorkspace(t) {{
@@ -3800,18 +3892,20 @@ _HTML_PAGE = f"""<!doctype html>
 
     // Bottom Audio Deck + concise instructions
     drawAudioDeck(26, H - 54, 412, 44, t);
-    ctx.fillStyle = "rgba(8,9,15,0.92)"; ctx.fillRect(452, H - 54, W - 478, 44);
-    ctx.strokeStyle = "rgba(255,30,138,0.45)";
-    ctx.strokeRect(452.5, H - 53.5, W - 479, 43);
-    ctx.fillStyle = "#FF1E8A"; ctx.fillRect(452, H - 54, 3, 44);
-    ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = "#E8EEF8";
     const hintLine = huntMode === "logo"
-      ? "Click Run with Jev (live jev-1.16.0) or Run Offline Logo Match (Rust + OpenCV, no key)."
+      ? "Select a logo. Run with Jev or match offline."
       : huntMode === "find"
-        ? "Describe a target in plain English, select a Target Image, or combine both. Click Run with Jev."
-        : "Enter comma-separated targets in plain English, select Target Image/s, or combine both. Click Run with Jev.";
-    ctx.fillText(hintLine, 466, H - 28);
+        ? "Describe one target or select a target image."
+        : "Use commas between targets or select images.";
+    const buttonsX = 822;
+    ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
+    ctx.fillStyle = "#E8EEF8";
+    ctx.fillText(hintLine, 456, H - 28, buttonsX - 468);
+    drawKeyButtonBar(buttonsX, H - 54, W - 26 - buttonsX, 44, [
+      ["[TAB] ZOOM", "toggle_zoom"],
+      ["[G] MATCH GRID", "toggle_arrange"],
+      ["[S] SEARCH", "toggle_sidebar"],
+    ], "#00F0FF");
   }}
 
   function renderHunt(t, dt) {{
@@ -3830,6 +3924,12 @@ _HTML_PAGE = f"""<!doctype html>
   // ---- Main Locked 60 FPS Animation Loop ----
   let lastTs = performance.now();
   function tick(now) {{
+    ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    activeView = null;
+    keyButtonTargets.length = 0;
+    loupeBtnRects.min = loupeBtnRects.max = loupeBtnRects.close = loupeBtnRects.restore = null;
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
     const t = now / 1000;
@@ -3851,7 +3951,7 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.beginPath();
       ctx.moveTo(cutX + 120, 0); ctx.lineTo(W, 0); ctx.lineTo(W, H); ctx.lineTo(cutX - 120, H);
       ctx.closePath(); ctx.clip();
-      ctx.drawImage(prevSnapCanvas, 0, 0);
+      ctx.drawImage(prevSnapCanvas, 0, 0, W, H);
       ctx.restore();
       ctx.strokeStyle = "#00F0FF"; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(cutX + 120, 0); ctx.lineTo(cutX - 120, H); ctx.stroke();
@@ -3871,6 +3971,7 @@ _HTML_PAGE = f"""<!doctype html>
   }}
 
   function switchSceneLocal(scene) {{
+    prevSnapCtx.setTransform(1, 0, 0, 1, 0, 0);
     prevSnapCtx.drawImage(canvas, 0, 0);
     currentScene = scene;
     sceneElapsed = 0;
@@ -3912,10 +4013,14 @@ _HTML_PAGE = f"""<!doctype html>
   }};
   window.toggleCropMode = () => {{
     if (currentScene === "hunt" && hunt.viewMode === "arrange") {{
-      toggleArrangeIsolate();
-      updateDockButtons();
+      return toggleArrangeIsolate();
+    }}
+    sfx.shutterClick(false);
+    if (currentScene === "hunt" && (hunt.matches.length > 0 || hunt.done)) {{
+      hunt.arrangeIsolate = true;
+      enterArrangeMode();
     }} else {{
-      setStatus("Run a search and open Match Grid [G] to switch between tight crops and context.", false);
+      setStatus(hunt.running ? "Waiting for matches to show in Match Grid." : "Run a search to open tight crops in Match Grid.", false);
     }}
   }};
   window.toggleArrangeMode = async () => {{
@@ -3988,10 +4093,14 @@ _HTML_PAGE = f"""<!doctype html>
   function inRect(x, y, r) {{
     return Boolean(r && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1);
   }}
+  function canvasButtonAt(mx, my) {{
+    const hit = b => inRect(mx, my, b);
+    return keyButtonTargets.find(hit) || (currentScene === "hunt" && hunt.actionTargets.find(hit));
+  }}
   function inViewport(mx, my, av) {{
     if (!av) return false;
     if (mx < av.vx || mx > av.vx + av.vw || my < av.vy || my > av.vy + av.vh) return false;
-    if (av.loupe && inRect(mx, my, av.loupe)) return false;
+    if (inRect(mx, my, av.loupe) || inRect(mx, my, loupeBtnRects.restore)) return false;
     return true;
   }}
   function clampCamFocal(fx, fy, zoom, av) {{
@@ -4013,12 +4122,8 @@ _HTML_PAGE = f"""<!doctype html>
   canvas.addEventListener("pointerdown", (ev) => {{
     if (ev.button !== 0) return;
     const [mx, my] = canvasCoords(ev);
-    if (inRect(mx, my, audioMuteRect)) return;
-    if (currentScene === "hunt" && hunt.viewMode === "arrange") return;
-    if (!activeView || !inViewport(mx, my, activeView)) return;
-    if (currentScene === "hunt") {{
-      for (const a of hunt.actionTargets) {{ if (inRect(mx, my, a)) return; }}
-    }}
+    if (inRect(mx, my, audioMuteRect) || canvasButtonAt(mx, my)) return;
+    if (!inViewport(mx, my, activeView)) return;
     const curFx = activeView.mode === "workspace" ? wsCam.fx : hunt.camFx;
     const curFy = activeView.mode === "workspace" ? wsCam.fy : hunt.camFy;
     panDrag.active = true;
@@ -4059,22 +4164,16 @@ _HTML_PAGE = f"""<!doctype html>
         return;
       }}
     }}
-    if (inRect(mx, my, audioMuteRect)) {{
+    if (inRect(mx, my, audioMuteRect) || canvasButtonAt(mx, my)) {{
       canvas.style.cursor = "pointer";
       return;
     }}
     if (currentScene === "hunt") {{
-      const pools = hunt.viewMode === "arrange"
-        ? [hunt.cardTargets, hunt.pillTargets, hunt.actionTargets]
-        : [hunt.actionTargets, hunt.chipTargets, hunt.hitTargets];
-      let hit = false;
-      for (const list of pools) {{
-        for (const r of list) {{
-          if (inRect(mx, my, r)) {{ hit = true; break; }}
-        }}
-        if (hit) break;
-      }}
-      if (hit) {{ canvas.style.cursor = "pointer"; return; }}
+      const hit = r => inRect(mx, my, r);
+      const hovered = hunt.viewMode === "arrange"
+        ? hunt.cardTargets.some(hit) || hunt.pillTargets.some(hit)
+        : hunt.chipTargets.some(hit) || (inViewport(mx, my, activeView) && hunt.hitTargets.some(hit));
+      if (hovered) {{ canvas.style.cursor = "pointer"; return; }}
     }}
     if ((currentScene === "workspace" || (currentScene === "hunt" && hunt.viewMode === "inspect")) && inViewport(mx, my, activeView)) {{
       const curZ = currentScene === "workspace" ? wsCam.zoom : hunt.camZoom;
@@ -4150,6 +4249,43 @@ _HTML_PAGE = f"""<!doctype html>
     }}
   }}, {{ passive: false }});
 
+  function runCanvasAction(action) {{
+    sfx.unlock();
+    // Zoom and crop controls already play their own shutter sound.
+    if (action === "toggle_zoom") return window.toggleZoom();
+    if (action === "open_crops" || action === "toggle_isolate") return window.toggleCropMode();
+
+    sfx.shutterClick(false);
+    switch (action) {{
+      case "step_prev": return window.stepScene(-1);
+      case "step_next": return window.stepScene(1);
+      case "toggle_arrange": return window.toggleArrangeMode();
+      case "toggle_sidebar": return window.toggleSearchPanel();
+      case "cycle_sort": return cycleSortMode();
+      case "cycle_filter": return cycleCategoryFilter(1);
+      case "filter_all":
+        hunt.activeCatFilter = -1;
+        hunt.arrangePage = 0;
+        break;
+      case "page_prev":
+        hunt.arrangePage = Math.max(0, hunt.arrangePage - 1);
+        break;
+      case "page_next": {{
+        const pages = Math.max(1, Math.ceil(getFilteredMatches(true).length / 12));
+        hunt.arrangePage = Math.min(pages - 1, hunt.arrangePage + 1);
+        break;
+      }}
+      case "loupe_min":
+        hunt.loupeState = hunt.loupeState === "minimized" ? "normal" : "minimized";
+        break;
+      case "loupe_max":
+        hunt.loupeState = hunt.loupeState === "maximized" ? "normal" : "maximized";
+        break;
+      case "loupe_close": hunt.loupeState = "closed"; break;
+      case "loupe_restore": hunt.loupeState = "normal"; break;
+    }}
+  }}
+
   // Interactive Canvas click: canvas [M] mute button, Arrangement card dive, category pills, reticles & chips!
   canvas.addEventListener("click", (ev) => {{
     if (suppressNextClick) {{ suppressNextClick = false; return; }}
@@ -4158,22 +4294,9 @@ _HTML_PAGE = f"""<!doctype html>
       window.toggleMute();
       return;
     }}
+    const button = canvasButtonAt(mx, my);
+    if (button) return runCanvasAction(button.action);
     if (currentScene !== "hunt") return;
-
-    for (const a of hunt.actionTargets) {{
-      if (mx >= a.x0 && mx <= a.x1 && my >= a.y0 && my <= a.y1) {{
-        if (a.action === "toggle_arrange") window.toggleArrangeMode();
-        else if (a.action === "cycle_sort") cycleSortMode();
-        else if (a.action === "toggle_isolate") toggleArrangeIsolate();
-        else if (a.action === "filter_all") {{ hunt.activeCatFilter = -1; hunt.arrangePage = 0; }}
-        else if (a.action === "page_prev") {{ hunt.arrangePage = Math.max(0, hunt.arrangePage - 1); }}
-        else if (a.action === "page_next") {{
-          const tp = Math.max(1, Math.ceil(getFilteredMatches(true).length / 12));
-          hunt.arrangePage = Math.min(tp - 1, hunt.arrangePage + 1);
-        }}
-        return;
-      }}
-    }}
 
     if (hunt.viewMode === "arrange") {{
       for (const p of hunt.pillTargets) {{
@@ -4198,6 +4321,7 @@ _HTML_PAGE = f"""<!doctype html>
         return;
       }}
     }}
+    if (!inViewport(mx, my, activeView)) return;
     for (const h of hunt.hitTargets) {{
       if (mx >= h.x0 && mx <= h.x1 && my >= h.y0 && my <= h.y1) {{
         triggerCameraWhip(h.idx, 0, "whip");
@@ -4488,11 +4612,11 @@ _HTML_PAGE = f"""<!doctype html>
     }} else if (m === "find") {{
       promptLbl.textContent = "What to Find (plain English)";
       inPrompt.placeholder = "e.g. green cartoon octopus (or leave blank with target image)";
-      promptHint.textContent = "Describe a target in plain English, select a Target Image above, or combine both.";
+      promptHint.textContent = "Describe a target in plain English, select a Target Image, or combine both.";
     }} else {{
       promptLbl.textContent = "What to Find (comma-separated for counts)";
       inPrompt.placeholder = "e.g. octopus, people wearing red and white stripes";
-      promptHint.textContent = "Separate multiple categories with commas, select Target Image/s above, or combine both.";
+      promptHint.textContent = "Enter comma-separated targets in plain English, select Target Image/s, or combine both.";
     }}
     renderLogoGrid();
     refreshActionButtons();
@@ -4697,10 +4821,8 @@ _HTML_PAGE = f"""<!doctype html>
       renderRunsList();
 
       liveBoardReady = false;
-      liveDisplayReady = false;
       liveBoardImg.onload = () => {{
         liveBoardReady = true;
-        prepareLiveDisplayCanvas();
         clearCardThumbCache();
         lastBoardViewKey = "";
         lastLoupeCropKey = "";
@@ -4829,10 +4951,8 @@ _HTML_PAGE = f"""<!doctype html>
       const hasCustomBoard = Boolean(data.board_url || payload.board_data_url);
       if (hasCustomBoard) {{
         liveBoardReady = false;
-        liveDisplayReady = false;
         liveBoardImg.onload = () => {{
           liveBoardReady = true;
-          prepareLiveDisplayCanvas();
           clearCardThumbCache();
           lastBoardViewKey = "";
           lastLoupeCropKey = "";
@@ -4841,7 +4961,6 @@ _HTML_PAGE = f"""<!doctype html>
         liveBoardImg.src = bUrl + (bUrl.includes("?") ? "&" : "?") + "t=" + Date.now();
       }} else {{
         liveBoardReady = false;
-        liveDisplayReady = false;
         lastBoardViewKey = "";
         lastLoupeCropKey = "";
       }}
@@ -5002,7 +5121,7 @@ _HTML_PAGE = f"""<!doctype html>
     else if (k === "ArrowDown" && currentScene === "hunt" && hunt.viewMode === "arrange") {{ ev.preventDefault(); cycleCategoryFilter(1); }}
     else if (k === "Tab") {{ ev.preventDefault(); toggleZoom(); }}
     else if (k.toLowerCase() === "g") {{ ev.preventDefault(); window.toggleArrangeMode(); }}
-    else if (k.toLowerCase() === "i" && currentScene === "hunt" && hunt.viewMode === "arrange") {{ ev.preventDefault(); toggleArrangeIsolate(); updateDockButtons(); }}
+    else if (k.toLowerCase() === "i" && currentScene === "hunt") {{ ev.preventDefault(); window.toggleCropMode(); }}
     else if (k.toLowerCase() === "o" && currentScene === "hunt" && hunt.viewMode === "arrange") {{ ev.preventDefault(); cycleSortMode(); }}
     else if (k.toLowerCase() === "s") {{ ev.preventDefault(); window.toggleSearchPanel(); }}
     else if (k.toLowerCase() === "m") toggleMute();
@@ -5018,6 +5137,12 @@ _HTML_PAGE = f"""<!doctype html>
 
   // Clean diagnostic hook for deterministic FPS, zoom/pan, library & replay verification
   window.__jevState = () => ({{
+    keyButtonRects: keyButtonTargets.map(b => ({{ ...b }})),
+    loupeState: hunt.loupeState,
+    loupeBtnRects: {{ ...loupeBtnRects }},
+    canvasBackingW: canvas.width,
+    canvasBackingH: canvas.height,
+    renderScale: Number(renderScale.toFixed(3)),
     scene: currentScene,
     viewMode: hunt.viewMode,
     done: hunt.done,
@@ -5117,6 +5242,9 @@ _HTML_PAGE = f"""<!doctype html>
   }}
 
   async function boot() {{
+    syncCanvasResolution();
+    new ResizeObserver(syncCanvasResolution).observe(stageEl);
+    window.addEventListener("resize", syncCanvasResolution);
     try {{
       const [rRes, sRes, lRes] = await Promise.all([fetch("/api/receipts"), fetch("/api/state"), fetch("/api/library")]);
       if (rRes.ok) receipts = await rRes.json();

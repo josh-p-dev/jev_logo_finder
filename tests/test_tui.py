@@ -783,6 +783,49 @@ class TestLauncherTui(unittest.TestCase):
             finally:
                 silent_eng.stop()
 
+    def test_web_preview_hidpi_buffers_and_canvas_controls(self) -> None:
+        """Issue #105 keeps hitboxes logical while scaling every board and crop buffer."""
+        from jev_finder.tui.web_preview import _HTML_PAGE
+
+        for token in (
+            "function syncCanvasResolution()",
+            "new ResizeObserver(syncCanvasResolution).observe(stageEl)",
+            'window.addEventListener("resize", syncCanvasResolution)',
+            "window.devicePixelRatio",
+            "canvasBackingW: canvas.width",
+            "canvasBackingH: canvas.height",
+            "renderScale: Number(renderScale.toFixed(3))",
+            "ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0)",
+            "boardViewCtx.drawImage(imgFull, ox, oy, sw, sh)",
+            "ctx.drawImage(boardViewCanvas, vx, vy, vw, vh)",
+            "ctx.drawImage(loupeCropCanvas, cx0, cy0, cw, ch)",
+            "ctx.drawImage(entry.canvas, thumbX, thumbY, thumbW, thumbH)",
+            "ctx.drawImage(prevSnapCanvas, 0, 0, W, H)",
+            "function drawKeyButtonBar(",
+            "keyButtonRects: keyButtonTargets.map(",
+            "loupeState: hunt.loupeState",
+            "loupeBtnRects:",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, _HTML_PAGE)
+        self.assertNotIn("liveDisplayCanvas", _HTML_PAGE)
+        for action in ("loupe_min", "loupe_max", "loupe_close", "loupe_restore"):
+            with self.subTest(action=action):
+                self.assertIn(f'action: "{action}"', _HTML_PAGE)
+                self.assertIn(f'case "{action}"', _HTML_PAGE)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for canvas script syntax check")
+    def test_web_preview_canvas_script_syntax(self) -> None:
+        from jev_finder.tui.web_preview import _HTML_PAGE
+
+        script = re.search(r"<script>\s*(.*?)\s*</script>", _HTML_PAGE, re.DOTALL)
+        self.assertIsNotNone(script)
+        assert script is not None
+        proc = subprocess.run(
+            ["node", "--check"], input=script.group(1), capture_output=True, encoding="utf-8", check=False
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_tactile_webaudio_sfx_engine_contract_and_js_syntax(self) -> None:
         """Issue #72: verify WebAudio SfxEngine methods, event wiring, mute compliance, and valid JS."""
         srv = WebPreviewServer(port=0)
