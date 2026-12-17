@@ -4,17 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
-<title>Walkthrough — *typesafe logo finder</title>
+<title>Full Demo Jev Finder (2:01) — v1.2.1 on jev-1.16.0</title>
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">
-<meta name="description" content="Archived 15-minute walkthrough of *typesafe logo finder on TypeSafe Jev (jev-1.14.0): locking a 21x30 logo in 361 ms, how System One Jev differs from chat models, and reference-free plain-English search on crowded images.">
+<meta name="description" content="Watch Jev Finder v1.2.1 on jev-1.16.0 LTSafe lock onto a logo in 149 ms, filter by location and find objects by photo or plain English. Full demo with sound (2:01).">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">
-<meta property="og:title" content="Walkthrough — *typesafe logo finder">
-<meta property="og:description" content="Archived 15-minute walkthrough on jev-1.14.0 covering 361 ms logo lock, causal erase verification, decoy veto, and plain-English multi-target search with your own TYPESAFE_API_KEY.">
-<meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/media/walkthrough-v4-poster.jpg">
+<meta property="og:title" content="Full Demo Jev Finder (2:01) — v1.2.1 on jev-1.16.0">
+<meta property="og:description" content="See a 149 ms logo match, spatial filtering and image search with plain English in Jev Finder v1.2.1 on jev-1.16.0 LTSafe.">
+<meta property="og:image" content="https://img.youtube.com/vi/unhH8TvCmc0/maxresdefault.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Walkthrough — *typesafe logo finder">
-<meta name="twitter:description" content="Archived 15-minute walkthrough of *typesafe logo finder on jev-1.14.0: 361 ms logo lock, how Jev works, and reference-free plain-English search.">
+<meta name="twitter:title" content="Full Demo Jev Finder (2:01) — v1.2.1 on jev-1.16.0">
+<meta name="twitter:description" content="See a 149 ms logo match, spatial filtering and image search with plain English in Jev Finder v1.2.1 on jev-1.16.0 LTSafe.">
+<meta name="twitter:image" content="https://img.youtube.com/vi/unhH8TvCmc0/maxresdefault.jpg">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 :root{
@@ -46,7 +47,7 @@ body{
 }
 a{color:var(--cyan);text-decoration:none}
 a:hover{text-decoration:underline;color:var(--white)}
-a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--white);outline-offset:2px}
+a:focus-visible,iframe:focus-visible{outline:2px solid var(--white);outline-offset:2px}
 code{font-family:var(--mono);font-size:.9em;color:var(--cyan);font-weight:700}
 .nowrap{white-space:nowrap}
 
@@ -149,7 +150,7 @@ main{position:relative;z-index:1;padding:18px 22px 22px}
   font:800 11.5px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--lime);
 }
 .status-tag{
-  font:800 10.5px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;
+  font:800 10.5px/1.2 var(--mono);letter-spacing:.06em;
   color:#05060a;background:var(--cyan);border:1px solid var(--white);padding:3px 7px;white-space:nowrap;
 }
 
@@ -165,123 +166,19 @@ h1{
 }
 .lead strong{color:var(--white)}
 
-/* 60 FPS Video Theater */
+/* Full demo */
 .theater-frame{
-  background:#040509;
-  border:1px solid var(--white);
-  box-shadow:5px 5px 0 var(--pink);
-  overflow:hidden;
-}
-.theater-video{
-  display:block;
   width:100%;
   aspect-ratio:16 / 9;
-  height:auto;
-  background:#05060a;
+  background:#040509;
+  outline:1px solid var(--cyan);
+  box-shadow:5px 5px 0 var(--pink);
 }
-
-/* Audio & Sync Bar */
-.audio-sync-bar{
-  margin-top:12px;
-  padding:10px 12px;
-  background:#070a13;
-  border:1px solid var(--line);
-  border-left:4px solid var(--pink);
-  display:flex;
-  flex-wrap:wrap;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px 14px;
+.theater-frame iframe{display:block;width:100%;height:100%;border:0}
+.player-actions{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+  margin:14px 0 20px;color:var(--muted);font:700 12px/1.4 var(--mono);
 }
-.audio-copy{
-  min-width:0;
-  flex:1 1 280px;
-  font-size:12.5px;
-  line-height:1.45;
-  color:#dbe4f7;
-}
-.audio-copy strong{color:var(--white)}
-.audio-controls{
-  display:flex;
-  flex-wrap:wrap;
-  align-items:center;
-  gap:8px;
-}
-.yt-toggle-btn{
-  display:inline-flex;align-items:center;justify-content:center;gap:7px;
-  min-height:38px;padding:7px 13px;cursor:pointer;
-  font:800 11.5px/1.2 var(--mono);letter-spacing:.03em;
-  background:#101425;color:var(--cyan);border:1px solid var(--cyan);
-  box-shadow:3px 3px 0 #000;
-  transition:background .12s,color .12s,border-color .12s;
-}
-.yt-toggle-btn:hover{background:#18213d;color:var(--white)}
-.yt-toggle-btn[aria-pressed="true"]{
-  background:var(--pink);color:var(--white);border-color:var(--white);
-  box-shadow:3px 3px 0 var(--cyan);
-}
-.sfx-toggle-btn{
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  min-height:38px;padding:7px 11px;cursor:pointer;
-  font:700 11px/1.2 var(--mono);
-  background:#0d101b;color:var(--lime);border:1px solid rgba(204,255,0,.55);
-}
-.sfx-toggle-btn[aria-pressed="true"]{color:var(--muted);border-color:var(--line)}
-
-.yt-drawer{
-  margin-top:10px;
-  padding:10px 12px;
-  background:#060811;
-  border:1px solid var(--cyan);
-  display:none;
-  align-items:center;
-  flex-wrap:wrap;
-  gap:12px;
-}
-.yt-drawer.open{display:flex}
-.yt-embed-box{
-  width:240px;max-width:100%;aspect-ratio:16 / 9;
-  border:1px solid var(--white);background:#000;flex:0 0 auto;overflow:hidden;
-}
-.yt-embed-box iframe{width:100%;height:100%;border:0;display:block}
-.yt-meta{flex:1 1 220px;min-width:0;font-size:12px;line-height:1.45;color:#dbe4f7}
-.yt-meta strong{color:var(--cyan);font-family:var(--mono)}
-
-/* Chapter Jump Buttons */
-.chapter-hd{
-  margin:14px 0 8px;
-  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;
-  font:800 12px/1.2 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--cyan);
-}
-.chapter-hd .time-readout{color:var(--lime)}
-.chapter-grid{
-  display:grid;
-  grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:8px;
-}
-@media(min-width:861px){.chapter-grid .chap-btn:last-child:nth-child(3n+1){grid-column:1 / -1}}
-.chap-btn{
-  text-align:left;cursor:pointer;
-  padding:9px 11px;
-  background:#070a13;color:var(--text);
-  border:1px solid var(--line);border-left:3px solid var(--cyan);
-  box-shadow:3px 3px 0 #000;
-  font-family:var(--sans);
-  transition:border-color .12s,background .12s,transform .08s;
-}
-.chap-btn:hover{border-color:var(--cyan);background:#101528}
-.chap-btn:active{transform:translateY(1px)}
-.chap-btn.active{
-  border-color:var(--white);border-left-color:var(--lime);
-  background:#12182d;box-shadow:3px 3px 0 var(--pink);
-}
-.chap-top{
-  display:flex;align-items:center;justify-content:space-between;gap:6px;
-  font:800 11px/1.2 var(--mono);color:var(--lime);margin-bottom:3px;
-}
-.chap-btn.active .chap-top{color:var(--yellow)}
-.chap-title{font:700 13px/1.25 var(--sans);color:var(--white);display:block}
-.chap-sub{font-size:11.5px;line-height:1.35;color:var(--muted);display:block;margin-top:2px}
 
 .cta-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0 14px}
 .btn-cta{
@@ -341,19 +238,10 @@ h1{
 .build-copy{min-width:0;font-size:13.5px;line-height:1.45;color:#dbe4f7}
 .build-copy strong{color:var(--white);display:block;margin-bottom:2px}
 
-.archive-details{margin-top:16px;background:#060811;border:1px solid var(--line)}
-.archive-details summary{
-  cursor:pointer;padding:10px 12px;
-  font:700 12px/1.35 var(--mono);color:var(--muted);
-  list-style-position:inside;
-}
-.archive-details summary:hover{color:var(--white);background:#0c1020}
-.archive-details[open] summary{border-bottom:1px solid var(--line);color:var(--yellow)}
-.archive-body{padding:12px;display:grid;gap:10px}
-.archive-note{margin:0;font-size:12.5px;line-height:1.45;color:var(--muted)}
-.archive-video{
-  display:block;width:100%;max-width:400px;height:auto;
-  border:1px solid var(--white);background:#040509;box-shadow:4px 4px 0 var(--pink);
+.install-command{
+  display:block;padding:9px 11px;margin:4px 0 12px;
+  background:#070a13;border:1px solid var(--line);border-left:3px solid var(--lime);
+  font-size:13px;line-height:1.5;overflow-wrap:anywhere;user-select:all;
 }
 
 /* PhD Math & Receipts Footer */
@@ -382,9 +270,6 @@ h1{
 }
 .receipt-link:hover{border-color:var(--cyan);background:#10172b;color:var(--white);text-decoration:none}
 
-@media(max-width:860px){
-  .chapter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-}
 @media(max-width:720px){
   .topbar{padding:8px 12px}
   .shell-outer,.receipts-footer{padding:0 10px}
@@ -392,11 +277,9 @@ h1{
   main{padding:14px 12px 16px}
   .win-title .dim{display:none}
   .suite-pill{padding:5px 8px;font-size:11px}
-  .chapter-grid{grid-template-columns:1fr}
   .build-item{grid-template-columns:1fr;gap:6px}
   .build-num{justify-self:start}
-  .btn-cta,.btn-sec,.btn-ghost,.yt-toggle-btn,.sfx-toggle-btn{width:100%}
-  .audio-controls{width:100%}
+  .btn-cta,.btn-sec,.btn-ghost{width:100%}
 }
 </style>
 </head>
@@ -418,105 +301,68 @@ h1{
   <div class="os-cascade">
     <div class="os-window">
       <div class="win-titlebar">
-        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> launch.py --web <span class="dim">// walkthrough (15:16)</span></span>
+        <span class="win-title"><span class="win-dot" aria-hidden="true"></span> Full Demo Jev Finder <span class="dim">// v1.2.1 · jev-1.16.0 LTSafe · 2:01</span></span>
         <span class="win-ctls" aria-hidden="true"><span>_</span><span>□</span><span class="x">×</span></span>
       </div>
 
       <main>
         <div class="status-strip">
-          <span class="status-badge">● ARCHIVED WALKTHROUGH · 15:16</span>
-          <span class="status-tag">jev-1.14.0 · 7 CHAPTERS</span>
+          <span class="status-badge">● FULL DEMO · 2:01</span>
+          <span class="status-tag">v1.2.1 · jev-1.16.0</span>
         </div>
 
-        <h1>HOW IT WORKS</h1>
+        <h1>Full Demo Jev Finder</h1>
         <p class="lead">
-          This recording shows <code>jev-1.14.0</code> finding a <code>21×30</code> pink cube among 1,486 lookalikes in <strong>361 ms</strong> (<code>$0.00004</code>). The second demo uses plain English to search without a reference image.
+          Logo Match took <strong>149 ms</strong> and <strong>one call</strong> to <code>jev-1.16.0</code> LTSafe. That run cost <code>$0.00002</code> at the 50%-off promo rate through Dec 31, 2026.
         </p>
 
         <div class="theater-frame">
-          <video
-            id="showcase-video"
-            class="theater-video"
-            controls
-            loop
-            playsinline
-            preload="metadata"
-            poster="./media/walkthrough-v4-poster.jpg"
-            src="./media/app-walkthrough-v4.mp4"
-            aria-label="Walkthrough of *typesafe logo finder on Jev 1.14.0"
-          ></video>
+          <iframe
+            src="https://www.youtube.com/embed/unhH8TvCmc0?rel=0"
+            title="Full Demo Jev Finder (v1.2.1 on jev-1.16.0)"
+            frameborder="0"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            referrerpolicy="strict-origin-when-cross-origin"
+            allowfullscreen
+          ></iframe>
+        </div>
+        <div class="player-actions">
+          <span>Live demo · v1.2.1 · Includes UI sound effects</span>
+          <a class="btn-sec" href="https://www.youtube.com/watch?v=unhH8TvCmc0" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a>
         </div>
 
-        <div class="audio-sync-bar">
-          <div class="audio-copy">
-            <strong>Audio:</strong>
-            Narration and app UI sounds are embedded in the video. <code>RiveR - Solo</code> plays separately in the player below (<code>[M]</code> to mute).
-          </div>
-          <div class="audio-controls">
-            <button id="yt-toggle" class="yt-toggle-btn" type="button" aria-pressed="true">
-              ♪ RiveR - Solo: ON [M]
-            </button>
-            <button id="sfx-mute-toggle" class="sfx-toggle-btn" type="button" aria-pressed="false">
-              Voice + SFX: ON
-            </button>
-          </div>
-        </div>
+        <h2 class="section-hd">Inside the demo</h2>
+        <ul class="build-list">
+          <li class="build-item b-lime">
+            <span class="build-num">01</span>
+            <div class="build-copy">
+              <strong>Filter by location</strong>
+              <code>--where "on the right"</code> locks onto the logo. Switch to <code>--where "on the left"</code> and Jev returns <code>0</code> hits because the logo is outside the search area.
+            </div>
+          </li>
+          <li class="build-item">
+            <span class="build-num">02</span>
+            <div class="build-copy">
+              <strong>Find One or Find All</strong>
+              Search in plain English, by photo or both. Use <b>Target Image</b> for one reference or <b>Target Image/s</b> for several. In Find All, set <b>Max Matches</b> to 1–200. The Wave-3 rubric adapts its checks to the type of object you’re looking for.
+            </div>
+          </li>
+          <li class="build-item b-pink">
+            <span class="build-num">03</span>
+            <div class="build-copy">
+              <strong>Inspect a match or a near miss</strong>
+              Click a shortcut pill on the Hi-DPI canvas (up to 4K, 3840×2160). Whip zoom snaps to the match and stays there. Press <code>[V]</code>, then hover over or click a vetoed result or runner-up to inspect it in the loupe. Use <code>[_] [□] [×]</code> to minimize, maximize or close it.
+            </div>
+          </li>
+          <li class="build-item b-yellow">
+            <span class="build-num">04</span>
+            <div class="build-copy">
+              <strong>Time a search and replay it</strong>
+              The live speed pill shows elapsed time. Your local library keeps images and targets between sessions, and the app saves each run for replay.
+            </div>
+          </li>
+        </ul>
 
-        <div id="yt-drawer" class="yt-drawer open" aria-live="polite">
-          <div id="yt-embed-box" class="yt-embed-box"></div>
-          <div class="yt-meta">
-            <strong>OFFICIAL STREAM · RiveR - Solo (YouTube ID: 72QAAOaYW2M)</strong><br>
-            <span id="yt-status-txt">Plays at low volume behind the walkthrough and loops ([M] to mute).</span>
-          </div>
-        </div>
-
-        <div class="chapter-hd">
-          <span>Chapters</span>
-          <span id="time-readout" class="time-readout">00:00.0 / 15:16.8</span>
-        </div>
-        <div id="chapter-grid" class="chapter-grid" role="group" aria-label="Walkthrough video chapters">
-          <button class="chap-btn active" type="button" data-seek="0.00">
-            <span class="chap-top"><span>01</span><span>00:00.0</span></span>
-            <span class="chap-title">The Logo Challenge</span>
-            <span class="chap-sub">1,486 pink lookalikes, opening the app, and a 361 ms lock</span>
-          </button>
-          <button class="chap-btn" type="button" data-seek="118.60">
-            <span class="chap-top"><span>02</span><span>01:58.6</span></span>
-            <span class="chap-title">What Is Jev?</span>
-            <span class="chap-sub">APIs and tokens from zero, chat models vs System One, 4 primitives, and shared state</span>
-          </button>
-          <button class="chap-btn" type="button" data-seek="275.75">
-            <span class="chap-top"><span>03</span><span>04:35.8</span></span>
-            <span class="chap-title">Inside Logo Mode</span>
-            <span class="chap-sub">Macro zoom, 12-crop ranking, erase check (85% → 4%), decoy veto, and 47/48 blind exam</span>
-          </button>
-          <button class="chap-btn" type="button" data-seek="472.48">
-            <span class="chap-top"><span>04</span><span>07:52.5</span></span>
-            <span class="chap-title">Search Without a Logo</span>
-            <span class="chap-sub">Drop any image into [L] LIVE, add TYPESAFE_API_KEY, and search in plain English</span>
-          </button>
-          <button class="chap-btn" type="button" data-seek="575.15">
-            <span class="chap-top"><span>05</span><span>09:35.1</span></span>
-            <span class="chap-title">How Multi-Target Search Works</span>
-            <span class="chap-sub">HD tile sweeps, gray-mask repeat discovery (IOR), and 4-check candidate verification</span>
-          </button>
-          <button class="chap-btn" type="button" data-seek="742.40">
-            <span class="chap-top"><span>06</span><span>12:22.4</span></span>
-            <span class="chap-title">Browsing Results</span>
-            <span class="chap-sub">[G] match grid, category counts, [I] tight crops vs context, and arrow-key jump</span>
-          </button>
-          <button class="chap-btn" type="button" data-seek="803.55">
-            <span class="chap-top"><span>07</span><span>13:23.5</span></span>
-            <span class="chap-title">Limits &amp; What to Build Next</span>
-            <span class="chap-sub">4K Waldo, unseen zero-shot recall (robots/dinosaurs), inspection use cases, and installation of the recorded version</span>
-          </button>
-        </div>
-
-        <h2 class="section-hd">What’s new in v1.2.1</h2>
-        <p class="lead"><code>jev-1.16.0</code> (LTSafe) · Launch rate of <code>$0.021 / 1M</code> input tokens through Dec 31, 2026 UTC.</p>
-        <p class="lead">The Hi-DPI canvas renders at full resolution with a backing buffer up to 4K (3840×2160). Click the shortcut pills on the canvas or use the keyboard. Whip zoom snaps to the match and stays there without rebounding.</p>
-        <p class="lead">Press <code>[V]</code>, then hover over or click a VETO result or logo runner-up to inspect it. The loupe crossfades between crops without flashing. Use <code>[_] [□] [×]</code> to minimize, maximize or close it.</p>
-        <p class="lead">Set <strong>Max Matches</strong> (1–200) and watch the live speed pill as the search runs. The Wave-3 rubric now scores general objects without applying clothing criteria.</p>
         <div class="cta-row">
           <a class="btn-cta" href="./">Try the Interactive Demo →</a>
           <a class="btn-sec" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.1" target="_blank" rel="noopener noreferrer">Download v1.2.1 ↗</a>
@@ -524,50 +370,17 @@ h1{
         </div>
 
         <div class="glitch-rail" aria-hidden="true">
-          <span class="rail-badge"><span class="rail-check"></span> UNDER THE HOOD <span class="rail-check"></span></span>
+          <span class="rail-badge"><span class="rail-check"></span> QUICK START <span class="rail-check"></span></span>
         </div>
 
-        <h2 class="section-hd">Inside the recording · jev-1.14.0</h2>
-        <ul class="build-list">
-          <li class="build-item b-lime">
-            <span class="build-num">01</span>
-            <div class="build-copy">
-              <strong>4-Primitive Verification (<code>9/9</code>, zero false alarms on Toys in <code>19.88s</code>)</strong>
-              Runs causal erase (<code>noul</code>), order-balanced exact-vs-decoy <code>choice</code>, 0–3 <code>score</code>, and tight <code>box</code> localization together so lookalikes get dropped instead of guessed.
-            </div>
-          </li>
-          <li class="build-item">
-            <span class="build-num">02</span>
-            <div class="build-copy">
-              <strong>Comma-Separated <code>--find --all</code> Search</strong>
-              Skip the reference PNG and pass plain-English queries separated by commas; returns counts per category and exits cleanly (<code>exit 2</code>) when nothing matches.
-            </div>
-          </li>
-          <li class="build-item b-pink">
-            <span class="build-num">03</span>
-            <div class="build-copy">
-              <strong>Interactive Match Grid &amp; Zoom (<code>launch.py --web</code>)</strong>
-              Press <code>[G]</code> to browse matches by category, flip <code>[I]</code> between tight crops and surrounding context, click any hit to zoom in, and step across matches with <code>[←]</code> / <code>[→]</code>.
-            </div>
-          </li>
-          <li class="build-item b-yellow">
-            <span class="build-num">04</span>
-            <div class="build-copy">
-              <strong>Native Rust <code>jev_fast</code> Accelerator (Python fallback)</strong>
-              Zero-dependency Rust kernels speed up 4K ink extraction <code>77×</code>, NMS <code>23.9×</code>, Bayer halftone <code>18.6×</code>, and Sixel encoding <code>5.6×</code>, falling back to Python automatically when uncompiled.
-            </div>
-          </li>
-        </ul>
-
-        <details class="archive-details">
-          <summary>Older Day-1 Clip (archived)</summary>
-          <div class="archive-body">
-            <p class="archive-note">
-              Earlier prototype clip kept for reference (before multi-category <code>--find --all</code>, the match grid, and Rust <code>jev_fast</code>). Loaded only if you press play.
-            </p>
-            <video class="archive-video" controls preload="none" playsinline src="./walkthrough.mp4" aria-label="Deprecated Day 1 archive clip for historical reference only"></video>
-          </div>
-        </details>
+        <h2 class="section-hd">Install and run in one step</h2>
+        <p class="lead">Choose one command. For live searches, save your <code>TYPESAFE_API_KEY</code> in the Search panel.</p>
+        <strong>Windows · PowerShell</strong>
+        <code class="install-command">irm https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.ps1 | iex</code>
+        <strong>macOS / Linux</strong>
+        <code class="install-command">curl -fsSL https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.sh | bash</code>
+        <strong>uvx</strong>
+        <code class="install-command">uvx --from git+https://github.com/josh-p-dev/jev_logo_finder typesafe-logo-finder</code>
       </main>
     </div>
   </div>
@@ -598,232 +411,5 @@ h1{
   </div>
 </footer>
 
-<script>
-(() => {
-  const YT_ID = "72QAAOaYW2M";
-  const video = document.getElementById("showcase-video");
-  const chapBtns = Array.from(document.querySelectorAll(".chap-btn[data-seek]"));
-  const timeReadout = document.getElementById("time-readout");
-  const ytToggle = document.getElementById("yt-toggle");
-  const sfxMuteBtn = document.getElementById("sfx-mute-toggle");
-  const ytDrawer = document.getElementById("yt-drawer");
-  const ytEmbedBox = document.getElementById("yt-embed-box");
-
-  let ytEnabled = true;
-  let musicMuted = false;
-  let ytReady = false;
-  let ytFrame = null;
-  let userPaused = false;
-  let pendingSeek = null;
-  let blobSrcPromise = null;
-
-  function ensureSeekableBlob(targetSec) {
-    if (blobSrcPromise) {
-      blobSrcPromise.then(() => {
-        video.currentTime = targetSec;
-        const p = video.play();
-        if (p && typeof p.catch === "function") p.catch(() => {});
-      });
-      return;
-    }
-    const srcUrl = video.currentSrc || video.getAttribute("src") || "./media/app-walkthrough-v4.mp4";
-    blobSrcPromise = fetch(srcUrl)
-      .then((r) => r.blob())
-      .then((blob) => {
-        const objUrl = URL.createObjectURL(blob);
-        pendingSeek = targetSec;
-        video.src = objUrl;
-        video.load();
-      })
-      .catch(() => {});
-  }
-
-  function fmtTime(sec) {
-    const s = Math.max(0, Number(sec) || 0);
-    const mm = String(Math.floor(s / 60)).padStart(2, "0");
-    const ss = (s % 60).toFixed(1).padStart(4, "0");
-    return `${mm}:${ss}`;
-  }
-
-  function postYT(func, args = []) {
-    if (!ytFrame || !ytFrame.contentWindow) return;
-    try {
-      ytFrame.contentWindow.postMessage(JSON.stringify({ event: "command", func, args }), "*");
-    } catch (_) {}
-  }
-
-  function startMusicIfActive() {
-    if (musicMuted || !ytEnabled) return;
-    mountYouTube(0);
-    postYT("setLoop", [true]);
-    postYT("setVolume", [22]);
-    postYT("unMute");
-    postYT("playVideo");
-  }
-
-  window.addEventListener("message", (ev) => {
-    if (!ytFrame || ev.source !== ytFrame.contentWindow) return;
-    try {
-      const msg = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
-      if (!msg) return;
-      if (msg.event === "onReady" || msg.event === "initialDelivery" || msg.event === "infoDelivery") {
-        if (!ytReady) {
-          ytReady = true;
-          postYT("setLoop", [true]);
-          postYT("setVolume", [22]);
-          if (!video.paused && !musicMuted && ytEnabled) {
-            postYT("unMute");
-            postYT("playVideo");
-          }
-        }
-      }
-      const ytEnded =
-        (msg.event === "onStateChange" && msg.info === 0) ||
-        (msg.event === "infoDelivery" && msg.info && msg.info.playerState === 0);
-      if (ytEnded && !musicMuted && ytEnabled && !userPaused) {
-        postYT("setLoop", [true]);
-        postYT("seekTo", [0, true]);
-        postYT("playVideo");
-      }
-    } catch (_) {}
-  });
-
-  function mountYouTube(seekSec) {
-    if (ytFrame) return;
-    const f = document.createElement("iframe");
-    f.id = "yt-iframe";
-    f.title = "RiveR - Solo (Official YouTube Stream)";
-    f.allow = "autoplay; encrypted-media";
-    const start = Math.floor(Math.max(0, seekSec || 0));
-    const auto = !video.paused && !musicMuted && ytEnabled ? 1 : 0;
-    f.src = `https://www.youtube.com/embed/${YT_ID}?enablejsapi=1&playsinline=1&controls=1&rel=0&loop=1&playlist=${YT_ID}&autoplay=${auto}&start=${start}`;
-    f.addEventListener("load", () => {
-      try {
-        f.contentWindow.postMessage(JSON.stringify({ event: "listening", id: 1 }), "*");
-        postYT("setLoop", [true]);
-        postYT("setVolume", [22]);
-        if (!video.paused && !musicMuted && ytEnabled) {
-          postYT("unMute");
-          postYT("playVideo");
-        }
-      } catch (_) {}
-    });
-    ytEmbedBox.appendChild(f);
-    ytFrame = f;
-  }
-
-  function syncChapterHighlight(t) {
-    let activeBtn = chapBtns[0] || null;
-    for (const btn of chapBtns) {
-      const s = parseFloat(btn.dataset.seek || "0");
-      if (t + 0.15 >= s) activeBtn = btn;
-    }
-    for (const btn of chapBtns) {
-      btn.classList.toggle("active", btn === activeBtn);
-    }
-  }
-
-  function updateReadout() {
-    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 916.758;
-    timeReadout.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(dur)}`;
-    if (!video.seeking) syncChapterHighlight(video.currentTime || 0);
-  }
-
-  function seekTo(target) {
-    const t = Math.max(0, Number(target) || 0);
-    const canSeek = video.seekable && video.seekable.length > 0 && video.seekable.end(0) > 0.1;
-    if (video.readyState >= 1 && canSeek) {
-      video.currentTime = t;
-      pendingSeek = null;
-    } else if (video.readyState >= 1 && !canSeek && t > 0.05) {
-      pendingSeek = t;
-      ensureSeekableBlob(t);
-    } else {
-      pendingSeek = t;
-    }
-    syncChapterHighlight(t);
-    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 916.758;
-    timeReadout.textContent = `${fmtTime(t)} / ${fmtTime(dur)}`;
-    startMusicIfActive();
-  }
-
-  function toggleMusic() {
-    musicMuted = !musicMuted;
-    ytEnabled = !musicMuted;
-    ytToggle.setAttribute("aria-pressed", String(ytEnabled));
-    ytToggle.textContent = ytEnabled
-      ? "♪ RiveR - Solo: ON [M]"
-      : "♪ RiveR - Solo: MUTED [M]";
-    if (ytEnabled) {
-      ytDrawer.classList.add("open");
-      mountYouTube(0);
-      postYT("setLoop", [true]);
-      postYT("setVolume", [22]);
-      postYT("unMute");
-      if (!video.paused) postYT("playVideo");
-    } else {
-      postYT("mute");
-      postYT("pauseVideo");
-    }
-  }
-
-  for (const btn of chapBtns) {
-    btn.addEventListener("click", () => {
-      userPaused = false;
-      const target = Math.max(0, parseFloat(btn.dataset.seek || "0"));
-      seekTo(target);
-      const p = video.play();
-      if (p && typeof p.catch === "function") p.catch(() => {});
-      startMusicIfActive();
-    });
-  }
-
-  video.loop = true;
-  video.addEventListener("loadedmetadata", () => {
-    if (pendingSeek !== null) {
-      video.currentTime = pendingSeek;
-      pendingSeek = null;
-      const p = video.play();
-      if (p && typeof p.catch === "function") p.catch(() => {});
-    }
-    updateReadout();
-  });
-  video.addEventListener("timeupdate", updateReadout);
-  video.addEventListener("play", () => {
-    userPaused = false;
-    startMusicIfActive();
-  });
-  video.addEventListener("pause", () => {
-    if (!video.ended) {
-      userPaused = true;
-      postYT("pauseVideo");
-    }
-  });
-  video.addEventListener("seeked", () => {
-    updateReadout();
-  });
-
-  ytToggle.addEventListener("click", toggleMusic);
-
-  window.addEventListener("keydown", (ev) => {
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (ev.key === "m" || ev.key === "M") {
-      ev.preventDefault();
-      toggleMusic();
-    }
-  });
-
-  sfxMuteBtn.addEventListener("click", () => {
-    video.muted = !video.muted;
-    sfxMuteBtn.setAttribute("aria-pressed", String(video.muted));
-    sfxMuteBtn.textContent = video.muted ? "Voice + SFX: MUTED" : "Voice + SFX: ON";
-  });
-
-  mountYouTube(0);
-  updateReadout();
-})();
-</script>
 </body>
 </html>
