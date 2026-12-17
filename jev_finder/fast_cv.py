@@ -954,22 +954,21 @@ def shortlist(
         )
         if ink2x is None or mask2x is None:
             raise RuntimeError("Half-resolution foreground view missing")
-        # Overlap L3-cached 2x integral image construction with 2x CV_16U BBDT CCL.
+        # Build the half-resolution integral image while labeling components.
         sdepth = cv.CV_32S if (ink2x.size * 255) < 2_000_000_000 else cv.CV_64F
         fut_integral = pool.submit(cv.integral, ink2x, sdepth=sdepth)
 
+        # Dense masks can overflow 16-bit labels before OpenCV returns a count.
         if hasattr(cv, "connectedComponentsWithStatsWithAlgorithm") and hasattr(
             cv, "CCL_BBDT"
         ):
             n_cc, _, stats, _ = cv.connectedComponentsWithStatsWithAlgorithm(
-                mask2x, 8, cv.CV_16U, cv.CCL_BBDT
+                mask2x, 8, cv.CV_32S, cv.CCL_BBDT
             )
-            if n_cc >= 65535:
-                n_cc, _, stats, _ = cv.connectedComponentsWithStats(
-                    mask2x, 8, cv.CV_32S
-                )
         else:
-            n_cc, _, stats, _ = cv.connectedComponentsWithStats(mask2x, 8, cv.CV_32S)
+            n_cc, _, stats, _ = cv.connectedComponentsWithStats(
+                mask2x, connectivity=8, ltype=cv.CV_32S
+            )
 
         if n_cc <= 1:
             boxes2x = np.empty((0, 4), dtype=np.int32)
