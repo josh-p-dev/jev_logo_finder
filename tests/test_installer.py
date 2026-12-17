@@ -176,7 +176,7 @@ def _make_synthetic_git_repo(root: Path, *, include_launcher: bool = True) -> No
     _write_bytes(root, "pyproject.toml", PYPROJECT_PATH.read_bytes())
     _write_bytes(root, "requirements.txt", REQUIREMENTS_PATH.read_bytes())
     _write_bytes(root, "finder.py", b"def main():\n    return 0\n")
-    _write_bytes(root, "jev_finder/__init__.py", b'__version__ = "1.2.2"\n')
+    _write_bytes(root, "jev_finder/__init__.py", b'__version__ = "1.2.3"\n')
     _write_bytes(root, "jev_finder/finder.py", b"def main():\n    return 0\n")
     _write_bytes(root, "assets/logo.png", b"\x89PNG\r\n\x1a\n")
     _write_bytes(
@@ -480,19 +480,19 @@ class InstallerTests(unittest.TestCase):
 
             report_a = bundler.build_release_bundle(
                 repo,
-                version="1.2.2",
+                version="1.2.3",
                 out_dir=out_dir / "run1",
                 require_launcher=True,
             )
             report_b = bundler.build_release_bundle(
                 repo,
-                version="1.2.2",
+                version="1.2.3",
                 out_dir=out_dir / "run2",
                 require_launcher=True,
             )
 
             self.assertTrue(report_a.archive_path.is_file())
-            self.assertEqual(report_a.archive_path.name, "typesafe-logo-finder-v1.2.2.zip")
+            self.assertEqual(report_a.archive_path.name, "typesafe-logo-finder-v1.2.3.zip")
             self.assertEqual(
                 report_a.sha256,
                 report_b.sha256,
