@@ -54,6 +54,7 @@ from jev_finder.tui.engine import (
     PURE_JSON,
     RANK_JSON,
     run_live_search,
+    save_live_run_artifacts,
 )
 from jev_finder.tui.library_store import LibraryStore
 
@@ -416,6 +417,7 @@ _HTML_PAGE = f"""<!doctype html>
         <div id="logo-grid" class="logo-grid"></div>
         <button id="btn-add-logo" type="button" class="mini-btn" onclick="document.getElementById('in-logo').click()">+ Add Target Logo</button>
         <div id="logo-field-hint" class="panel-hint" style="display:none;"></div>
+        <div id="logo-prep" class="panel-hint" hidden></div>
         <input id="in-logo" class="file-hidden" type="file" accept="image/*" />
       </div>
 
@@ -2551,7 +2553,8 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.active = true;
     hunt.running = true;
     hunt.done = false;
-    hunt.startedAt = performance.now();
+    hunt.startedAt = opts.startedAt ?? performance.now();
+    hunt.resultMs = null;
     hunt.finishedElapsedMs = 0;
     hunt.doneAt = 0;
     hunt.ribbonDismissed = false;
@@ -2860,8 +2863,14 @@ _HTML_PAGE = f"""<!doctype html>
       sfx.eraseZap();
       if (acc) sfx.lockChime(0.075);
       else sfx.vetoGlitch(0.075);
-    }} else if (kind === "complete") {{
+    }} else if (kind === "complete" && hunt.resultMs != null) {{
+      // The verified logo result is already interactive. Do not reset the
+      // camera, replay its sound, or include export time in its latency.
+      hunt.savedDir = ev.saved_dir || "";
+      if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
+    }} else if (kind === "result" || kind === "complete") {{
       finishHunt(nowS);
+      if (kind === "result") hunt.resultMs = hunt.finishedElapsedMs;
       const manualHit = whip.locked && hunt.selectedVetoIdx < 0 ? hunt.matches[hunt.selectedMatchIdx] : null;
       hunt.isOffline = Boolean(ev.offline ?? hunt.isOffline);
       if (ev.proposals !== undefined) hunt.proposals = Number(ev.proposals || 0);
@@ -2980,7 +2989,7 @@ _HTML_PAGE = f"""<!doctype html>
           const topPct = Math.round(Number(hunt.matches[0].score ?? 0) * 100);
           const ruVal = hunt.matches[0].runner_up;
           const vsStr = ruVal != null ? ` (${{topPct}}% vs ${{Math.round(ruVal * 100)}}% runner-up)` : ` (${{topPct}}%)`;
-          hunt.stageHead = `JEV LOGO MATCH · LOCKED IN ${{Math.round(hunt.searchMs || 0)}} ms`;
+          hunt.stageHead = `JEV LOGO MATCH · SOLVER ${{Math.round(hunt.searchMs || 0)}} ms`;
           hunt.storyLine = `Jev verified exact box [${{hunt.matches[0].box_xywh.join(", ")}}]${{vsStr}} in ${{hunt.requests}} call — press [G] for Match Grid or [S] for Search.`;
         }} else {{
           hunt.stageHead = hunt.isDemo
@@ -3008,14 +3017,15 @@ _HTML_PAGE = f"""<!doctype html>
         else sfx.vetoGlitch(0);
       }}
       updateDockButtons();
-      if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
+      if (kind === "complete" && activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
     }} else if (kind === "error") {{
+      if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
+      if (hunt.resultMs != null) return;
       finishHunt(nowS);
       hunt.status = "error";
       hunt.error = ev.error || "Live hunt failed.";
       hunt.stageHead = "HUNT ERROR";
       hunt.storyLine = hunt.error;
-      if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
     }}
   }}
 
@@ -4895,6 +4905,38 @@ _HTML_PAGE = f"""<!doctype html>
     }}).join("");
   }}
 
+  let prepSelection = "";
+  let prepTimer = null;
+  function prepareLogoPreview() {{
+    const board = libraryState.boards.find(b => b.id === libraryState.selected_board_id);
+    const logo = libraryState.selected_logo_id;
+    const hint = document.getElementById("logo-prep");
+    // Only speculate for large saved boards in Logo Match. A click is
+    // always available, including while the local window scan is running.
+    const selection = huntMode === "logo" && logo && board && board.width * board.height >= 8000000
+      ? JSON.stringify({{board_id: board.id, logo_id: logo}}) : "";
+    if (selection === prepSelection) return;
+    prepSelection = selection;
+    clearTimeout(prepTimer);
+    hint.hidden = !selection;
+    if (!selection) return;
+    hint.textContent = "Preparing local scan…";
+    prepTimer = setTimeout(async () => {{
+      const start = performance.now();
+      try {{
+        const res = await fetch("/api/search/prepare", {{
+          method: "POST", headers: {{"Content-Type": "application/json"}}, body: selection,
+        }});
+        const ready = res.ok && (await res.json()).ready;
+        if (selection !== prepSelection) return;
+        hint.hidden = !ready;
+        if (ready) hint.textContent = `Local scan ready · ${{Math.round(performance.now() - start)}} ms preparation`;
+      }} catch (_) {{
+        if (selection === prepSelection) hint.hidden = true;
+      }}
+    }}, 150);
+  }}
+
   function applyLibrarySnapshot(snap) {{
     if (!snap || typeof snap !== "object") return;
     libraryState = {{
@@ -4913,6 +4955,7 @@ _HTML_PAGE = f"""<!doctype html>
     renderSavedKeyUi();
     renderRunsList();
     syncWorkspacePreview();
+    prepareLogoPreview();
   }}
 
   async function loadLibrary() {{
@@ -4970,6 +5013,7 @@ _HTML_PAGE = f"""<!doctype html>
     }}
     renderLogoGrid();
     refreshActionButtons();
+    prepareLogoPreview();
   }};
 
   window.selectBoardById = async (id) => {{
@@ -5272,7 +5316,7 @@ _HTML_PAGE = f"""<!doctype html>
     }});
   }}
 
-  async function launchStreamHunt(payload) {{
+  async function launchStreamHunt(payload, startedAt) {{
     if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
     stopReplayTimer();
     activeReplayId = "";
@@ -5318,6 +5362,7 @@ _HTML_PAGE = f"""<!doctype html>
         ? (payload.ref_ids.length === 1 ? "Visual target search" : `Visual target search (${{payload.ref_ids.length}} images)`)
         : "Logo Match";
       resetHuntState({{
+        startedAt,
         isDemo: Boolean(payload.demo),
         isOffline: Boolean(payload.offline),
         isReplay: false,
@@ -5335,22 +5380,31 @@ _HTML_PAGE = f"""<!doctype html>
         try {{
           const ev = JSON.parse(msg.data);
           handleHuntEvent(ev);
-          if (ev.type === "complete") {{
+          if (ev.type === "result" || ev.type === "complete") {{
             const cnt = Number(ev.match_count || 0);
             const ms = Math.round(Number(ev.search_ms || 0));
-            const label = ev.offline
-              ? `Offline match finished in ${{ms}} ms (${{cnt}} hit). Saved to Replays — press [G] for Match Grid.`
-              : `Done in ${{ms}} ms — ${{cnt}} match${{cnt === 1 ? "" : "es"}}. Auto-saved to Replays.`;
-            setStatus(cnt === 0 ? `Done in ${{ms}} ms. ${{hunt.storyLine}}` : label, false);
+            if (hunt.resultMs != null) {{
+              const save = ev.type === "result" ? "Saving replay…" : (ev.saved_run_id ? "Replay saved." : "Replay not saved.");
+              const verdict = cnt > 0 ? "Match found" : hunt.storyLine;
+              const scan = ev.window_cache_hit ? " Reused local scan." : "";
+              setStatus(`${{verdict}} · Click to result ${{Math.round(hunt.resultMs)}} ms · Solver ${{ms}} ms.${{scan}} ${{save}}`, false);
+            }} else {{
+              const label = ev.offline
+                ? `Offline match finished in ${{ms}} ms (${{cnt}} hit). Saved to Replays — press [G] for Match Grid.`
+                : `Done in ${{ms}} ms — ${{cnt}} match${{cnt === 1 ? "" : "es"}}. Auto-saved to Replays.`;
+              setStatus(cnt === 0 ? `Done in ${{ms}} ms. ${{hunt.storyLine}}` : label, false);
+            }}
+            if (ev.type === "result") return;
             if (ev.saved_run_id) activeReplayId = ev.saved_run_id;
             loadLibrary();
             updateDockButtons();
           }} else if (ev.type === "error") {{
-            setStatus(ev.error || "Search error.", true);
+            setStatus(hunt.resultMs != null ? "Result received. Could not save replay." : (ev.error || "Search error."), true);
           }}
         }} catch (_) {{}}
       }};
       es.onerror = () => {{
+        if (hunt.resultMs != null) setStatus("Result received. Replay save unconfirmed.", true);
         if (hunt.running) {{
           finishHunt(performance.now() / 1000);
           if (hunt.matches.length === 0) {{
@@ -5397,6 +5451,7 @@ _HTML_PAGE = f"""<!doctype html>
   }};
 
   window.runLiveSearch = async () => {{
+    const startedAt = performance.now();
     if (!audioUnlocked && !isMuted) window.unlockAudio();
     const selBoard = (libraryState.boards || []).find(b => b.id === libraryState.selected_board_id);
     const selLogo = (libraryState.logos || []).find(lg => lg.id === libraryState.selected_logo_id);
@@ -5436,7 +5491,7 @@ _HTML_PAGE = f"""<!doctype html>
         where: huntMode === "logo" ? promptVal : "",
         api_key: typedKey,
         save_key: Boolean(typedKey),
-      }});
+      }}, effectiveMode === "logo" ? startedAt : undefined);
     }} catch (err) {{
       setStatus("Error: " + err.message, true);
     }}
@@ -5516,6 +5571,8 @@ _HTML_PAGE = f"""<!doctype html>
     vetoRects: hunt.vetoTargets.map(r => ({{ ...r }})),
     ribbonVisible: currentScene === "hunt" && hunt.viewMode === "inspect" && ribbonAlpha(performance.now() / 1000) > 0,
     speedText: speedText(),
+    clickToResultMs: hunt.resultMs,
+    searchMs: hunt.searchMs,
     loupeHoldMs: LOUPE_HOLD_MS,
     loupeCrossfadeActive: performance.now() / 1000 < cropFadeStart + cropFadeDuration,
     sortMode: hunt.sortMode,
@@ -6022,6 +6079,13 @@ class WebPreviewServer:
             toys_board_path=TOYS_BOARD_PATH,
         )
         self._lock = threading.Lock()
+        from jev_finder.finder import AutoProposalCache
+
+        self._proposal_cache = AutoProposalCache()
+        self._preview_lock = threading.Lock()
+        self._decode_lock = threading.Lock()
+        # A running hunt keeps its own reference if the user selects a new board.
+        self._decoded_board: tuple[bytes, np.ndarray] | None = None
         self._state: dict[str, object] = {}
         self._latest_jpeg: bytes = b""
         self._live_board_bytes: bytes = b""
@@ -6031,6 +6095,31 @@ class WebPreviewServer:
         self._jobs: dict[str, _HuntJob] = {}
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+
+    def _decode_board(self, raw: bytes) -> np.ndarray:
+        """Validate and reuse only byte-identical boards, including EXIF and alpha."""
+        with self._decode_lock:
+            if self._decoded_board is not None and self._decoded_board[0] == raw:
+                return self._decoded_board[1]
+            board = _decode_image_bgr(raw)
+            board.setflags(write=False)
+            self._decoded_board = (raw, board)
+            return board
+
+    def _prepare_logo_preview(self, board_id: str, logo_id: str) -> bool:
+        """Preview work is local only. A missing or changed input is handled at search time."""
+        # Rapid changes of selection must not queue large decoded boards.
+        if not self._preview_lock.acquire(blocking=False):
+            return False
+        try:
+            board = self._store.resolve_board_bytes(board_id)
+            logo = self._store.resolve_logo_bytes(logo_id)
+            if not board or not logo:
+                return False
+            self._proposal_cache.prepare(self._decode_board(board[0]), _decode_image_bgr(logo[0]))
+            return True
+        finally:
+            self._preview_lock.release()
 
     def _emit_and_record_complete(
         self,
@@ -6052,7 +6141,9 @@ class WebPreviewServer:
         if not ev_to_emit.get("demo") and board_bytes:
             try:
                 with job.cond:
-                    recorded_events = list(job.events)
+                    # The early result is a live-only notification. Replay it
+                    # just once, with the authoritative saved completion.
+                    recorded_events = [ev for ev in job.events if ev.get("type") != "result"]
                 sanitized_complete = _sanitize_hunt_event(ev_to_emit, secret)
                 recorded_events.append(sanitized_complete)
                 meta = self._store.save_run(
@@ -6106,7 +6197,6 @@ class WebPreviewServer:
         has_live_board = False
         if board_du:
             raw_board, board_ext, ctype = _decode_data_url_bytes(board_du, ".jpg")
-            _decode_image_bgr(raw_board)
             predecoded_board = (raw_board, board_ext, ctype)
             board_display_name = board_display_name or "uploaded_image"
             has_live_board = True
@@ -6115,7 +6205,6 @@ class WebPreviewServer:
             if resolved_b is None:
                 raise ValueError("Selected image was not found in the local library.")
             raw_board, board_ext, ctype, b_name = resolved_b
-            _decode_image_bgr(raw_board)
             predecoded_board = (raw_board, board_ext, ctype)
             board_display_name = board_display_name or b_name
             has_live_board = True
@@ -6127,6 +6216,7 @@ class WebPreviewServer:
         else:
             board_display_name = board_display_name or self._board_path.name
 
+        board_bgr = self._decode_board(predecoded_board[0]) if predecoded_board is not None else None
         predecoded_logo: tuple[bytes, str, str, str] | None = None
         if mode == "logo":
             if logo_du:
@@ -6190,6 +6280,7 @@ class WebPreviewServer:
                 predecoded_logo,
                 board_display_name,
                 predecoded_refs,
+                board_bgr,
             ),
             name=f"jev-hunt-{job.job_id}",
             daemon=True,
@@ -6515,6 +6606,7 @@ class WebPreviewServer:
         predecoded_board: tuple[bytes, str, str] | None = None,
         predecoded_logo: tuple[bytes, str, str, str] | None = None,
         board_display_name: str = "",
+        board_bgr: np.ndarray | None = None,
     ) -> None:
         """Execute real local Rust + OpenCV deterministic logo matching (zero API key, zero fake data)."""
         from jev_finder import finder
@@ -6541,7 +6633,8 @@ class WebPreviewServer:
                 lp = self._logo_path
                 logo_disp_name = lp.name
 
-            board_bgr = _decode_image_bgr(raw_board)
+            if board_bgr is None:
+                board_bgr = self._decode_board(raw_board)
             logo_bgr = _decode_image_bgr(lp.read_bytes())
             bh, bw = board_bgr.shape[:2]
             logo_query = str(req.get("query") or f"logo match ({logo_disp_name})").strip()
@@ -6674,11 +6767,12 @@ class WebPreviewServer:
         predecoded_logo: tuple[bytes, str, str, str] | None = None,
         board_display_name: str = "",
         predecoded_refs: list[tuple[np.ndarray, str]] | None = None,
+        board_bgr: np.ndarray | None = None,
     ) -> None:
         """Execute an offline local logo match, demo replay, or real live Jev hunt, streaming SSE events."""
         try:
             if is_offline:
-                self._run_offline_logo_match(job, req, predecoded_board, predecoded_logo, board_display_name)
+                self._run_offline_logo_match(job, req, predecoded_board, predecoded_logo, board_display_name, board_bgr)
                 return
             if is_demo:
                 self._run_demo_hunt(job, req, mode)
@@ -6693,26 +6787,25 @@ class WebPreviewServer:
             ref_names = [pair[1] for pair in ref_pairs]
             ref_count = len(ref_bgrs)
 
+            from jev_finder import finder
+
             with tempfile.TemporaryDirectory(prefix="jev_hunt_") as td:
                 tdir = Path(td)
                 if predecoded_board is not None:
                     raw_board, board_ext, _ctype = predecoded_board
-                    bp = tdir / f"board{board_ext}"
-                    bp.write_bytes(raw_board)
+                    b_name = board_display_name or f"board{board_ext}"
                 else:
-                    bp = self._board_path
-                    raw_board = bp.read_bytes()
-                    board_ext = bp.suffix or ".jpg"
+                    raw_board = self._board_path.read_bytes()
+                    board_ext = self._board_path.suffix or ".jpg"
+                    b_name = board_display_name or self._board_path.name
 
-                board_bgr = _decode_image_bgr(raw_board)
+                if board_bgr is None:
+                    board_bgr = self._decode_board(raw_board)
                 bh, bw = board_bgr.shape[:2]
-                b_name = board_display_name or bp.name
 
                 if mode in ("find", "find_all"):
                     if not query and not ref_bgrs:
                         raise ValueError("Enter a text query or select at least one target image for Find One / Find All.")
-                    from jev_finder import finder
-
                     native_multi_cat = hasattr(finder, "parse_find_queries")
                     queries = (
                         (finder.parse_find_queries(query) if native_multi_cat else _parse_find_queries(query))
@@ -6993,13 +7086,13 @@ class WebPreviewServer:
                         },
                         secret=api_key,
                     )
-                    payload, result = run_live_search(
-                        bp,
-                        lp,
+                    result = finder.find(
+                        board_bgr,
+                        finder.read_image(lp),
                         api_key,
+                        mode="rank" if where else "auto",
                         where=where or None,
-                        find_query=None,
-                        save_artifacts=True,
+                        proposal_cache=None if where else self._proposal_cache,
                     )
                     categories, matches, counts = _normalize_categories_and_matches(result, [logo_query])
                     matched_box = matches[0]["box_xywh"] if matches else None
@@ -7021,32 +7114,36 @@ class WebPreviewServer:
                             },
                             secret=api_key,
                         )
-                    saved = next((n.split("::", 1)[1].strip() for n in payload.extra_notes if n.startswith("SAVED")), "")
                     res_box = result.get("box_xywh")
                     res_box_list = (
                         [int(v) for v in res_box]
                         if isinstance(res_box, (list, tuple)) and len(res_box) == 4
                         else None
                     )
+                    outcome = {
+                        "status": str(result.get("status") or ("found" if matches else "uncertain")),
+                        "decision": str(result.get("decision") or ""),
+                        "demo": False,
+                        "query": logo_query,
+                        "match_count": len(matches),
+                        "total_count": len(matches),
+                        "matches": matches,
+                        "categories": categories,
+                        "category_counts": counts,
+                        "box_xywh": matches[0]["box_xywh"] if matches else res_box_list,
+                        "proposals": int(result.get("proposals") or 0),
+                        "window_cache_hit": bool(result.get("window_cache_hit")),
+                        "metrics": _enrich_metrics(result.get("metrics")),
+                        "search_ms": float(result.get("search_ms") or 0.0),
+                    }
+                    # Jev and all verification checks have finished. Show their
+                    # actual result now, but acknowledge persistence only later.
+                    job.emit({"type": "result", **outcome}, secret=api_key)
+                    board_image = Image.fromarray(cv2.cvtColor(board_bgr, cv2.COLOR_BGR2RGBA))
+                    saved = save_live_run_artifacts(board_bgr, board_image, result, logo_path=lp)
                     self._emit_and_record_complete(
                         job,
-                        {
-                            "type": "complete",
-                            "status": str(result.get("status") or ("found" if matches else "uncertain")),
-                            "decision": str(result.get("decision") or ""),
-                            "demo": False,
-                            "query": logo_query,
-                            "match_count": len(matches),
-                            "total_count": len(matches),
-                            "matches": matches,
-                            "categories": categories,
-                            "category_counts": counts,
-                            "box_xywh": matches[0]["box_xywh"] if matches else res_box_list,
-                            "proposals": int(result.get("proposals") or 0),
-                            "metrics": _enrich_metrics(result.get("metrics")),
-                            "search_ms": float(result.get("search_ms") or 0.0),
-                            "saved_dir": saved,
-                        },
+                        {"type": "complete", **outcome, "saved_dir": str(saved)},
                         mode="logo",
                         query=logo_query,
                         board_name=b_name,
@@ -7317,6 +7414,18 @@ class WebPreviewServer:
                     self._send_bytes(b'{"ok":true}', "application/json")
                     return
 
+                if self.path == "/api/search/prepare":
+                    ready = False
+                    raw = self.rfile.read(min(length, 2048))
+                    with contextlib.suppress(OSError, ValueError, RuntimeError, cv2.error):
+                        req = json.loads(raw)
+                        if isinstance(req, dict):
+                            ready = parent._prepare_logo_preview(
+                                str(req.get("board_id") or ""), str(req.get("logo_id") or "")
+                            )
+                    self._send_bytes(json.dumps({"ready": ready}).encode("utf-8"), "application/json")
+                    return
+
                 if self.path in ("/api/search/start", "/api/search/stream"):
                     raw = self.rfile.read(min(length, 28 * 1024 * 1024))
                     try:
@@ -7372,7 +7481,7 @@ class WebPreviewServer:
                             if not du:
                                 raise ValueError("Missing image payload.")
                             raw_img, ext, _ctype = _decode_data_url_bytes(du, ".jpg")
-                            _decode_image_bgr(raw_img)
+                            parent._decode_board(raw_img)
                             resp["item"] = parent._store.add_board(str(req.get("name") or "image"), raw_img, ext)
                         elif self.path == "/api/library/boards/select":
                             parent._store.select_board(str(req.get("id") or "").strip())

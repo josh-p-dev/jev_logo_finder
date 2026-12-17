@@ -21,7 +21,7 @@ def b64(data):
 
 
 def picture(path, size=None):
-    pixels = read_image(path)
+    pixels = path if isinstance(path, np.ndarray) else read_image(path)
     if size != list(pixels.shape[1::-1]) and size is not None:
         raise ValueError("Board dimensions do not match the search record")
     # Embed the decoded pixels losslessly, without paths or EXIF metadata.

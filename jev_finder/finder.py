@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
@@ -44,6 +45,7 @@ CATEGORY_PALETTE_BGR = (
 __all__ = [
     "COMPRESS_MODES",
     "SLOTS",
+    "AutoProposalCache",
     "ask",
     "build_parser",
     "correlations",
@@ -154,6 +156,47 @@ def separated(scores, index):
     return scores[index] > 0.5 and second <= 0.5 and scores[index] - second >= 0.25
 
 
+class _AutoScan:
+    """Only local, upright retrieval. Keep window search lazy for the clear-pair path."""
+
+    def __init__(self, board, reference):
+        self.contours = shortlist(board, reference, limit=ranking.POOL)
+        self._windows = None
+        self._lock = threading.Lock()
+
+    def primary_windows(self):
+        # A click during preparation joins the scan instead of allocating
+        # a second set of full-board heat maps. Failures are never cached.
+        with self._lock:
+            if self._windows is not None:
+                return self._windows, True
+            ink, ref, _, _ = self.contours
+            self._windows = tuple(windows(ink, ref, limit=ranking.POOL // 2))
+            return self._windows, False
+
+
+class AutoProposalCache:
+    """Keep one board's local retrieval per web server. Never store Jev answers."""
+
+    def __init__(self):
+        self._entry = None
+        self._lock = threading.Lock()
+
+    def prepare(self, board, reference):
+        """Prepare local proposals while displaying the selected large board."""
+        self.get(board, reference).primary_windows()
+
+    def get(self, board, reference):
+        def fingerprint(image):
+            return image.shape, image.dtype, sha256(np.ascontiguousarray(image)).digest()
+
+        key = (fingerprint(board), fingerprint(reference))
+        with self._lock:
+            if self._entry is None or self._entry[0] != key:
+                self._entry = (key, _AutoScan(board, reference))
+            return self._entry[1]
+
+
 def hybrid(
     board,
     reference,
@@ -165,19 +208,25 @@ def hybrid(
     rank=False,
     where=None,
     any_angle=False,
+    proposal_cache=None,
 ):
     start = perf_counter()
     try_pair = adaptive and screen == 4
     if try_pair or rank:
         screen = ranking.POOL
-    ink, ref, candidates, count = shortlist(
-        board,
-        reference,
-        limit=screen,
-        quarter_turns=quarter_turns,
-        any_angle=any_angle,
-        return_angles=any_angle,
-    )
+    scan = None
+    if try_pair and proposal_cache is not None and not (quarter_turns or any_angle):
+        scan = proposal_cache.get(board, reference)
+        ink, ref, candidates, count = scan.contours
+    else:
+        ink, ref, candidates, count = shortlist(
+            board,
+            reference,
+            limit=screen,
+            quarter_turns=quarter_turns,
+            any_angle=any_angle,
+            return_angles=any_angle,
+        )
     probe = []
     probe_ms = 0.0
     if try_pair and len(candidates) >= 2:
@@ -205,8 +254,12 @@ def hybrid(
                         "local_ms": round((then - start) * 1000, 1),
                         "presence": probe[0]["score"],
                     }
+    primary_windows = None
+    if scan is not None:
+        primary_windows, reused = scan.primary_windows()
     layers, items = proposals(
-        board, ink, ref, candidates, screen, quarter_turns, any_angle=any_angle
+        board, ink, ref, candidates, screen, quarter_turns, any_angle=any_angle,
+        primary_windows=primary_windows,
     )
     result = {
         "mode": "hybrid" if client else "offline",
@@ -217,6 +270,8 @@ def hybrid(
         "status": "no_candidates",
         "box_xywh": None,
     }
+    if primary_windows is not None:
+        result["window_cache_hit"] = reused
     if probe:
         result["initial_pair"] = probe
     if rank or adaptive:
@@ -424,6 +479,7 @@ def find(
     quarter_turns=False,
     any_angle=False,
     compress="none",
+    proposal_cache=None,
 ):
     # Keep the validated list for search, including when the caller passed a generator.
     reference_images = pyramid._extract_valid_reference_arrays(reference_images)
@@ -468,6 +524,7 @@ def find(
                 rank=effective_mode == "rank",
                 where=where,
                 any_angle=any_angle,
+                proposal_cache=proposal_cache,
             )
             # A stroke veto or a tie is an abstention. Only missing local
             # proposals warrant switching to an independent tile search.
