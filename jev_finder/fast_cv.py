@@ -1541,7 +1541,7 @@ def _sym_block_starts(dim: int, bsize: int, count: int) -> list[int]:
     if count <= 1:
         return [span // 2]
     half = count // 2
-    left = [int(math.floor(span * i / (count - 1))) for i in range(half)]
+    left = [math.floor(span * i / (count - 1)) for i in range(half)]
     right = [span - v for v in reversed(left)]
     if count & 1:
         return left + [span // 2] + right

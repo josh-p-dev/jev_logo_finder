@@ -188,7 +188,7 @@ def _content_digest(image):
 class _InFlightScan:
     """Per-key single-flight coordination handle for concurrent AutoProposalCache lookups."""
 
-    __slots__ = ("done", "scan", "error", "seq")
+    __slots__ = ("done", "error", "scan", "seq")
 
     def __init__(self, seq):
         self.done = threading.Event()
@@ -257,8 +257,7 @@ class AutoProposalCache:
 
         with self._lock:
             if self._entry is not None and self._entry[0] == key:
-                if my_seq > self._entry_seq:
-                    self._entry_seq = my_seq
+                self._entry_seq = max(self._entry_seq, my_seq)
                 return self._entry[1]
             flight = self._inflight.get(key)
             if flight is None:
@@ -266,8 +265,7 @@ class AutoProposalCache:
                 self._inflight[key] = flight
                 is_owner = True
             else:
-                if my_seq > flight.seq:
-                    flight.seq = my_seq
+                flight.seq = max(flight.seq, my_seq)
                 is_owner = False
 
         if not is_owner:

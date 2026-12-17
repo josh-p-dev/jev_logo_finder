@@ -261,7 +261,12 @@ pub fn project_bgr_planes_impl(
                         p0_rem = p_rest;
                         s.spawn(move || {
                             project_chunk_1(
-                                b_part, p_part, &lb_ref[0], &lg_ref[0], &lr_ref[0], bias_ref[0],
+                                b_part,
+                                p_part,
+                                &lb_ref[0],
+                                &lg_ref[0],
+                                &lr_ref[0],
+                                bias_ref[0],
                             );
                         });
                     }
@@ -292,8 +297,17 @@ pub fn project_bgr_planes_impl(
                         p1_rem = c_rest;
                         s.spawn(move || {
                             project_chunk_2(
-                                b_part, a_part, c_part, &lb_ref[0], &lg_ref[0], &lr_ref[0],
-                                bias_ref[0], &lb_ref[1], &lg_ref[1], &lr_ref[1], bias_ref[1],
+                                b_part,
+                                a_part,
+                                c_part,
+                                &lb_ref[0],
+                                &lg_ref[0],
+                                &lr_ref[0],
+                                bias_ref[0],
+                                &lb_ref[1],
+                                &lg_ref[1],
+                                &lr_ref[1],
+                                bias_ref[1],
                             );
                         });
                     }
