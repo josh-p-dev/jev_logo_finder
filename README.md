@@ -68,12 +68,6 @@ Send the reference logo once in Jev's shared `state` and evaluate every candidat
 
 ### 2. Skip the Logo — Search Anything in Plain English (or Target Images)
 
-<p align="center">
-  <a href="https://josh-p-dev.github.io/jev_logo_finder/">
-    <img src="assets/readme/live-studio-demo.webp" alt="Interactive match grid on the 2560x1595 Toys spread: 9 verified matches with zero false alarms (1 octopus, 8 red-and-white striped people, 0 school buses), tight crops vs context toggle, zoom-in view, and arrow-key navigation" width="100%">
-  </a>
-</p>
-
 - **Comma-separated queries with counts:** Run `"octopus, people wearing red and white stripes, bright yellow school bus"` on the [2560×1595 toy spread](assets/toys_spread.jpg) → **1 octopus, 8 striped people (including Waldo), and 0 school buses** (zero false alarms). Set **Max Matches (`1–200`)** in the UI or `--max-matches` in the CLI for dense scenes.
 - **Scales to 4K crowds & general objects:** Same code, no tweaks on an 8-megapixel Where's Waldo page (`4/4`, including a half-hidden 36×49 Odlaw) and domain-general scenes (`"pie balanced on a finger"`, `"food"`, `"yellow car"`). *(Specific descriptions keep false alarms at zero; vague one-word queries like `"robots"` pull in lookalikes.)*
 - **Interactive Hi-DPI viewer (`launch.py`):** Up to 4K (`3840×2160`) Hi-DPI canvas, clickable shortcut pills, floating loupe window controls (`[_]` `[□]` `[×]`), hover/click `[V]` veto & runner-up audit, live elapsed-time speed pill, cursor-anchored wheel zoom & drag pan, persistent local library + saved `TYPESAFE_API_KEY` + auto-recorded run replays, multimodal **Target Image/s** + plain-English queries, `[G]` match grid, `[I]` tight crops vs context, and `RiveR - Solo` + independent UI SFX.
