@@ -49,6 +49,11 @@ IDENTITY_MIN_SCORE = 2.0
 IDENTITY_MIN_SUBJECT_PROB = 0.58
 IDENTITY_MIN_LITERAL_PROB = 0.5
 IDENTITY_MIN_PATTERN_PROB = 0.58
+STRONG_IDENTITY_MIN_EXACT_PROB = 0.70
+STRONG_IDENTITY_MIN_SCORE = 1.45
+STRONG_IDENTITY_MIN_SHOW = 0.70
+STRONG_IDENTITY_MAX_HIDE = 0.12
+STRONG_IDENTITY_MIN_DROP = 0.58
 MAX_VERTICAL_ASPECT = 4.6
 TIGHT_BOX_MARGIN_FRAC = 0.05
 DOMINANCE_MIN_SHOW_GAP = 0.2
@@ -1513,10 +1518,23 @@ def verify_query(
                     "matches every visual detail requested in `target`."
                 )
                 id_score_criteria = [
-                    "Wrong category, background surface, inanimate prop/empty accessory when a living figure is requested, or tiny unidentifiable fragment.",
-                    "Superficial decoy: solid clothing or military/uniform coat with only a waist belt, strap, trim, or buttons lacking repeating patterns; wrong pattern color pairing; or a disembodied limb/scrap (even if held by a differently dressed bystander).",
-                    "Ambiguous or questionable match where visible unoccluded attributes conflict with or fail to confirm `target`.",
-                    "Clear faithful match of a recognizable subject whose visible attire or body satisfies every requested detail of `target` (small scale or partial foreground occlusion is fine).",
+                    (
+                        "Wrong category, unrelated background, empty space, or "
+                        "unidentifiable fragment that does not match `target`."
+                    ),
+                    (
+                        "Superficial decoy or wrong variant: wrong color/pattern pairing, "
+                        "solid garment lacking a requested repeating pattern, or a "
+                        "detached part/prop rather than the requested `target`."
+                    ),
+                    (
+                        "Partial or ambiguous match where visible unoccluded details "
+                        "leave genuine doubt whether it satisfies `target`."
+                    ),
+                    (
+                        "Clear, recognizable match that faithfully satisfies every visual "
+                        "detail requested in `target` (small scale or partial occlusion is fine)."
+                    ),
                 ]
             questions[f"id_score{local_i}"] = {
                 "type": "score",
@@ -1579,26 +1597,23 @@ def verify_query(
                     "type": "noul",
                     "instructions": {
                         "question": (
-                            "Does the main centered entity in `specimen` form a whole "
-                            "recognizable member of `target`'s category wearing or having "
-                            "`target`'s features on its OWN body/garments (torso, sleeves, "
-                            "or trousers — NOT merely a disconnected arm/leg, NOT a lone "
-                            "empty hat/accessory without a visible figure inside, and NOT "
-                            "an unrelated solid-clothed bystander merely touching a neighbor)?"
+                            "Does the main centered entity in `specimen` form a complete, "
+                            "recognizable instance of `target` itself (NOT an unrelated "
+                            "bystander, NOT background clutter, NOT only a disconnected "
+                            "fragment or empty accessory when a whole subject is requested)?"
                         ),
                         "specimen": tight_tag,
                     },
                     "criteria": {
                         "true": (
-                            "A recognizable whole subject of `target`'s category directly "
-                            "wears or displays `target`'s features on its own body or worn "
-                            "garments (torso, sleeves, or trousers), or is a complete object."
+                            "The centered entity itself is a recognizable instance of "
+                            "`target`, even if small or partly occluded."
                         ),
                         "false": (
-                            "Specimen shows only a detached disembodied arm or leg (even if "
-                            "gripped by someone), only an empty hat/prop without a whole person, "
-                            "an unrelated bystander whose own attire lacks the requested feature "
-                            "while touching a neighbor at the edge, or clutter."
+                            "The center shows an unrelated entity, bystander, background "
+                            "clutter, or only a fragment or accessory of the requested "
+                            "whole subject (such as a detached limb or empty hat when "
+                            "a living figure is requested)."
                         ),
                     },
                 }
@@ -1606,30 +1621,32 @@ def verify_query(
                     "type": "noul",
                     "instructions": {
                         "question": (
-                            "Ignoring foreground props or partially occluded parts, does the "
-                            "centered subject genuinely satisfy `target`'s exact named colors "
-                            "and attributes? (If `target` names two colors for a repeating "
-                            "pattern, check ONLY the striped/patterned garment piece itself — "
-                            "unpatterned trousers, skirts, shoes, or hair in other colors are "
-                            "fine, as long as the patterned bands use ONLY `target`'s exact "
-                            "named hues without swapping one or mixing in a different "
-                            "unrequested middle stripe hue.)"
+                            "First check `target`: if `target` does NOT name any specific "
+                            "color, pattern, or fine-grained attribute (only a general category "
+                            "like an object, food, animal, or character), answer TRUE as long "
+                            "as the centered subject in `specimen` belongs to `target`. "
+                            "Otherwise, ignoring foreground props or partial occlusion, does "
+                            "the centered subject genuinely satisfy `target`'s exact named "
+                            "colors and attributes? (If `target` names two colors for a "
+                            "repeating pattern, check ONLY the patterned item itself — "
+                            "plain secondary clothes/background in other colors are fine, "
+                            "as long as the patterned bands use ONLY `target`'s exact named "
+                            "hues without swapping or adding an unrequested stripe hue.)"
                         ),
                         "specimen": spec_tag,
                     },
                     "criteria": {
                         "true": (
-                            "Every named color and visual attribute in `target` is faithfully "
-                            "present on the centered subject's own attire or body, and any "
-                            "repeating band pattern uses strictly the requested hues (plain "
-                            "secondary clothes/hair/pants are fine; `target` with no color "
-                            "names passes)."
+                            "The centered subject matches `target`, and either `target` names "
+                            "no specific colors/attributes OR every named color and visual "
+                            "attribute in `target` is faithfully present (with any repeating "
+                            "band pattern using strictly the requested hues)."
                         ),
                         "false": (
-                            "A named hue or attribute in `target` is missing, swapped for "
-                            "another hue, or polluted inside the striped band pattern itself "
-                            "by an unmentioned third stripe color, or the subject is the "
-                            "wrong category."
+                            "The centered subject is the wrong category, OR a named color or "
+                            "attribute in `target` is missing, swapped for another hue, or "
+                            "polluted inside a requested striped pattern by an unmentioned "
+                            "third stripe color."
                         ),
                     },
                 }
@@ -1748,14 +1765,27 @@ def verify_query(
             id_subject = round(float(answers[f"id_subject{local_i}"]["noul"]), 4)
             id_literal = round(float(answers[f"id_literal{local_i}"]["noul"]), 4)
             id_pattern = round(float(answers[f"id_pattern{local_i}"]["noul"]), 4)
-            identity_ok = (
+            identity_evidence_ok = (
                 id_choice == "exact_match"
-                and exact_prob >= IDENTITY_MIN_EXACT_PROB
-                and id_score >= IDENTITY_MIN_SCORE
                 and id_subject >= IDENTITY_MIN_SUBJECT_PROB
                 and id_literal >= IDENTITY_MIN_LITERAL_PROB
                 and id_pattern >= IDENTITY_MIN_PATTERN_PROB
             )
+            identity_ok = (
+                identity_evidence_ok
+                and exact_prob >= IDENTITY_MIN_EXACT_PROB
+                and id_score >= IDENTITY_MIN_SCORE
+            )
+            # Only strong deletion and balanced choice can offset a lower rubric score.
+            strong_identity_ok = (
+                identity_evidence_ok
+                and exact_prob >= STRONG_IDENTITY_MIN_EXACT_PROB
+                and id_score >= STRONG_IDENTITY_MIN_SCORE
+                and score >= STRONG_IDENTITY_MIN_SHOW
+                and hidden <= STRONG_IDENTITY_MAX_HIDE
+                and drop >= STRONG_IDENTITY_MIN_DROP
+            )
+            effective_identity_ok = identity_ok or strong_identity_ok
             corroborated_causal = (
                 identity_ok
                 and exact_prob >= 0.65
@@ -1775,7 +1805,7 @@ def verify_query(
                 or corroborated_causal
             )
 
-            accepted = causal_ok and geom_ok and identity_ok
+            accepted = causal_ok and geom_ok and effective_identity_ok
             c.update(
                 proposal=list(box) if box is not None else None,
                 tight_box=list(tight_box) if tight_box is not None else None,
@@ -1792,7 +1822,7 @@ def verify_query(
                 identity_subject=id_subject,
                 identity_literal=id_literal,
                 identity_pattern=id_pattern,
-                identity_passed=identity_ok,
+                identity_passed=effective_identity_ok,
                 accepted=accepted,
             )
             if accepted:
@@ -2117,7 +2147,7 @@ def _run_refine_and_verify_wave(
     """Run Wave 2 refinement + Wave 3 causal/identity verification + recenter retry."""
     resolved_refs = _resolve_ref_assets(ref_assets, reference_images)
     cluster_iou = 0.35 if find_all else 0.3
-    coarse_limit = min(96, max(max_matches, round(max_matches * 1.5))) if find_all else 4
+    coarse_limit = min(max(96, round(max_matches * 1.5)), 240) if find_all else 4
     coarse_beam = list(cluster(hot_regions, iou_threshold=cluster_iou))[:coarse_limit]
     refinements = (
         refine_query(

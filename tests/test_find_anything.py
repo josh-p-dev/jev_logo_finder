@@ -1292,7 +1292,7 @@ class FindAnythingTests(unittest.TestCase):
                 "reference": None,
                 "find_query": "umbrellas",
                 "find_all": True,
-                "max_matches": 65,
+                "max_matches": 201,
             },
             {
                 "reference": None,
@@ -1304,6 +1304,19 @@ class FindAnythingTests(unittest.TestCase):
             call = {"key": "mock-key", **kwargs}
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 finder.find(self.scene[:120, :120], **call)
+
+        # High-recall caps up to 200 are valid through shared option validation.
+        for valid_cap in (1, 48, 120, 200):
+            finder.validate_options(
+                "find",
+                None,
+                False,
+                offline=False,
+                find_query="umbrellas",
+                find_all=True,
+                max_matches=valid_cap,
+                has_reference=False,
+            )
 
         with tempfile.TemporaryDirectory() as td:
             scene_path = Path(td) / "scene.png"

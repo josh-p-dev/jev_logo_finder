@@ -783,6 +783,302 @@ class TestLauncherTui(unittest.TestCase):
             finally:
                 silent_eng.stop()
 
+    def test_web_preview_hidpi_buffers_and_canvas_controls(self) -> None:
+        """Issue #105 keeps hitboxes logical while scaling every board and crop buffer."""
+        from jev_finder.tui.web_preview import _HTML_PAGE
+
+        for token in (
+            "function syncCanvasResolution()",
+            "new ResizeObserver(syncCanvasResolution).observe(stageEl)",
+            'window.addEventListener("resize", syncCanvasResolution)',
+            "window.devicePixelRatio",
+            "canvasBackingW: canvas.width",
+            "canvasBackingH: canvas.height",
+            "renderScale: Number(renderScale.toFixed(3))",
+            "ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0)",
+            "boardViewCtx.drawImage(imgFull, ox, oy, sw, sh)",
+            "ctx.drawImage(boardViewCanvas, vx, vy, vw, vh)",
+            "ctx.drawImage(loupeCropCanvas, cx0, cy0, cw, ch)",
+            "ctx.drawImage(entry.canvas, thumbX, thumbY, thumbW, thumbH)",
+            "ctx.drawImage(prevSnapCanvas, 0, 0, W, H)",
+            "function drawKeyButtonBar(",
+            "keyButtonRects: keyButtonTargets.map(",
+            "loupeState: hunt.loupeState",
+            "loupeBtnRects:",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, _HTML_PAGE)
+        self.assertNotIn("liveDisplayCanvas", _HTML_PAGE)
+        for action in ("loupe_min", "loupe_max", "loupe_close", "loupe_restore"):
+            with self.subTest(action=action):
+                self.assertIn(f'action: "{action}"', _HTML_PAGE)
+                self.assertIn(f'case "{action}"', _HTML_PAGE)
+
+    def _run_hunt_canvas(self, checks: str) -> None:
+        """Run the inline app with a controlled clock, real event handlers and a recording canvas."""
+        if not shutil.which("node"):
+            self.skipTest("Node.js required for canvas behavior tests")
+        from jev_finder.tui.web_preview import _HTML_PAGE
+
+        script = re.search(r"<script>\s*(.*?)\s*</script>", _HTML_PAGE, re.DOTALL)
+        assert script is not None
+        setup = """
+        const assert = require("node:assert/strict");
+        let ms = 10000;
+        const performance = {now: () => ms};
+        const handlers = {}, labels = [];
+        const noop = () => {};
+        const drawing = new Proxy({
+          fillText: text => labels.push(text),
+          measureText: text => ({width: text.length * 6}),
+          createLinearGradient: () => ({addColorStop: noop}),
+          createRadialGradient: () => ({addColorStop: noop}),
+        }, {get: (ctx, k) => ctx[k] ?? noop});
+        const element = () => ({
+          style: {}, classList: {contains: () => false, toggle: noop},
+          getContext: () => drawing,
+          getBoundingClientRect: () => ({left: 0, top: 0, width: 1280, height: 720}),
+          addEventListener: (type, cb) => handlers[type] = cb,
+        });
+        const document = {getElementById: element, createElement: element};
+        const window = globalThis;
+        window.addEventListener = (type, cb) => { if (type === "keydown") handlers.keydown = cb; };
+        class Image { complete = true; naturalWidth = 1000; naturalHeight = 560; }
+        """
+        fixture = """
+        currentScene = "hunt";
+        isMuted = true;
+        renderScale = 2;
+        drawBayerCurtain = () => assert.fail("Live loupe must never restart the black curtain");
+        const state = window.__jevState;
+        const emit = handleHuntEvent;
+        const start = () => {
+          resetHuntState();
+          emit({type: "init", size_wh: [1000, 560], categories: ["food", "animal"]});
+        };
+        const frame = (advance = 0) => {
+          ms += advance;
+          labels.length = keyButtonTargets.length = 0;
+          renderHunt(ms / 1000, advance / 1000);
+        };
+        const pointer = (type, r, extra = {}) => handlers[type]({
+          clientX: (r.x0 + r.x1) / 2, clientY: (r.y0 + r.y1) / 2, preventDefault: noop, ...extra
+        });
+        const click = r => pointer("click", r);
+        const action = name => click([...hunt.actionTargets, ...keyButtonTargets].find(b => b.action === name));
+        const match = {box_xywh: [590, 240, 30, 30], score: 0.92, hidden: 0.03};
+        start();
+        """
+        source = script.group(1)
+        self.assertIn("  boot();", source)
+        proc = subprocess.run(
+            ["node"], input=setup + source.replace("  boot();", fixture + checks),
+            encoding="utf-8", capture_output=True, check=False, timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_hunt_whip_is_monotonic_and_stays_locked(self) -> None:
+        self._run_hunt_canvas("""
+        emit({type: "complete", matches: [match, {...match, box_xywh: [235, 420, 30, 20]}]});
+        for (const [idx, initialZoom, mode] of [[0, 1, "whip"], [1, 4, "whip"], [0, 1, "dive"]]) {
+          hunt.camZoom = initialZoom;
+          triggerCameraWhip(idx, 0, mode);
+          const end = [whip.endFx, whip.endFy, whip.endZoom];
+          let last = [whip.startFx, whip.startFy, whip.startZoom];
+          for (let i = 1; i <= 50; i++) {
+            frame(10);
+            const next = [hunt.camFx, hunt.camFy, hunt.camZoom];
+            next.forEach((v, j) => assert.ok(v >= Math.min(last[j], end[j]) && v <= Math.max(last[j], end[j])));
+            if (i >= 30) assert.deepEqual(next, end);
+            last = next;
+          }
+        }
+        """)
+
+    def test_hunt_veto_labels_targets_and_inspection(self) -> None:
+        self._run_hunt_canvas("""
+        const reject = {type: "causal_check", accepted: false, box_xywh: [450, 220, 28, 30],
+          score: 0.58, hidden: 0.04, identity_choice: "similar_decoy", identity_exact_prob: 0.13, identity_score: 1.4};
+        emit({...reject, box_xywh: [452, 221, 28, 30], score: 0.52});
+        emit(reject);
+        emit({type: "complete", matches: [match]});
+        frame();
+        action("loupe_close");
+        frame();
+        const veto = state().vetoRects[0];
+        assert.deepEqual(state().vetoRects.map(r => r.idx), [1]);
+        assert.ok(!labels.some(s => s.startsWith("VETO ·")));
+        pointer("pointermove", veto);
+        frame();
+        assert.equal(canvas.style.cursor, "pointer");
+        assert.ok(labels.includes("VETO · 58%->4%"));
+        click(veto);
+        frame(300);
+        assert.equal(state().loupeState, "normal");
+        assert.equal(state().selectedVetoIdx, 1);
+        assert.equal(state().ribbonVisible, false);
+        assert.ok(labels.includes("VETO #2 · [450, 220] · REJECTED"));
+        assert.ok(labels.includes("SIMILAR DECOY · EXACT 13% · 1.4/3"));
+        assert.ok(labels.includes("SHOW 58% -> HIDE 4%"));
+        action("back_to_hits");
+        frame(300);
+        assert.equal(state().selectedVetoIdx, -1);
+        click(state().vetoRects[0]);
+        stepWhipInspect(1);
+        assert.equal(state().selectedVetoIdx, -1);
+        action("toggle_vetoes");
+        frame();
+        assert.equal(state().showVetoes, false);
+        assert.deepEqual(state().vetoRects, []);
+        handlers.keydown({key: "V", preventDefault: noop});
+        frame();
+        assert.equal(state().vetoRects.length, 1);
+        click(state().vetoRects[0]);
+        frame(300);
+        click(hunt.hitTargets[0]);
+        assert.equal(state().selectedVetoIdx, -1);
+        frame(300);
+        click(state().vetoRects[0]);
+        enterArrangeMode();
+        frame(300);
+        click(state().cardRects[0]);
+        assert.equal(state().selectedVetoIdx, -1);
+        assert.equal(state().viewMode, "inspect");
+
+        start();
+        mouseX = mouseY = -1;
+        for (let i = 0; i < 191; i++) {
+          emit({...reject, identity_choice: "wrong_object", identity_exact_prob: 0, identity_score: 0,
+            box_xywh: [50 + (i % 16) * 48, 60 + Math.floor(i / 16) * 35, 24, 24]});
+        }
+        emit({type: "complete", matches: []});
+        frame();
+        assert.equal(state().vetoRects.length, 48);
+        assert.equal(labels.filter(s => s.startsWith("VETO ·")).length, 3);
+        click(state().vetoRects[0]);
+        frame(300);
+        assert.ok(labels.includes("WRONG OBJECT · EXACT 0% · 0.0/3"));
+        assert.ok(!labels.includes("[BACK TO HITS]"));
+
+        start();
+        mouseX = mouseY = -1;
+        emit({type: "causal_check", index: 0, box_xywh: [200, 180, 60, 60], score: 0.94, hidden: 0,
+          accepted: true, verification_method: "logo_rank"});
+        emit({type: "causal_check", index: 1, box_xywh: [450, 220, 60, 60], score: 0.18, hidden: 0.18,
+          accepted: false, verification_method: "logo_rank"});
+        emit({type: "complete", matches: [{box_xywh: [200, 180, 60, 60], score: 0.94, hidden: 0, match_kind: "logo_rank"}]});
+        frame();
+        action("loupe_close");
+        frame();
+        const ru = state().vetoRects[0];
+        pointer("pointermove", ru);
+        frame();
+        assert.ok(labels.includes("RANK · 18% RUNNER-UP"));
+        click(ru);
+        frame(300);
+        assert.ok(labels.includes("RUNNER-UP #2 · [450, 220] · OUTRANKED"));
+        assert.ok(labels.includes("LOGO RANK SCORE 18% · NOT SELECTED"));
+        assert.ok(!labels.some(s => s.startsWith("SHOW 18% -> HIDE")));
+        """)
+
+    def test_hunt_live_scan_and_loupe_hold(self) -> None:
+        self._run_hunt_canvas("""
+        const tile = (x, score) => emit({type: "locate_tile", box_xywh: [x, 80, 40, 40], score, done: 2, total: 4});
+        tile(100, 0.44);
+        frame();
+        assert.equal(hunt.loupeFocus, null);
+        tile(200, 0.53);
+        tile(300, 0.76);
+        tile(400, 0.61);
+        emit({type: "ior_mask", masked_boxes: [[150, 80, 40, 40]]});
+        frame(10);
+        assert.equal(hunt.loupeFocus.box[0], 300);
+        assert.ok(labels.includes("WAVE 1/3 · RADAR SWEEP"));
+        assert.ok(hunt.progress > 0 && hunt.progress < 1 / 3);
+        assert.ok(!labels.some(s => s.startsWith("IOR MASK #")));
+        emit({type: "refine_candidate", proposal: [420, 180, 24, 24], score: 0.97});
+        frame(100);
+        assert.ok(labels.includes("WAVE 2/3 · ZOOM REFINE"));
+        for (let i = 0; i < 10; i++) {
+          emit({...match, type: "causal_check", accepted: true, box_xywh: [450 + i * 30, 240, 24, 24]});
+        }
+        frame(599);
+        assert.ok(labels.includes("WAVE 3/3 · CAUSAL PROOF"));
+        assert.ok(labels.includes("FOOD 10"));
+        assert.equal(hunt.loupeFocus.box[0], 300);
+        assert.equal(state().loupeHoldMs, 700);
+        frame(1);
+        assert.equal(state().selectedMatchIdx, 9);
+        assert.equal(state().loupeCrossfadeActive, true);
+        assert.equal(prevLoupeCropCanvas.width, loupeCropCanvas.width);
+        assert.equal(prevLoupeCropCanvas.height, 184 * 2);
+        frame(199);
+        assert.equal(state().loupeCrossfadeActive, true);
+        frame(2);
+        assert.equal(state().loupeCrossfadeActive, false);
+        stepWhipInspect(-1);
+        frame();
+        assert.equal(state().selectedMatchIdx, 8);
+        assert.equal(state().loupeCrossfadeActive, true);
+        frame(161);
+        assert.equal(state().loupeCrossfadeActive, false);
+        frame(800);
+        assert.equal(hunt.iorMasks.size, 0);
+        """)
+
+    def test_hunt_speed_and_story_ribbon_lifecycle(self) -> None:
+        self._run_hunt_canvas("""
+        assert.deepEqual([149, 1000, 1520, 10000, 11600].map(formatDuration),
+          ["149 ms", "1.00 s", "1.52 s", "10.0 s", "11.6 s"]);
+        frame(149);
+        assert.equal(state().speedText, "149 ms");
+        assert.equal(state().ribbonVisible, true);
+        emit({type: "complete", matches: [match], search_ms: 11600});
+        frame(2600);
+        assert.equal(state().speedText, "11.6 s");
+        assert.ok(labels.includes("11.6 s"));
+        assert.ok(labels.some(s => s.startsWith("11.6 s · ")));
+        frame(300);
+        assert.ok(Math.abs(ribbonAlpha(ms / 1000) - 0.5) < 1e-6);
+        frame(300);
+        assert.equal(state().ribbonVisible, false);
+        assert.ok(!hunt.actionTargets.some(b => b.action === "ribbon_dismiss"));
+        enterArrangeMode();
+        frame(300);
+        assert.ok(labels.includes("11.6 s"));
+        for (const interaction of ["click", "wheel", "drag"]) {
+          start();
+          ms += 1520;
+          emit({type: "complete", matches: [match]});
+          frame();
+          assert.equal(state().ribbonVisible, true);
+          const point = {x0: 250, x1: 250, y0: 210, y1: 210};
+          if (interaction === "click") action("ribbon_dismiss");
+          if (interaction === "wheel") pointer("wheel", point, {deltaY: -100});
+          if (interaction === "drag") {
+            pointer("pointerdown", point, {button: 0});
+            pointer("pointermove", point, {clientX: 273});
+            pointer("pointerup", point);
+          }
+          frame(10);
+          assert.equal(state().speedText, "1.52 s");
+          assert.equal(hunt.ribbonDismissed, true, interaction);
+          assert.equal(state().ribbonVisible, false);
+        }
+        """)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for canvas script syntax check")
+    def test_web_preview_canvas_script_syntax(self) -> None:
+        from jev_finder.tui.web_preview import _HTML_PAGE
+
+        script = re.search(r"<script>\s*(.*?)\s*</script>", _HTML_PAGE, re.DOTALL)
+        self.assertIsNotNone(script)
+        assert script is not None
+        proc = subprocess.run(
+            ["node", "--check"], input=script.group(1), capture_output=True, encoding="utf-8", check=False
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_tactile_webaudio_sfx_engine_contract_and_js_syntax(self) -> None:
         """Issue #72: verify WebAudio SfxEngine methods, event wiring, mute compliance, and valid JS."""
         srv = WebPreviewServer(port=0)
@@ -1113,10 +1409,21 @@ class TestLauncherTui(unittest.TestCase):
         self.assertIn('window.location.hostname === "127.0.0.1"', _HTML_PAGE)
         self.assertIn("window.__jevAudio", _HTML_PAGE)
 
-        # 4. High-recall max_matches server clamp: default 48, accepts 64, clamps >64 to 64
+        # 4. High-recall max_matches server clamp + UI input: default 48, accepts 120, clamps >200 to 200
+        self.assertIn('id="in-max-matches"', _HTML_PAGE)
         seen_caps: list[int] = []
 
         def _fake_high_recall(board_bgr, query, api_key, *, find_all=False, max_matches=12, on_event=None):
+            finder.validate_options(
+                "find",
+                None,
+                False,
+                offline=False,
+                find_query=query,
+                find_all=find_all,
+                max_matches=max_matches,
+                has_reference=False,
+            )
             seen_caps.append(max_matches)
             return {
                 "status": "found",
@@ -1131,7 +1438,7 @@ class TestLauncherTui(unittest.TestCase):
         url = srv.start(open_browser=False)
         try:
             with mock.patch.object(finder, "find_anything", new=_fake_high_recall):
-                for req_cap in (None, 64, 120):
+                for req_cap in (None, 120, 500):
                     payload: dict[str, object] = {
                         "demo": False,
                         "mode": "find_all",
@@ -1150,7 +1457,7 @@ class TestLauncherTui(unittest.TestCase):
                     with urllib.request.urlopen(req, timeout=5) as resp:
                         self.assertEqual(resp.status, 200)
                         resp.read()
-            self.assertEqual(seen_caps, [48, 64, 64])
+            self.assertEqual(seen_caps, [48, 120, 200])
         finally:
             srv.stop()
 

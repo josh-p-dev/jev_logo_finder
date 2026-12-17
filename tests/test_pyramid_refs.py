@@ -507,6 +507,76 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                     finder.Jev("mock-key"), board, "", reference_images=bad_refs
                 )
 
+    def _verify_one(
+        self, target="food", *, show=0.90, hide=0.03, exact=0.88, score=1.74,
+        subject=0.90, literal=0.90, pattern=0.95, decoy=None,
+    ):
+        other = (1 - exact) / 2
+        probs = {"wrong_object": other, "similar_decoy": other, "exact_match": exact}
+        if decoy:
+            probs.update(wrong_object=0.0, similar_decoy=0.0)
+            probs[decoy] = 1 - exact
+        choice = {"choice": max(probs, key=probs.get), "probabilities": probs}
+        self.ask.return_value = {
+            "answers": {
+                "show0": {"noul": show},
+                "hide0": {"noul": hide},
+                "box0": {"box": _norm_box(0.25, 0.25, 0.75, 0.75)},
+                "tight_box0": {"box": _norm_box(0.12, 0.12, 0.88, 0.88)},
+                "id_choice_fwd0": choice,
+                "id_choice_rev0": choice,
+                "id_score0": {"score": score},
+                "id_subject0": {"noul": subject},
+                "id_literal0": {"noul": literal},
+                "id_pattern0": {"noul": pattern},
+            }
+        }
+        board = np.zeros((320, 320, 3), dtype=np.uint8)
+        check, = pyramid.verify_query(
+            finder.Jev("mock-key"), board, target, [((120, 120, 80, 80), 1)]
+        )
+        return check
+
+    def test_strong_deletion_accepts_recognizable_food_below_standard_score(self):
+        check = self._verify_one("food")
+        self.assertTrue(check["identity_passed"])
+        self.assertTrue(check["accepted"])
+        self.assertIn("estimate", check)
+
+    def test_strong_deletion_still_rejects_decoys(self):
+        for decoy in ("similar_decoy", "wrong_object"):
+            with self.subTest(decoy=decoy):
+                check = self._verify_one(show=0.80, hide=0.04, exact=0.10, decoy=decoy)
+                self.assertEqual(check["identity_choice"], decoy)
+                self.assertTrue(check["causal_passed"])
+                self.assertFalse(check["identity_passed"])
+                self.assertFalse(check["accepted"])
+
+    def test_strong_identity_requires_all_evidence(self):
+        self.assertTrue(self._verify_one(show=0.70, hide=0.12, exact=0.70, score=1.45)["accepted"])
+        for weak in (
+            {"exact": 0.51, "score": 2.5}, {"exact": 0.69}, {"score": 1.44},
+            {"subject": 0.57}, {"literal": 0.49}, {"pattern": 0.57},
+            {"show": 0.69}, {"hide": 0.13},
+        ):
+            with self.subTest(weak=weak):
+                check = self._verify_one("person in a striped shirt", **weak)
+                self.assertTrue(check["causal_passed"])
+                self.assertFalse(check["identity_passed"])
+                self.assertFalse(check["accepted"])
+
+    def test_low_show_corroboration_requires_standard_identity_score(self):
+        self.assertFalse(self._verify_one(show=0.40, score=1.99)["accepted"])
+        self.assertTrue(self._verify_one(show=0.40, score=2.0)["accepted"])
+
+    def test_identity_rubric_does_not_require_clothing(self):
+        self._verify_one()
+        questions = self.ask.call_args.args[1]
+        levels = questions["id_score0"]["criteria"]
+        self.assertEqual(len(levels), 4)
+        self.assertNotIn("attire or body", levels[3])
+        self.assertNotIn("body/garments", questions["id_subject0"]["instructions"]["question"])
+
     def test_zero_references_keeps_state_and_prompts_byte_identical(self):
         board = np.full((360, 360, 3), (45, 52, 60), dtype=np.uint8)
         _draw_striped_figure(board, (150, 150, 26, 36))

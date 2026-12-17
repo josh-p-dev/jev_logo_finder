@@ -324,9 +324,9 @@ def validate_options(
     if (
         not isinstance(max_matches, int)
         or isinstance(max_matches, bool)
-        or not 1 <= max_matches <= 64
+        or not 1 <= max_matches <= 200
     ):
-        raise ValueError("--max-matches must be an integer between 1 and 64")
+        raise ValueError("--max-matches must be an integer between 1 and 200")
     if find_all and find_query is None:
         raise ValueError("--all requires --find '<target description>'")
     if find_query is not None:
@@ -692,7 +692,7 @@ def build_parser():
         "--max-matches",
         type=int,
         default=64,
-        help="Maximum verified matches to return with --find --all (1 to 64; default 64)",
+        help="Maximum verified matches to return with --find --all (1 to 200; default 64)",
     )
     parser.add_argument(
         "--mode",
