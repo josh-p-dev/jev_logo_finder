@@ -653,6 +653,19 @@ class FastCVAndFinderTests(unittest.TestCase):
         self.assertEqual(res["center_xy"], [1186, 614])
         self.assertEqual(fast_cv._iou(res["box_xywh"], (1176, 599, 21, 30)), 1.0)
 
+    def test_dense_board_exceeds_16_bit_component_limit(self):
+        # Each square stays separate and spans 2x2 pixels in the half-size mask.
+        cell = np.zeros((8, 8), np.uint8)
+        cell[2:6, 2:6] = 255
+        board = np.tile(cell, (257, 257))
+
+        _, _, candidates, count = fast_cv.shortlist(board, cell)
+
+        self.assertEqual(count, 257**2)
+        self.assertEqual(len(candidates), 4)
+        for _, (x, y, w, h) in candidates:
+            self.assertEqual((x % 8, y % 8, w, h), (2, 2, 4, 4))
+
     def test_large_reference_concurrent_shortlist_never_deadlocks(self):
         # Both board (>= 600k px) and reference (>= 200k px) hit parallel thresholds.
         board = np.zeros((800, 900, 3), np.uint8)
