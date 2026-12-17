@@ -291,9 +291,15 @@ _HTML_PAGE = f"""<!doctype html>
   .run-badge {{ color: #CCFF00; font-weight: 800; }}
   .run-badge.zero {{ color: #FF6B9A; }}
 
-  #search-panel input[type="text"], #search-panel input[type="password"] {{
+  #search-panel input[type="text"], #search-panel input[type="password"], #search-panel input[type="number"] {{
     width: 100%; background: #0E121E; color: #FFFFFF;
     border: 1px solid rgba(234, 240, 248, 0.28); padding: 9px 10px; font: inherit; font-size: 12px;
+  }}
+  .max-row {{
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px;
+  }}
+  #search-panel input#in-max-matches {{
+    width: 82px; padding: 5px 8px; text-align: center; font-weight: 800; color: #CCFF00;
   }}
   #search-panel input:focus {{ outline: none; border-color: #00F0FF; }}
 
@@ -416,6 +422,10 @@ _HTML_PAGE = f"""<!doctype html>
       <div class="panel-section">
         <label id="prompt-lbl" class="panel-label" for="in-prompt">Location Filter (optional --where)</label>
         <input id="in-prompt" type="text" placeholder="e.g. left side of the board" />
+        <div id="max-matches-row" class="max-row" style="display:none;">
+          <label class="panel-label" for="in-max-matches">Max Matches (1–200)</label>
+          <input id="in-max-matches" type="number" min="1" max="200" step="1" value="48" />
+        </div>
         <div id="prompt-hint" class="panel-hint">Optional in Logo Match. Separate multiple targets with commas in Find All.</div>
       </div>
 
@@ -540,7 +550,9 @@ _HTML_PAGE = f"""<!doctype html>
 
   const loupeCropCanvas = document.createElement("canvas");
   const loupeCropCtx = loupeCropCanvas.getContext("2d");
-  let lastLoupeCropKey = "";
+  const prevLoupeCropCanvas = document.createElement("canvas");
+  const prevLoupeCropCtx = prevLoupeCropCanvas.getContext("2d");
+  let lastLoupeCropKey = "", cropFadeStart = 0, cropFadeDuration = 0;
 
   // Pre-cached 60 FPS GPU thumbnail tiles for Arrangement Mode cards
   const cardThumbCache = new Map();
@@ -581,12 +593,23 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.drawImage(boardViewCanvas, vx, vy, vw, vh);
   }}
 
-  function drawLoupeCrop(imgFull, sx0, sy0, sW, sH, cx0, cy0, cw, ch) {{
+  function drawLoupeCrop(imgFull, sx0, sy0, sW, sH, cx0, cy0, cw, ch, nowS = 0, fade = 0) {{
     const cropKey = `${{imgFull.src}}|${{renderScale}}|${{sx0}},${{sy0}},${{sW}},${{sH}}|${{cw}}x${{ch}}`;
     if (cropKey !== lastLoupeCropKey) {{
       const width = Math.round(cw * renderScale), height = Math.round(ch * renderScale);
-      if (loupeCropCanvas.width !== width || loupeCropCanvas.height !== height) {{
-        loupeCropCanvas.width = width; loupeCropCanvas.height = height;
+      const resized = loupeCropCanvas.width !== width || loupeCropCanvas.height !== height;
+      if (resized) {{
+        loupeCropCanvas.width = prevLoupeCropCanvas.width = width;
+        loupeCropCanvas.height = prevLoupeCropCanvas.height = height;
+      }}
+      if (fade && lastLoupeCropKey && !resized) {{
+        // A rapid second click starts from the blend currently on screen.
+        prevLoupeCropCtx.globalAlpha = cropFadeDuration ? clamp01((nowS - cropFadeStart) / cropFadeDuration) : 1;
+        prevLoupeCropCtx.drawImage(loupeCropCanvas, 0, 0);
+        cropFadeDuration = fade;
+        cropFadeStart = nowS;
+      }} else {{
+        cropFadeDuration = 0;
       }}
       loupeCropCtx.imageSmoothingEnabled = true;
       loupeCropCtx.imageSmoothingQuality = "high";
@@ -594,7 +617,14 @@ _HTML_PAGE = f"""<!doctype html>
       loupeCropCtx.drawImage(imgFull, sx0, sy0, sW, sH, 0, 0, width, height);
       lastLoupeCropKey = cropKey;
     }}
+    const alpha = cropFadeDuration ? clamp01((nowS - cropFadeStart) / cropFadeDuration) : 1;
+    ctx.save();
+    if (alpha < 1) {{
+      ctx.drawImage(prevLoupeCropCanvas, cx0, cy0, cw, ch);
+      ctx.globalAlpha *= alpha;
+    }}
     ctx.drawImage(loupeCropCanvas, cx0, cy0, cw, ch);
+    ctx.restore();
   }}
 
   // General 6-color '07 neon category palette (works dynamically for ANY comma-separated query!)
@@ -650,7 +680,7 @@ _HTML_PAGE = f"""<!doctype html>
   }}
   const stripePatDark = makeDiagStripePat("rgba(255,30,138,0.22)");
   const stripePatPink = makeDiagStripePat("rgba(0,0,0,0.22)");
-  const iorHatchPat = makeDiagStripePat("rgba(255,255,255,0.28)");
+  const iorHatchPat = makeDiagStripePat("rgba(0,240,255,0.16)");
   const isolateVeilPat = makeDiagStripePat("rgba(234,240,248,0.06)");
 
   // Subtle '07 architectural micro-dot grid matte for pillarboxed Arrangement specimens
@@ -1649,7 +1679,7 @@ _HTML_PAGE = f"""<!doctype html>
     }}
   }}
 
-  function drawNarrativeRibbon(x, y, w, h, step, headline, plain, accent) {{
+  function drawNarrativeRibbon(x, y, w, h, step, headline, plain, accent, dismissible = false) {{
     ctx.fillStyle = "rgba(6,7,13,0.92)";
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = accent; ctx.lineWidth = 1;
@@ -1662,16 +1692,21 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "#06060A"; ctx.fillText(`STEP ${{step}}/4`, x + 21, y + 18);
 
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = "#FFFFFF"; ctx.fillText(headline, x + 94, y + 18);
+    ctx.fillStyle = "#FFFFFF"; ctx.fillText(headline, x + 94, y + 18, w - 236);
 
     // 4-beat step progress pills
     for (let i = 0; i < 4; i++) {{
       ctx.fillStyle = i < step ? accent : "#2A3042";
-      ctx.fillRect(x + w - 108 + i * 24, y + 12, 20, 4);
+      ctx.fillRect(x + w - (dismissible ? 132 : 108) + i * 24, y + 12, 20, 4);
     }}
 
     ctx.font = '400 13px "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = "#E8EEF8"; ctx.fillText(plain, x + 14, y + 39);
+    ctx.fillStyle = "#E8EEF8"; ctx.fillText(plain, x + 14, y + 39, w - 28);
+    if (dismissible) {{
+      ctx.strokeStyle = accent; ctx.strokeRect(x + w - 25.5, y + 5.5, 18, 18);
+      ctx.font = '700 15px "Segoe UI", sans-serif';
+      ctx.fillText("×", x + w - 22, y + 20);
+    }}
   }}
 
   function drawProbBar(x, y, w, val, active, vetoed, h = 6) {{
@@ -2178,25 +2213,30 @@ _HTML_PAGE = f"""<!doctype html>
   const whip = {{
     active: false,
     elapsed: 0,
-    duration: 0.46,
+    duration: 0.30,
+    locked: false,
     dir: 1,
     startFx: 835,
     startFy: 470,
     startZoom: 1.0,
-    pullZoom: 1.0,
     endFx: 835,
     endFy: 470,
     endZoom: 2.08,
     velNorm: 0,
     lockPulse: 0,
     accentCol: "#CCFF00",
-    mode: "whip", // "whip" | "dive"
   }};
 
   const hunt = {{
     active: false,
     running: false,
     done: false,
+    startedAt: 0,
+    finishedElapsedMs: 0,
+    doneAt: 0,
+    ribbonDismissed: false,
+    progress: 0,
+    progressGoal: 0,
     isDemo: false,
     isOffline: false,
     proposals: 0,
@@ -2219,13 +2259,19 @@ _HTML_PAGE = f"""<!doctype html>
     boardW: 1671,
     boardH: 941,
     tiles: [],
-    iorMasks: [],
-    refines: [],
+    tileCount: 0,
+    hotCount: 0,
+    iorMasks: new Map(),
+    refineCount: 0,
     checks: [],
     matches: [],
     categories: [],
     categoryCounts: {{}},
     selectedMatchIdx: 0,
+    selectedVetoIdx: -1,
+    showVetoes: true,
+    vetoTargets: [],
+    rankedVetoes: [],
     requests: 0,
     tokens: 0,
     costUsd: 0,
@@ -2238,6 +2284,10 @@ _HTML_PAGE = f"""<!doctype html>
     userZoomPan: false,
     loupeState: "normal",
     loupeRevealAt: 0,
+    loupeHoldUntil: 0,
+    loupeFocus: null,
+    pendingLoupeFocus: null,
+    loupeFade: 0.20,
     hitTargets: [],
     chipTargets: [],
     pillTargets: [],
@@ -2338,39 +2388,99 @@ _HTML_PAGE = f"""<!doctype html>
     return list;
   }}
 
+  const LOUPE_HOLD_MS = 700;
+
+  function queueHotspot(box, score, nowS) {{
+    if (hunt.matches.length || score < 0.45 || !Array.isArray(box) || box.length !== 4) return;
+    const pending = hunt.pendingLoupeFocus;
+    if (!pending || score >= pending.score || nowS - pending.addedAt >= 1.8) {{
+      hunt.pendingLoupeFocus = {{ box, score, addedAt: nowS }};
+    }}
+  }}
+
+  function advanceLoupe(nowS) {{
+    const next = hunt.pendingLoupeFocus;
+    if (!next || hunt.selectedVetoIdx >= 0 || nowS < hunt.loupeHoldUntil) return;
+    const current = hunt.loupeFocus;
+    if (next.matchIdx == null) {{
+      if (nowS - next.addedAt >= 1.8) {{
+        hunt.pendingLoupeFocus = null;
+        return;
+      }}
+      if (current && current.score >= next.score && nowS - current.addedAt < 1.8) return;
+    }} else {{
+      hunt.selectedMatchIdx = next.matchIdx;
+    }}
+    hunt.pendingLoupeFocus = null;
+    hunt.loupeFocus = next;
+    hunt.loupeFade = 0.20;
+    hunt.loupeRevealAt = nowS;
+    hunt.loupeHoldUntil = nowS + LOUPE_HOLD_MS / 1000;
+    whip.locked = false;
+  }}
+
   function triggerCameraWhip(origIdx, dirHint = 0, mode = "whip") {{
     const target = hunt.matches[origIdx];
     if (!target || !Array.isArray(target.box_xywh)) return;
-    const [bx, by, bwC, bhC] = target.box_xywh;
+    hunt.selectedVetoIdx = -1;
+    hunt.selectedMatchIdx = origIdx;
+    snapToBox(target.box_xywh, catColor(target.category_index ?? 0), dirHint, mode);
+  }}
+
+  function snapToBox(box, accent, dirHint = 0, mode = "whip") {{
+    const [bx, by, bwC, bhC] = box;
     const endFx = bx + bwC * 0.5;
     const endFy = by + bhC * 0.5;
     const endZoom = zoomToggle ? 2.65 : 2.12;
 
-    hunt.selectedMatchIdx = origIdx;
+    hunt.ribbonDismissed = true;
     hunt.userZoomPan = false;
     hunt.loupeRevealAt = performance.now() / 1000;
-
-    whip.mode = mode;
+    hunt.loupeHoldUntil = hunt.loupeRevealAt + LOUPE_HOLD_MS / 1000;
+    hunt.loupeFade = 0.16;
+    hunt.pendingLoupeFocus = null;
+    hunt.loupeFocus = {{ box, matchIdx: hunt.selectedMatchIdx }};
     whip.elapsed = 0;
-    whip.duration = mode === "dive" ? 0.38 : 0.46;
+    whip.locked = true;
     whip.startFx = mode === "dive" ? (hunt.boardW * 0.5) : hunt.camFx;
     whip.startFy = mode === "dive" ? (hunt.boardH * 0.5) : hunt.camFy;
     whip.startZoom = mode === "dive" ? 1.0 : hunt.camZoom;
     whip.endFx = endFx;
     whip.endFy = endFy;
     whip.endZoom = endZoom;
-    whip.pullZoom = Math.max(1.06, Math.min(whip.startZoom, endZoom) * 0.70);
     whip.dir = dirHint !== 0 ? (dirHint > 0 ? 1 : -1) : (endFx >= whip.startFx ? 1 : -1);
     whip.velNorm = 0;
     whip.lockPulse = 0;
-    whip.accentCol = catColor(target.category_index ?? 0);
+    whip.accentCol = accent;
     whip.active = true;
     sfx.whipWhoosh(whip.dir);
   }}
 
+  function updateCameraWhip(dt) {{
+    whip.elapsed += dt;
+    const u = clamp01(whip.elapsed / whip.duration);
+    const e = easeWhip(u);
+    hunt.camFx = whip.startFx + (whip.endFx - whip.startFx) * e;
+    hunt.camFy = whip.startFy + (whip.endFy - whip.startFy) * e;
+    hunt.camZoom = whip.startZoom + (whip.endZoom - whip.startZoom) * e;
+    whip.velNorm = 1 - e;
+    whip.lockPulse = Math.max(0, 1 - Math.abs(u - 0.8) * 5);
+    if (u === 1) {{
+      whip.active = false;
+      hunt.camFx = whip.endFx;
+      hunt.camFy = whip.endFy;
+      hunt.camZoom = whip.endZoom;
+    }}
+  }}
+
   function stepWhipInspect(dir) {{
     const nav = getFilteredMatches(true);
-    if (nav.length <= 1) return false;
+    if (!nav.length) {{
+      if (hunt.selectedVetoIdx < 0) return false;
+      clearVetoSelection();
+      return true;
+    }}
+    if (nav.length === 1 && hunt.selectedVetoIdx < 0) return false;
     let pos = nav.findIndex(item => item.origIdx === hunt.selectedMatchIdx);
     if (pos < 0) pos = 0;
     const nextPos = (pos + dir + nav.length) % nav.length;
@@ -2381,8 +2491,17 @@ _HTML_PAGE = f"""<!doctype html>
   function diveIntoMatch(origIdx) {{
     hunt.viewMode = "inspect";
     hunt.lastHoveredCardIdx = -1;
-    triggerCameraWhip(origIdx, 0, "dive");
+    if (hunt.matches[origIdx]) triggerCameraWhip(origIdx, 0, "dive");
+    else clearVetoSelection();
     updateDockButtons();
+  }}
+
+  function clearVetoSelection() {{
+    if (hunt.selectedVetoIdx < 0) return;
+    hunt.selectedVetoIdx = -1;
+    hunt.loupeFocus = null;
+    whip.active = whip.locked = false;
+    if (hunt.matches.length) triggerCameraWhip(hunt.selectedMatchIdx);
   }}
 
   function enterArrangeMode() {{
@@ -2424,6 +2543,11 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.active = true;
     hunt.running = true;
     hunt.done = false;
+    hunt.startedAt = performance.now();
+    hunt.finishedElapsedMs = 0;
+    hunt.doneAt = 0;
+    hunt.ribbonDismissed = false;
+    hunt.progress = hunt.progressGoal = 0;
     hunt.isDemo = Boolean(opts.isDemo);
     hunt.isOffline = Boolean(opts.isOffline);
     hunt.isReplay = Boolean(opts.isReplay);
@@ -2449,13 +2573,18 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.decision = "";
     hunt.error = "";
     hunt.tiles = [];
-    hunt.iorMasks = [];
-    hunt.refines = [];
+    hunt.tileCount = hunt.hotCount = 0;
+    hunt.iorMasks.clear();
+    hunt.refineCount = 0;
     hunt.checks = [];
     hunt.matches = [];
     hunt.categories = [];
     hunt.categoryCounts = {{}};
     hunt.selectedMatchIdx = 0;
+    hunt.selectedVetoIdx = -1;
+    hunt.showVetoes = true;
+    hunt.vetoTargets = [];
+    hunt.rankedVetoes = [];
     hunt.requests = 0;
     hunt.tokens = 0;
     hunt.costUsd = 0;
@@ -2465,7 +2594,12 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.camZoom = 1.0;
     hunt.userZoomPan = false;
     hunt.loupeState = "normal";
-    hunt.loupeRevealAt = performance.now() / 1000;
+    hunt.loupeRevealAt = hunt.loupeHoldUntil = 0;
+    hunt.loupeFocus = hunt.pendingLoupeFocus = null;
+    hunt.loupeFade = 0.20;
+    lastLoupeCropKey = "";
+    cropFadeDuration = 0;
+    whip.locked = false;
     hunt.hitTargets = [];
     hunt.chipTargets = [];
     hunt.pillTargets = [];
@@ -2477,6 +2611,32 @@ _HTML_PAGE = f"""<!doctype html>
     whip.velNorm = 0;
     whip.lockPulse = 0;
     window.__jevHuntEvents = 0;
+  }}
+
+  function finishHunt(nowS) {{
+    hunt.running = false;
+    hunt.done = true;
+    hunt.doneAt = nowS;
+    hunt.finishedElapsedMs = Math.max(0, nowS * 1000 - hunt.startedAt);
+    hunt.pendingLoupeFocus = null;
+    hunt.loupeFade = 0.20;
+  }}
+
+  function ribbonAlpha(nowS) {{
+    if (hunt.ribbonDismissed) return 0;
+    if (hunt.running) return 1;
+    if (!hunt.done || nowS >= hunt.doneAt + 3.2) return 0;
+    return clamp01(1 - (nowS - hunt.doneAt - 2.6) / 0.6);
+  }}
+
+  function formatDuration(ms) {{
+    if (ms < 1000) return Math.round(ms) + " ms";
+    return (ms / 1000).toFixed(ms < 10000 ? 2 : 1) + " s";
+  }}
+
+  function speedText(nowMs = performance.now()) {{
+    return formatDuration(hunt.running ? nowMs - hunt.startedAt
+      : (hunt.searchMs > 0 ? hunt.searchMs : hunt.finishedElapsedMs));
   }}
 
   function handleHuntEvent(ev) {{
@@ -2515,29 +2675,24 @@ _HTML_PAGE = f"""<!doctype html>
       const sc = Number(ev.score ?? 0);
       const cIdx = Number(ev.category_index ?? 0);
       if (ev.category) ensureCategorySlot(cIdx, ev.category);
-      hunt.wave = Math.max(hunt.wave, kind === "locate_tile" ? 1 : 0);
+      hunt.wave = Math.max(hunt.wave, 1);
       hunt.stepNum = 1;
       const box = ev.box_xywh || ev.proposal;
       if (Array.isArray(box) && box.length === 4) {{
-        hunt.tiles.push({{
-          box,
-          proposal: Array.isArray(ev.proposal) ? ev.proposal : null,
-          score: sc,
-          hot: sc >= 0.45,
-          multi: ev.multi || "",
-          category: ev.category || "",
-          categoryIndex: cIdx,
-          addedAt: nowS,
-        }});
-        if (hunt.tiles.length > 56) hunt.tiles.shift();
+        hunt.tileCount++;
+        if (sc >= 0.45) hunt.hotCount++;
+        hunt.tiles.push({{ box, hot: sc >= 0.45, addedAt: nowS }});
+        if (hunt.tiles.length > 12) hunt.tiles.shift();
+        queueHotspot(ev.proposal || box, sc, nowS);
       }}
       if (sc >= 0.45) {{
         const pan = Array.isArray(box) ? (((box[0] + box[2] * 0.5) / Math.max(1, hunt.boardW)) - 0.5) * 0.6 : 0;
         sfx.radarPing(true, pan);
       }}
-      const doneCnt = ev.done || hunt.tiles.length;
+      const doneCnt = ev.done || hunt.tileCount;
       const totCnt = ev.total || Math.max(doneCnt, 8);
-      const hotCnt = hunt.tiles.filter(x => x.hot).length;
+      const hotCnt = hunt.hotCount;
+      hunt.progressGoal = Math.max(hunt.progressGoal, clamp01(doneCnt / totCnt) / 3);
       const catTag = ev.category ? ` [${{ev.category.slice(0, 18)}}]` : "";
       hunt.stageHead = `RADAR SWEEP${{catTag}} · ${{doneCnt}}/${{totCnt}} TILES (${{hotCnt}} HOT)`;
       hunt.storyLine = sc >= 0.45
@@ -2547,36 +2702,26 @@ _HTML_PAGE = f"""<!doctype html>
       hunt.wave = Math.max(hunt.wave, 1);
       hunt.stepNum = 2;
       const masked = Array.isArray(ev.masked_boxes) ? ev.masked_boxes : [];
-      hunt.iorMasks.push({{
-        tileBox: ev.tile_xywh || null,
-        maskedBoxes: masked,
-        proposal: Array.isArray(ev.proposal) ? ev.proposal : null,
-        score: Number(ev.score ?? 0),
-        round: Number(ev.round ?? hunt.iorMasks.length + 1),
-        category: ev.category || "",
-        categoryIndex: Number(ev.category_index ?? 0),
-        addedAt: nowS,
-      }});
-      hunt.stageHead = `IOR MASK ROUND #${{ev.round || hunt.iorMasks.length}} · HUNTING EXTRAS`;
-      hunt.storyLine = `Masking hit #${{masked.length || 1}} in neutral gray so Jev hunts for hidden extras without double-counting.`;
+      // IOR rounds contain cumulative lists. Paint each area only once.
+      for (const box of masked) {{
+        if (Array.isArray(box) && box.length === 4) hunt.iorMasks.set(box.join(","), {{ box, addedAt: nowS }});
+      }}
+      queueHotspot(ev.proposal, Number(ev.score ?? 0), nowS);
+      hunt.stageHead = "RADAR SWEEP · LOOKING FOR MORE TARGETS";
+      hunt.storyLine = "Jev masks previous hits to check nearby areas for additional matches.";
       sfx.maskThud();
     }} else if (kind === "refine_candidate") {{
       hunt.wave = Math.max(hunt.wave, 2);
       hunt.stepNum = 2;
       const box = ev.proposal || ev.box_xywh;
       if (Array.isArray(box) && box.length === 4) {{
-        hunt.refines.push({{
-          box,
-          region: ev.box_xywh || box,
-          score: Number(ev.score ?? 0),
-          category: ev.category || "",
-          categoryIndex: Number(ev.category_index ?? 0),
-          addedAt: nowS,
-        }});
-        hunt.loupeRevealAt = nowS;
+        hunt.refineCount++;
+        queueHotspot(box, Number(ev.score ?? 0), nowS);
+        const fraction = ev.total ? clamp01((ev.done || hunt.refineCount) / ev.total) : 0;
+        hunt.progressGoal = Math.max(hunt.progressGoal, (1 + fraction) / 3);
       }}
-      hunt.stageHead = `WAVE 2 · FOCUS LOCK (${{hunt.refines.length}} SHORTLISTED)`;
-      hunt.storyLine = `Snapping tight zoomed crops onto ${{hunt.refines.length}} strongest candidate(s) before causal erase.`;
+      hunt.stageHead = `WAVE 2 · FOCUS LOCK (${{hunt.refineCount}} SHORTLISTED)`;
+      hunt.storyLine = "Jev checks close-up crops of the strongest candidates before the erase test.";
     }} else if (kind === "causal_check") {{
       hunt.wave = Math.max(hunt.wave, 3);
       hunt.stepNum = 3;
@@ -2589,7 +2734,14 @@ _HTML_PAGE = f"""<!doctype html>
       const cName = ev.category || (hunt.categories[cIdx]?.query) || hunt.query;
       if (cName) ensureCategorySlot(cIdx, cName);
       if (Array.isArray(box) && box.length === 4) {{
+        const audit = {{
+          identity_choice: ev.identity_choice ?? null,
+          identity_exact_prob: ev.identity_exact_prob == null ? null : Number(ev.identity_exact_prob),
+          identity_score: ev.identity_score == null ? null : Number(ev.identity_score),
+          identity_passed: ev.identity_passed ?? null,
+        }};
         hunt.checks.push({{
+          ...audit,
           index: Number(ev.index ?? hunt.checks.length),
           regionBox: ev.region_xywh || box,
           box,
@@ -2601,7 +2753,9 @@ _HTML_PAGE = f"""<!doctype html>
           categoryIndex: cIdx,
           addedAt: nowS,
         }});
-        hunt.loupeRevealAt = nowS;
+        const total = ev.total || hunt.refineCount;
+        const fraction = total ? clamp01((ev.done || hunt.checks.length) / total) : 0;
+        hunt.progressGoal = Math.max(hunt.progressGoal, (2 + fraction) / 3);
         if (acc) {{
           hunt.matches.push({{
             box_xywh: box,
@@ -2611,13 +2765,13 @@ _HTML_PAGE = f"""<!doctype html>
             causal_drop: drop,
             category: cName,
             category_index: cIdx,
-            identity_choice: ev.identity_choice ?? null,
-            identity_exact_prob: ev.identity_exact_prob !== undefined && ev.identity_exact_prob !== null ? Number(ev.identity_exact_prob) : null,
-            identity_score: ev.identity_score !== undefined && ev.identity_score !== null ? Number(ev.identity_score) : null,
-            identity_passed: ev.identity_passed !== undefined ? Boolean(ev.identity_passed) : null,
+            ...audit,
           }});
           syncCategoriesFromMatches();
-          hunt.selectedMatchIdx = hunt.matches.length - 1;
+          hunt.pendingLoupeFocus = {{ box, matchIdx: hunt.matches.length - 1 }};
+        }} else {{
+          hunt.rankedVetoes.push(hunt.checks.length - 1);
+          hunt.rankedVetoes.sort((a, b) => hunt.checks[b].score - hunt.checks[a].score);
         }}
       }}
       if (hunt.isOffline) {{
@@ -2631,14 +2785,14 @@ _HTML_PAGE = f"""<!doctype html>
           : `CAUSAL ERASE · DECOY VETOED (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%)`;
         hunt.storyLine = acc
           ? `Erasing only the target drops Jev from ${{Math.round(show * 100)}}% to ${{Math.round(hide * 100)}}% — proof it isn't bluffing!`
-          : `Decoy stayed flat (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%) when masked — vetoed cleanly!`;
+          : "This candidate failed verification. Select its magenta brackets to inspect the scores.";
       }}
       sfx.eraseZap();
       if (acc) sfx.lockChime(0.075);
       else sfx.vetoGlitch(0.075);
     }} else if (kind === "complete") {{
-      hunt.running = false;
-      hunt.done = true;
+      finishHunt(nowS);
+      const manualHit = whip.locked && hunt.selectedVetoIdx < 0 ? hunt.matches[hunt.selectedMatchIdx] : null;
       hunt.isOffline = Boolean(ev.offline ?? hunt.isOffline);
       if (ev.proposals !== undefined) hunt.proposals = Number(ev.proposals || 0);
       hunt.wave = 4;
@@ -2709,8 +2863,11 @@ _HTML_PAGE = f"""<!doctype html>
           }}
         }}
       }}
-      hunt.selectedMatchIdx = primaryIdx;
-      hunt.loupeRevealAt = nowS;
+      // Final results may be re-ordered or deduplicated by the server.
+      const pinned = manualHit ? hunt.matches.findIndex(m => m.category_index === manualHit.category_index &&
+        m.box_xywh.every((v, i) => v === manualHit.box_xywh[i])) : -1;
+      hunt.selectedMatchIdx = pinned >= 0 ? pinned : primaryIdx;
+      if (manualHit && pinned < 0) whip.active = whip.locked = false;
       hunt.requests = Number(ev.metrics?.requests ?? ev.requests ?? 1);
       hunt.tokens = Number(ev.metrics?.input_tokens ?? ev.input_tokens ?? 0);
       hunt.costUsd = ev.metrics?.cost_usd !== undefined ? Number(ev.metrics.cost_usd) : (hunt.tokens * 0.021) / 1e6;
@@ -2755,8 +2912,7 @@ _HTML_PAGE = f"""<!doctype html>
       updateDockButtons();
       if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
     }} else if (kind === "error") {{
-      hunt.running = false;
-      hunt.done = true;
+      finishHunt(nowS);
       hunt.status = "error";
       hunt.error = ev.error || "Live hunt failed.";
       hunt.stageHead = "HUNT ERROR";
@@ -2942,7 +3098,21 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.actionTargets.push({{ action, x0: x, y0: y, x1: x + w, y1: y + h }});
   }}
 
-  // ---- ARRANGEMENT / BOARD-BREAKDOWN MODE (Locked 60 FPS GPU <canvas>) ----
+  function drawSpeedPill(nowS) {{
+    const label = speedText(nowS * 1000);
+    const x = 168;
+    ctx.save();
+    ctx.font = '700 13px "Cascadia Mono", Consolas, monospace';
+    const w = Math.max(78, Math.ceil(ctx.measureText(label).width) + 20);
+    ctx.beginPath(); ctx.roundRect(x, 12, w, 22, 11);
+    ctx.fillStyle = "#09131D"; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = "#00F0FF"; ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#00F0FF"; ctx.fillText(label, x + w / 2, 28);
+    ctx.restore();
+    return x + w + 12;
+  }}
+
   function renderHuntArrange(t, dt) {{
     ctx.fillStyle = "#06060A"; ctx.fillRect(0, 0, W, H);
     drawEdgeRails(t);
@@ -2955,6 +3125,7 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.cardTargets = [];
     hunt.actionTargets = [];
     hunt.hitTargets = [];
+    hunt.vetoTargets = [];
     hunt.chipTargets = [];
 
     const totalHits = hunt.matches.length;
@@ -2971,10 +3142,11 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "#06060A";
     ctx.fillText(`ARRANGE · ${{totalHits}} HIT${{totalHits === 1 ? "" : "S"}}`, 34, 26);
 
+    const queryX = drawSpeedPill(nowS);
     ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#FFFFFF";
     const qShort = hunt.query.length > 42 ? hunt.query.slice(0, 41) + "…" : hunt.query;
-    ctx.fillText(`BOARD BREAKDOWN  //  "${{qShort}}"`, 172, 27);
+    ctx.fillText(`BOARD BREAKDOWN  //  "${{qShort}}"`, queryX, 27, 820 - queryX);
 
     const fullBtnW = 128, fullBtnX = W - 26 - fullBtnW;
     const fullHov = mouseX >= fullBtnX && mouseX <= fullBtnX + fullBtnW && mouseY >= 12 && mouseY <= 34;
@@ -3247,7 +3419,157 @@ _HTML_PAGE = f"""<!doctype html>
     ], "#CCFF00");
   }}
 
-  // ---- FULL-FRAME INSPECT & LIVE STREAMING MODE (60 FPS + 3-Phase Whip-Snap!) ----
+  function drawLiveScan(clip, toScreen, nowS) {{
+    ctx.save();
+    for (const tile of hunt.tiles) {{
+      const age = nowS - tile.addedAt;
+      if (age >= 1.8) continue;
+      const [x, y, right, bottom] = toScreen(tile.box);
+      ctx.globalAlpha = (1 - age / 1.8) ** 2;
+      ctx.strokeStyle = tile.hot ? (age < 0.25 ? "#CCFF00" : "#00F0FF") : "rgba(0,240,255,0.28)";
+      ctx.lineWidth = tile.hot ? 1.6 : 0.8;
+      ctx.strokeRect(x, y, right - x, bottom - y);
+      if (tile.hot) {{
+        ctx.fillStyle = "rgba(0,240,255,0.055)";
+        ctx.fillRect(x, y, right - x, bottom - y);
+      }}
+    }}
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = "#00F0FF"; ctx.lineWidth = 1;
+    for (const [key, mask] of hunt.iorMasks) {{
+      const age = nowS - mask.addedAt;
+      if (age >= 1.6) {{
+        hunt.iorMasks.delete(key);
+        continue;
+      }}
+      const [x, y, right, bottom] = toScreen(mask.box);
+      ctx.globalAlpha = 1 - (age / 1.6) ** 2;
+      ctx.fillStyle = "rgba(16, 22, 36, 0.32)";
+      ctx.fillRect(x, y, right - x, bottom - y);
+      ctx.fillStyle = iorHatchPat;
+      ctx.fillRect(x, y, right - x, bottom - y);
+      ctx.strokeRect(x, y, right - x, bottom - y);
+    }}
+    ctx.restore();
+
+    ctx.save();
+    const y = clip.y + ((nowS / 2.5) % 1) * (clip.h + 80);
+    const trail = ctx.createLinearGradient(0, y - 80, 0, y);
+    trail.addColorStop(0, "rgba(0,240,255,0)");
+    trail.addColorStop(1, "rgba(0,240,255,0.13)");
+    ctx.fillStyle = trail; ctx.fillRect(clip.x, y - 80, clip.w, 80);
+    ctx.shadowColor = "#00F0FF"; ctx.shadowBlur = 9 * renderScale;
+    ctx.fillStyle = "rgba(118,255,255,0.94)"; ctx.fillRect(clip.x, y, clip.w, 1.5);
+    ctx.restore();
+  }}
+
+  function drawLiveScanHud(x, y, right, nowS, dt) {{
+    const titles = ["WAVE 1/3 · RADAR SWEEP", "WAVE 2/3 · ZOOM REFINE", "WAVE 3/3 · CAUSAL PROOF"];
+    const w = 202;
+    hunt.progress += (hunt.progressGoal - hunt.progress) * (1 - Math.exp(-dt * 9));
+    ctx.save();
+    ctx.fillStyle = "rgba(9,19,29,0.93)";
+    ctx.beginPath(); ctx.roundRect(x, y, w, 36, 7); ctx.fill();
+    ctx.fillStyle = "#00F0FF";
+    ctx.globalAlpha = 0.65 + 0.35 * Math.sin(nowS * 6);
+    ctx.beginPath(); ctx.arc(x + 13, y + 14, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
+    ctx.fillText(titles[Math.max(1, hunt.wave) - 1], x + 25, y + 18);
+    ctx.fillStyle = "#214455"; ctx.fillRect(x + 10, y + 26, w - 20, 3);
+    ctx.shadowColor = "#00F0FF"; ctx.shadowBlur = 5 * renderScale;
+    ctx.fillStyle = "#00F0FF"; ctx.fillRect(x + 10, y + 26, (w - 20) * hunt.progress, 3);
+    ctx.shadowBlur = 0;
+
+    let left = x + w + 8;
+    for (const c of hunt.categories) {{
+      const label = c.query.slice(0, 15).toUpperCase() + " " + c.count;
+      const width = Math.ceil(ctx.measureText(label).width) + 20;
+      if (left + width > right) break;
+      ctx.beginPath(); ctx.roundRect(left, y + 6, width, 24, 12);
+      ctx.fillStyle = "rgba(9,19,29,0.93)"; ctx.fill();
+      ctx.lineWidth = 1; ctx.strokeStyle = catColor(c.index); ctx.stroke();
+      ctx.fillStyle = c.count ? "#FFFFFF" : "#A6B4CA";
+      ctx.fillText(label, left + 10, y + 22);
+      left += width + 6;
+    }}
+    ctx.restore();
+  }}
+
+  function vetoOverlap(a, b) {{
+    const w = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
+    const h = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+    const area = r => (r.x1 - r.x0) * (r.y1 - r.y0);
+    return w * h > 0.35 * (area(a) + area(b) - w * h);
+  }}
+
+  function visibleVetoes(clip, toScreen, loupe) {{
+    const targets = [];
+    // Keep a manually selected check visible if a higher score arrives mid-inspection.
+    const order = hunt.selectedVetoIdx < 0 ? hunt.rankedVetoes
+      : [hunt.selectedVetoIdx, ...hunt.rankedVetoes];
+    for (const idx of order) {{
+      const [x0, y0, x1, y1] = toScreen(hunt.checks[idx].box);
+      if (x1 <= clip.x || x0 >= clip.x + clip.w || y1 <= clip.y || y0 >= clip.y + clip.h) continue;
+      if (inRect(x0, y0, loupe) && inRect(x1, y1, loupe)) continue;
+      const rect = {{ idx, x0, y0, x1, y1 }};
+      if (targets.some(other => vetoOverlap(rect, other))) continue;
+      targets.push(rect);
+      if (targets.length === 48) break;
+    }}
+    // Include the brackets themselves in the pointer area, after computing IoU on the original boxes.
+    for (const r of targets) {{
+      r.x0 -= 3; r.x1 += 3; r.y0 -= 3; r.y1 += 3;
+    }}
+    return targets;
+  }}
+
+  function vetoAt(x, y) {{
+    if (!hunt.showVetoes || !inViewport(x, y, activeView)) return null;
+    return hunt.vetoTargets.find(r => inRect(x, y, r));
+  }}
+
+  function drawVetoes(clip, toScreen, loupe, abstained) {{
+    hunt.vetoTargets = visibleVetoes(clip, toScreen, loupe);
+    const hovered = vetoAt(mouseX, mouseY);
+    let anchor = null;
+    ctx.save();
+    for (const [i, r] of hunt.vetoTargets.entries()) {{
+      const {{ idx, x0, y0, x1, y1 }} = r;
+      const selected = hunt.selectedVetoIdx === idx;
+      const highlight = selected || hovered === r;
+      const arm = Math.min(14, (x1 - x0) * 0.4, (y1 - y0) * 0.4);
+      ctx.beginPath();
+      for (const [x, dx] of [[x0, 1], [x1, -1]]) {{
+        for (const [y, dy] of [[y0, 1], [y1, -1]]) {{
+          ctx.moveTo(x + arm * dx, y); ctx.lineTo(x, y); ctx.lineTo(x, y + arm * dy);
+        }}
+      }}
+      if (selected) {{
+        anchor = {{ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, col: "#FF1E8A" }};
+        ctx.setLineDash([]); ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 4 + whip.lockPulse * 2; ctx.stroke();
+      }}
+      ctx.setLineDash([4, 2]);
+      ctx.strokeStyle = highlight ? "#FF1E8A" : "rgba(255,30,138,0.48)";
+      ctx.lineWidth = highlight ? 2.2 : 1.2;
+      ctx.stroke();
+
+      if (!highlight && !(abstained && i < 3)) continue;
+      const ck = hunt.checks[idx];
+      const label = `VETO · ${{Math.round(ck.score * 100)}}%->${{Math.round(ck.hidden * 100)}}%`;
+      ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
+      const w = Math.ceil(ctx.measureText(label).width) + 16;
+      const left = Math.max(clip.x, Math.min(x0, clip.x + clip.w - w));
+      const top = y0 >= clip.y + 23 ? y0 - 23 : Math.min(y1 + 3, clip.y + clip.h - 20);
+      ctx.setLineDash([]); ctx.beginPath(); ctx.roundRect(left, top, w, 19, 9);
+      ctx.fillStyle = "#240D20"; ctx.fill();
+      ctx.lineWidth = 1; ctx.strokeStyle = "#FF1E8A"; ctx.stroke();
+      ctx.fillStyle = "#FFFFFF"; ctx.fillText(label, left + 8, top + 13);
+    }}
+    ctx.restore();
+    return anchor;
+  }}
+
   function renderHuntInspect(t, dt) {{
     ctx.fillStyle = "#06060A"; ctx.fillRect(0, 0, W, H);
     drawEdgeRails(t);
@@ -3262,10 +3584,12 @@ _HTML_PAGE = f"""<!doctype html>
     const loupeW = maximized ? 760 : 358, loupeH = minimized ? 28 : (maximized ? 544 : 520);
     const loupe = closed ? null : buttonRect(loupeX, loupeY, loupeW, loupeH);
     const overlayRight = normal ? loupeX - 10 : vx + vw;
-    const boardClip = {{ x: vx + 1, y: vy + 1, w: vw - 2, h: vh - 62 }};
     const nowS = performance.now() / 1000;
+    const ribbonOpacity = ribbonAlpha(nowS);
+    const boardClip = {{ x: vx + 1, y: vy + 1, w: vw - 2, h: vh - 2 }};
 
     hunt.hitTargets = [];
+    hunt.vetoTargets = [];
     hunt.chipTargets = [];
     hunt.pillTargets = [];
     hunt.cardTargets = [];
@@ -3283,13 +3607,14 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#06060A"; ctx.fillText(pillTxt, 34, 26);
 
+    const queryX = drawSpeedPill(nowS);
     const modeTag = hunt.isOffline
       ? "OFFLINE RUST+CV"
       : (hunt.isDemo ? "RECORDED JEV RUN" : `finder.py --${{hunt.mode === "find_all" ? "find --all" : hunt.mode}}`);
     ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#FFFFFF";
     const qShort = hunt.query.length > 34 ? hunt.query.slice(0, 33) + "…" : hunt.query;
-    ctx.fillText(`${{modeTag}}  //  "${{qShort}}"`, 172, 27);
+    ctx.fillText(`${{modeTag}}  //  "${{qShort}}"`, queryX, 27, 788 - queryX);
 
     let rightEdge = W - 26;
     if (hunt.matches.length > 0 || (hunt.done && hunt.categories.length > 0)) {{
@@ -3301,19 +3626,18 @@ _HTML_PAGE = f"""<!doctype html>
 
     const rTxt = hunt.done
       ? (hunt.isOffline
-        ? `${{(hunt.proposals || 0).toLocaleString()}} PROPOSALS · ${{Math.round(hunt.searchMs || 0)}} ms · 0 API`
+        ? `${{(hunt.proposals || 0).toLocaleString()}} PROPOSALS · 0 API`
         : `${{hunt.requests}} REQ · ${{hunt.tokens.toLocaleString()}} TOK · $${{hunt.costUsd.toFixed(6)}}`)
-      : `${{hunt.tiles.length}} TILES · ${{hunt.checks.length}} CHECKS · ${{hunt.matches.length}} LOCKED`;
+      : `${{hunt.tileCount}} TILES · ${{hunt.checks.length}} CHECKS · ${{hunt.matches.length}} LOCKED`;
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8"; ctx.fillText(rTxt, rightEdge - ctx.measureText(rTxt).width, 27);
     drawIridescentBar(26, 44, W - 52, 2);
 
-    // Camera motion: 3-phase Non-Linear Horizontal Whip-Snap OR smooth dive OR critically-damped glide!
-    const activeMatch = hunt.matches[hunt.selectedMatchIdx] || null;
-    const latestCheck = hunt.checks.length > 0 ? hunt.checks[hunt.checks.length - 1] : null;
-    const focusBox = activeMatch
-      ? activeMatch.box_xywh
-      : (latestCheck ? latestCheck.box : (hunt.refines.length > 0 ? hunt.refines[hunt.refines.length - 1].box : null));
+    if (hunt.running) advanceLoupe(nowS);
+    const selectedVeto = hunt.checks[hunt.selectedVetoIdx];
+    const activeMatch = selectedVeto || (hunt.running && hunt.loupeFocus?.matchIdx == null)
+      ? null : hunt.matches[hunt.selectedMatchIdx];
+    const focusBox = selectedVeto?.box || activeMatch?.box_xywh || (hunt.running ? hunt.loupeFocus?.box : null);
 
     let sx = 1, sy = 1, ox = 0, oy = 0;
     if (imgFull.complete && imgFull.naturalWidth > 0) {{
@@ -3321,59 +3645,8 @@ _HTML_PAGE = f"""<!doctype html>
       hunt.boardW = bw; hunt.boardH = bh;
 
       if (whip.active) {{
-        whip.elapsed += dt;
-        const u = clamp01(whip.elapsed / whip.duration);
-        if (whip.mode === "dive") {{
-          const e = easeWhip(u);
-          hunt.camFx = whip.startFx + (whip.endFx - whip.startFx) * e;
-          hunt.camFy = whip.startFy + (whip.endFy - whip.startFy) * e;
-          const over = u > 0.78 ? (1 + 0.04 * Math.sin(((u - 0.78) / 0.22) * Math.PI)) : 1;
-          hunt.camZoom = (whip.startZoom + (whip.endZoom - whip.startZoom) * e) * over;
-          whip.velNorm = Math.sin(u * Math.PI) * 0.45;
-          whip.lockPulse = u > 0.72 ? Math.sin(((u - 0.72) / 0.28) * Math.PI) : 0;
-        }} else if (u < 0.22) {{
-          // Phase 1 (0.00..0.22): Anticipation pull-back zoom-out + counter-wind!
-          const p1 = u / 0.22;
-          const e1 = 1 - Math.pow(1 - p1, 3);
-          const wind = -whip.dir * Math.min(34, Math.abs(whip.endFx - whip.startFx) * 0.045) * Math.sin(p1 * Math.PI);
-          hunt.camFx = whip.startFx + wind;
-          hunt.camFy = whip.startFy;
-          hunt.camZoom = whip.startZoom + (whip.pullZoom - whip.startZoom) * e1;
-          whip.velNorm = p1 * 0.22;
-          whip.lockPulse = 0;
-        }} else if (u < 0.78) {{
-          // Phase 2 (0.22..0.78): Velocity-warped horizontal whip-pan via cubic-bezier(0.16, 1, 0.3, 1)!
-          const p2 = (u - 0.22) / 0.56;
-          const eX = easeWhip(p2);
-          const eY = cubicBezier(0.24, 0.96, 0.36, 1.0, p2);
-          const prevFx = hunt.camFx;
-          hunt.camFx = whip.startFx + (whip.endFx - whip.startFx) * eX;
-          hunt.camFy = whip.startFy + (whip.endFy - whip.startFy) * eY;
-          const overZoom = whip.endZoom * 1.045;
-          hunt.camZoom = whip.pullZoom + (overZoom - whip.pullZoom) * easeWhip(p2);
-          const vxPx = Math.abs(hunt.camFx - prevFx) / Math.max(0.004, dt);
-          whip.velNorm = clamp01(vxPx / 2100);
-          whip.lockPulse = 0;
-        }} else {{
-          // Phase 3 (0.78..1.00): Elastic micro-overshoot snap-lock settle (1.045x -> 1.00x)!
-          const p3 = (u - 0.78) / 0.22;
-          const overX = whip.dir * 7 * Math.sin(p3 * Math.PI) * (1 - p3);
-          hunt.camFx = whip.endFx + overX;
-          hunt.camFy = whip.endFy;
-          const zBounce = 1.0 + 0.045 * Math.cos(p3 * Math.PI * 0.5) * (1 - p3);
-          hunt.camZoom = whip.endZoom * zBounce;
-          whip.velNorm = (1 - p3) * 0.16;
-          whip.lockPulse = Math.sin(p3 * Math.PI);
-        }}
-        if (u >= 1.0) {{
-          whip.active = false;
-          whip.velNorm = 0;
-          whip.lockPulse = 0;
-          hunt.camFx = whip.endFx;
-          hunt.camFy = whip.endFy;
-          hunt.camZoom = whip.endZoom;
-        }}
-      }} else if (hunt.userZoomPan) {{
+        updateCameraWhip(dt);
+      }} else if (hunt.userZoomPan || whip.locked) {{
         whip.velNorm *= 0.8;
         whip.lockPulse *= 0.8;
       }} else {{
@@ -3398,7 +3671,7 @@ _HTML_PAGE = f"""<!doctype html>
       activeView = {{ vx, vy, vw, vh, bw, bh, baseScale, scale, ox, oy, mode: "hunt", loupe }};
 
       drawBoardView(imgFull, vx, vy, vw, vh, ox, oy, sw, sh);
-      if (hunt.userZoomPan && hunt.camZoom > 1.04) {{
+      if (hunt.userZoomPan && hunt.camZoom > 1.04 && !hunt.running) {{
         const zLbl = `${{hunt.camZoom.toFixed(1)}}x · DRAG TO PAN · DBL-CLICK RESET`;
         ctx.font = '700 9.5px "Cascadia Mono", Consolas, monospace';
         const zw = Math.ceil(ctx.measureText(zLbl).width + 14);
@@ -3451,126 +3724,16 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.fillStyle = whip.accentCol; ctx.fillText(wBadge, vx + 18, vy + 23);
     }}
 
-    // Live running multi-category count strip along top-left of board viewport
-    if (hunt.categories.length > 1 && whip.velNorm <= 0.08) {{
-      let bx = vx + 10;
-      const by = vy + 10;
-      ctx.font = '700 9.5px "Cascadia Mono", Consolas, monospace';
-      for (const c of hunt.categories) {{
-        const cCol = catColor(c.index);
-        const lbl = `${{c.query.slice(0, 15).toUpperCase()}} · ${{c.count}}`;
-        const bwP = Math.ceil(ctx.measureText(lbl).width + 20);
-        if (bx + bwP > (closed ? vx + vw - 106 : loupeX - 18)) break;
-        ctx.fillStyle = "rgba(6,7,12,0.88)"; ctx.fillRect(bx, by, bwP, 18);
-        ctx.strokeStyle = c.count === 0 ? "rgba(130,142,166,0.45)" : cCol;
-        ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, bwP - 1, 17);
-        ctx.fillStyle = c.count === 0 ? "#6E7A90" : cCol; ctx.fillRect(bx + 5, by + 6, 6, 6);
-        ctx.fillStyle = c.count === 0 ? "#8A96AC" : "#FFFFFF"; ctx.fillText(lbl, bx + 15, by + 13);
-        bx += bwP + 6;
-      }}
-    }}
+    if (hunt.running) drawLiveScan(boardClip, toScreen, nowS);
 
-    // Living horizontal neon radar scanline while hunting
-    if (hunt.running) {{
-      const scanY = vy + ((t * 310) % vh);
-      ctx.fillStyle = "rgba(0,240,255,0.72)"; ctx.fillRect(vx, scanY, vw, 2);
-      ctx.fillStyle = "rgba(255,30,138,0.42)"; ctx.fillRect(vx, scanY - 5, vw, 1.5);
-    }}
-
-    // Wave 0/1: Category-colored Neon Radar Tiles
-    for (const tl of hunt.tiles) {{
-      const age = Math.max(0, nowS - tl.addedAt);
-      const [x0, y0, x1, y1] = toScreen(tl.box);
-      const tCol = catColor(tl.categoryIndex ?? 0);
-      if (tl.hot) {{
-        const pulse = hunt.done ? 0.14 : (0.28 + 0.18 * Math.sin(t * 7 + x0 * 0.02));
-        const flash = age < 0.22 ? (1 - age / 0.22) : 0;
-        ctx.fillStyle = hexAlpha(tCol, (pulse * 0.26 + flash * 0.22).toFixed(3));
-        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-        if (flash > 0.1) {{
-          ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 1.5;
-          ctx.strokeRect(x0 + 2.5, y0, x1 - x0, y1 - y0);
-        }}
-        ctx.strokeStyle = hunt.done ? hexAlpha(tCol, 0.28) : tCol;
-        ctx.lineWidth = hunt.done ? 1 : 1.5;
-        ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
-        if (!hunt.done && x0 < overlayRight - 60) {{
-          const tag = `${{Math.round(tl.score * 100)}}%${{tl.multi === "several" ? " MULTI" : ""}}`;
-          ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
-          const tw = ctx.measureText(tag).width + 10;
-          const ly = Math.max(vy + 32, y0 + 4);
-          ctx.fillStyle = "rgba(6,7,12,0.88)"; ctx.fillRect(x0 + 4, ly, tw, 15);
-          ctx.fillStyle = tCol; ctx.fillText(tag, x0 + 9, ly + 11);
-        }}
-      }} else {{
-        const fade = Math.max(0.06, 0.36 * Math.exp(-age * 1.3));
-        ctx.strokeStyle = hexAlpha(tCol, fade.toFixed(3));
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1);
-      }}
-    }}
-
-    // Wave 1: Animated IOR Neutral Gray Masking (clears cleanly upon completion!)
-    if (!hunt.done) {{
-      for (const im of hunt.iorMasks) {{
-        const age = Math.max(0, nowS - im.addedAt);
-        const e = easeExpoOut(clamp01(age / 0.28));
-        for (const mb of im.maskedBoxes) {{
-          const [x0, y0, x1, y1] = toScreen(mb);
-          const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
-          const mw = Math.max(18, (x1 - x0 + 10) * e), mh = Math.max(18, (y1 - y0 + 10) * e);
-          ctx.save();
-          ctx.globalAlpha = 0.86;
-          ctx.fillStyle = "#808080"; ctx.fillRect(mx - mw / 2, my - mh / 2, mw, mh);
-          ctx.fillStyle = iorHatchPat; ctx.fillRect(mx - mw / 2, my - mh / 2, mw, mh);
-          ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 1.2;
-          ctx.strokeRect(mx - mw / 2 + 0.5, my - mh / 2 + 0.5, mw - 1, mh - 1);
-          ctx.font = '700 9.5px "Cascadia Mono", Consolas, monospace';
-          ctx.fillStyle = "#06060A"; ctx.fillRect(mx - mw / 2, Math.max(vy + 4, my - mh / 2 - 16), 72, 15);
-          ctx.fillStyle = "#00F0FF"; ctx.fillText(`IOR MASK #${{im.round}}`, mx - mw / 2 + 4, Math.max(vy + 15, my - mh / 2 - 5));
-          ctx.restore();
-        }}
-      }}
-    }}
-
-    // Wave 3: Live Causal Erase Test Animations (`show -> hide` blinking mask + VETO glitch!)
-    for (const ck of hunt.checks) {{
-      const age = Math.max(0, nowS - ck.addedAt);
-      const [x0, y0, x1, y1] = toScreen(ck.box);
-      if (x1 < boardClip.x || x0 > overlayRight || y1 < boardClip.y || y0 > boardClip.y + boardClip.h) continue;
-      if (age < 0.72) {{
-        const hideOn = Math.floor(age * 9) % 2 === 0;
-        if (hideOn) {{
-          ctx.fillStyle = "rgba(128,128,128,0.88)"; ctx.fillRect(x0 - 3, y0 - 3, x1 - x0 + 6, y1 - y0 + 6);
-          ctx.fillStyle = iorHatchPat; ctx.fillRect(x0 - 3, y0 - 3, x1 - x0 + 6, y1 - y0 + 6);
-        }}
-        const lbl = `ERASE ${{Math.round(ck.score * 100)}}% -> ${{Math.round(ck.hidden * 100)}}%`;
-        drawCvBox(x0 - 6, y0 - 6, x1 + 6, y1 + 6, "#00F0FF", 12, true, lbl, "", boardClip);
-      }} else if (!ck.accepted) {{
-        const shake = age < 1.1 ? Math.sin(age * 55) * 3 : 0;
-        const alpha = hunt.done ? 0.52 : 0.85;
-        ctx.save(); ctx.globalAlpha = alpha;
-        const ckLbl = (hunt.mode === "logo" && Math.abs(ck.score - ck.hidden) < 0.001)
-          ? `DECOY · ${{Math.round(ck.score * 100)}}%`
-          : `VETO · ${{Math.round(ck.score * 100)}}%->${{Math.round(ck.hidden * 100)}}%`;
-        drawCvBox(
-          x0 - 5 + shake, y0 - 5, x1 + 5 + shake, y1 + 5,
-          "#FF1E8A", 8, age < 1.1,
-          ckLbl,
-          "", boardClip
-        );
-        ctx.restore();
-      }}
-    }}
-
-    // Wave 4: Category-Colored Numbered Verified Matches + Elastic Snap-Lock Flash!
+    // Verified matches and interactive rejection reticles.
     const navOrdered = getFilteredMatches(true);
     const visibleClip = {{ x: boardClip.x, y: boardClip.y, w: Math.min(boardClip.w, overlayRight - boardClip.x), h: boardClip.h }};
     let activeCtr = null;
     for (let k = 0; k < navOrdered.length; k++) {{
       const {{ m, origIdx }} = navOrdered[k];
       const [x0, y0, x1, y1] = toScreen(m.box_xywh);
-      const isSel = origIdx === hunt.selectedMatchIdx;
+      const isSel = m === activeMatch;
       const cx = (x0 + x1) * 0.5, cy = (y0 + y1) * 0.5;
       if (isSel) activeCtr = {{ cx, cy, col: catColor(m.category_index ?? 0) }};
       // Skip completely off-screen or loupe-occluded boxes so stray labels never pile on edges!
@@ -3581,7 +3744,6 @@ _HTML_PAGE = f"""<!doctype html>
 
       const col = catColor(m.category_index ?? 0);
       const dropPct = Math.round(Number(m.causal_drop ?? (m.score - (m.hidden ?? 0))) * 100);
-      const flashPad = isSel ? Math.round(whip.lockPulse * 14) : 0;
       const rawCat = String(m.category || "").toUpperCase();
       const catShort = hunt.categories.length > 1
         ? ` ${{rawCat.length > 14 ? rawCat.slice(0, 13) + "…" : rawCat}}`
@@ -3601,18 +3763,23 @@ _HTML_PAGE = f"""<!doctype html>
             : `SHOW ${{Math.round(Number(m.score ?? 0) * 100)}}% -> HIDE ${{Math.round(Number(m.hidden ?? 0) * 100)}}%`))
         : "";
       drawCvBox(
-        x0 - 8 - flashPad, y0 - 8 - flashPad, x1 + 8 + flashPad, y1 + 8 + flashPad,
-        isSel ? (whip.lockPulse > 0.3 ? "#FFFFFF" : col) : col,
+        x0 - 8, y0 - 8, x1 + 8, y1 + 8,
+        isSel && whip.lockPulse > 0.3 ? "#FFFFFF" : col,
         isSel ? 15 : 10,
         isSel,
-        topBoxLbl,
+        hunt.running && !isSel ? "" : topBoxLbl,
         botBoxLbl,
         visibleClip
       );
       if (isSel) {{
-        drawStar(x1 + 10 + flashPad, y0 - 10 - flashPad, 10 + whip.lockPulse * 9 + Math.sin(t * 6) * 2, "#FFFFFF");
+        drawStar(x1 + 10, y0 - 10, 10 + Math.sin(t * 6) * 2, "#FFFFFF");
       }}
     }}
+    if (hunt.showVetoes) {{
+      const vetoCtr = drawVetoes(visibleClip, toScreen, loupe, isVeto);
+      if (vetoCtr) activeCtr = vetoCtr;
+    }}
+    if (hunt.running) drawLiveScanHud(vx + 10, vy + 10, closed ? vx + vw - 106 : loupeX - 10, nowS, dt);
     ctx.restore();
 
     if (closed) {{
@@ -3624,7 +3791,7 @@ _HTML_PAGE = f"""<!doctype html>
         ? (hunt.isReplay ? "saved replay // offline rust+cv" : "offline match // rust + opencv")
         : (hunt.isReplay ? "saved replay // jev-1.16.0" : (hunt.isDemo ? "recorded run // jev-1.16.0" : `finder.py --${{hunt.mode}}`));
       const lw = drawScene07Window(loupeX, loupeY, loupeW, loupeH, loupeTitle, {{
-        ghosts: minimized ? 0 : 1, dx: 12, dy: -10, barH: 28, pinkBar: isVeto, checker: false, interactive: true
+        ghosts: minimized ? 0 : 1, dx: 12, dy: -10, barH: 28, pinkBar: isVeto || Boolean(selectedVeto), checker: false, interactive: true
       }});
       Object.assign(loupeBtnRects, lw.winBtns);
       hunt.actionTargets.push(
@@ -3651,7 +3818,13 @@ _HTML_PAGE = f"""<!doctype html>
     const ribW = normal ? loupeX - vx - 20 : vw - 16;
     const ribY = maximized ? loupeY + loupeH + 4 : vy + vh - 56;
     const ribAcc = isLocked ? "#CCFF00" : (isVeto ? "#FF1E8A" : "#00F0FF");
-    drawNarrativeRibbon(vx + 8, ribY, ribW, 48, hunt.stepNum, hunt.stageHead, hunt.storyLine, ribAcc);
+    if (ribbonOpacity > 0) {{
+      ctx.save();
+      ctx.globalAlpha = ribbonOpacity;
+      drawNarrativeRibbon(vx + 8, ribY, ribW, 48, hunt.stepNum, hunt.stageHead, hunt.storyLine, ribAcc, true);
+      ctx.restore();
+      hunt.actionTargets.push({{ action: "ribbon_dismiss", ...buttonRect(vx + 8, ribY, ribW, 48) }});
+    }}
 
     // Bottom Audio Deck + Shortcut Strip
     drawAudioDeck(26, H - 54, 412, 44, t);
@@ -3659,6 +3832,7 @@ _HTML_PAGE = f"""<!doctype html>
       ["[<-] PREV", "step_prev"],
       ["[->] NEXT", "step_next"],
       ["[G] MATCH GRID", "toggle_arrange"],
+      [hunt.showVetoes ? "[V] VETOES" : "[V] VETOES OFF", "toggle_vetoes"],
       ["[I] CROPS", "open_crops"],
       ["[TAB] ZOOM", "toggle_zoom"],
       ["[S] SEARCH", "toggle_sidebar"],
@@ -3666,8 +3840,8 @@ _HTML_PAGE = f"""<!doctype html>
   }}
 
   function drawHuntLoupe(lw, imgFull, focusBox, activeMatch, navOrdered, isVeto, nowS, maximized) {{
-    const activeAccent = activeMatch ? catColor(activeMatch.category_index ?? 0) : "#00F0FF";
-    // Macro zoomed crop straight from native full-res board image + 1px ordered Bayer dissolve!
+    const veto = hunt.checks[hunt.selectedVetoIdx];
+    const activeAccent = veto ? "#FF1E8A" : (activeMatch ? catColor(activeMatch.category_index ?? 0) : "#00F0FF");
     const cx0 = lw.ix + 14, cy0 = lw.iy + 14, cw = lw.iw - 28, ch = maximized ? 330 : 184;
     const loupeBox = focusBox;
     if (loupeBox && imgFull.complete && imgFull.naturalWidth > 0) {{
@@ -3676,9 +3850,7 @@ _HTML_PAGE = f"""<!doctype html>
       const sW = Math.min(imgFull.naturalWidth, side), sH = Math.min(imgFull.naturalHeight, side * (ch / cw));
       const sx0 = Math.max(0, Math.min(imgFull.naturalWidth - sW, bx + bwC / 2 - sW / 2));
       const sy0 = Math.max(0, Math.min(imgFull.naturalHeight - sH, by + bhC / 2 - sH / 2));
-      drawLoupeCrop(imgFull, sx0, sy0, sW, sH, cx0, cy0, cw, ch);
-      const rev = easeExpoOut(clamp01((nowS - hunt.loupeRevealAt) / 0.36));
-      drawBayerCurtain(cx0, cy0, cw, ch, rev);
+      drawLoupeCrop(imgFull, sx0, sy0, sW, sH, cx0, cy0, cw, ch, nowS, hunt.loupeFade);
       const tx0 = cx0 + ((bx - sx0) / sW) * cw - 6;
       const ty0 = cy0 + ((by - sy0) / sH) * ch - 6;
       const tx1 = cx0 + ((bx + bwC - sx0) / sW) * cw + 6;
@@ -3698,7 +3870,25 @@ _HTML_PAGE = f"""<!doctype html>
     // Causal Proof / Match Detail under loupe crop
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#FFFFFF";
-    if (activeMatch) {{
+    if (veto) {{
+      const heading = `VETO #${{veto.index + 1}} · [${{veto.box[0]}}, ${{veto.box[1]}}] · REJECTED`;
+      ctx.fillText(heading, cx0, cy0 + ch + 18, hunt.matches.length ? cw - 122 : cw);
+      if (hunt.matches.length) {{
+        const back = buttonRect(cx0 + cw - 114, cy0 + ch + 4, 114, 21);
+        drawPill(back, "[BACK TO HITS]", "#00F0FF");
+        hunt.actionTargets.push({{ action: "back_to_hits", ...back }});
+      }}
+      const audit = [
+        String(veto.identity_choice || "").replace(/[_-]+/g, " ").toUpperCase(),
+        veto.identity_exact_prob != null ? `EXACT ${{Math.round(veto.identity_exact_prob * 100)}}%` : "",
+        veto.identity_score != null ? `${{veto.identity_score.toFixed(1)}}/3` : "",
+      ].filter(Boolean).join(" · ");
+      ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
+      ctx.fillStyle = activeAccent;
+      if (audit) ctx.fillText(audit, cx0, cy0 + ch + 33, cw);
+      const scores = `SHOW ${{Math.round(veto.score * 100)}}% -> HIDE ${{Math.round(veto.hidden * 100)}}%`;
+      ctx.fillText(scores, cx0, cy0 + ch + (audit ? 47 : 34), cw);
+    }} else if (activeMatch) {{
       const navPos = Math.max(0, navOrdered.findIndex(item => item.origIdx === hunt.selectedMatchIdx));
       const catBadge = activeMatch.category ? ` · ${{activeMatch.category.slice(0, 14).toUpperCase()}}` : "";
       ctx.fillText(`#${{navPos + 1}}/${{Math.max(1, navOrdered.length)}}${{catBadge}} · [${{activeMatch.box_xywh[0]}}, ${{activeMatch.box_xywh[1]}}]`, cx0, cy0 + ch + 20);
@@ -3730,7 +3920,7 @@ _HTML_PAGE = f"""<!doctype html>
     }}
 
     // Clickable Match Gallery / Causal Check List inside loupe (ordered left-to-right!)
-    const galleryY = cy0 + ch + (maximized ? 54 : 58);
+    const galleryY = cy0 + ch + (veto ? 63 : maximized ? 54 : 58);
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#6E7A90";
     ctx.fillText(
@@ -3754,7 +3944,7 @@ _HTML_PAGE = f"""<!doctype html>
       for (let j = 0; j < slice.length; j++) {{
         const navIdx = pageStart + j;
         const {{ m, origIdx }} = slice[j];
-        const sel = origIdx === hunt.selectedMatchIdx;
+        const sel = m === activeMatch;
         const mCol = catColor(m.category_index ?? 0);
         const rx = colX(j), ry = rowY(j);
         hunt.chipTargets.push({{ idx: origIdx, x0: rx - 4, y0: ry - 4, x1: rx + colW + 4, y1: ry + 34 }});
@@ -3795,14 +3985,10 @@ _HTML_PAGE = f"""<!doctype html>
 
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8";
-    const footTxt = hunt.isOffline
-      ? `${{hunt.isReplay ? "REPLAY · " : ""}}OFFLINE RUST+CV · ${{Math.round(hunt.searchMs || 0)}} ms · [G] MATCH GRID`
-      : (hunt.isReplay
-        ? `REPLAY · ${{hunt.requests}} req · ${{hunt.tokens.toLocaleString()}} tok · $${{hunt.costUsd.toFixed(6)}}`
-        : (hunt.isDemo
-          ? "RECORDED JEV RUN · [G] MATCH GRID · [<-/->] STEP"
-          : `${{hunt.requests}} req · ${{hunt.tokens.toLocaleString()}} tok · $${{hunt.costUsd.toFixed(6)}}`));
-    ctx.fillText(footTxt, cx0, lw.iy + lw.ih - 12, cw);
+    const footer = hunt.isOffline ? "OFFLINE RUST+CV · [G] MATCH GRID"
+      : (hunt.isDemo ? "RECORDED JEV RUN · [G] MATCH GRID"
+        : `${{hunt.requests}} req · ${{hunt.tokens.toLocaleString()}} tok · $${{hunt.costUsd.toFixed(6)}}`);
+    ctx.fillText(`${{speedText(nowS * 1000)}} · ${{hunt.isReplay ? "REPLAY · " : ""}}${{footer}}`, cx0, lw.iy + lw.ih - 12, cw);
   }}
 
   function renderWorkspace(t) {{
@@ -4073,6 +4259,7 @@ _HTML_PAGE = f"""<!doctype html>
       if (wsCam.zoom <= 1.05 && activeView) {{ wsCam.fx = activeView.bw * 0.5; wsCam.fy = activeView.bh * 0.5; }}
       return;
     }}
+    whip.active = whip.locked = false;
     hunt.userZoomPan = false;
     zoomToggle = !zoomToggle;
     sendKey("tab");
@@ -4156,7 +4343,8 @@ _HTML_PAGE = f"""<!doctype html>
         if (panDrag.mode === "workspace") {{
           wsCam.fx = nFx; wsCam.fy = nFy;
         }} else {{
-          whip.active = false;
+          hunt.ribbonDismissed = true;
+          whip.active = whip.locked = false;
           hunt.userZoomPan = true;
           hunt.camFx = nFx; hunt.camFy = nFy;
         }}
@@ -4172,7 +4360,8 @@ _HTML_PAGE = f"""<!doctype html>
       const hit = r => inRect(mx, my, r);
       const hovered = hunt.viewMode === "arrange"
         ? hunt.cardTargets.some(hit) || hunt.pillTargets.some(hit)
-        : hunt.chipTargets.some(hit) || (inViewport(mx, my, activeView) && hunt.hitTargets.some(hit));
+        : hunt.chipTargets.some(hit) || (inViewport(mx, my, activeView) &&
+          (hunt.hitTargets.some(hit) || hunt.vetoTargets.some(hit)));
       if (hovered) {{ canvas.style.cursor = "pointer"; return; }}
     }}
     if ((currentScene === "workspace" || (currentScene === "hunt" && hunt.viewMode === "inspect")) && inViewport(mx, my, activeView)) {{
@@ -4207,6 +4396,7 @@ _HTML_PAGE = f"""<!doctype html>
     if (activeView.mode === "workspace") {{
       wsCam.zoom = 1.0; wsCam.fx = activeView.bw * 0.5; wsCam.fy = activeView.bh * 0.5;
     }} else if (activeView.mode === "hunt") {{
+      whip.active = whip.locked = false;
       hunt.userZoomPan = false; zoomToggle = false;
     }}
   }});
@@ -4241,7 +4431,8 @@ _HTML_PAGE = f"""<!doctype html>
       wsCam.fx = nFx;
       wsCam.fy = nFy;
     }} else {{
-      whip.active = false;
+      hunt.ribbonDismissed = true;
+      whip.active = whip.locked = false;
       hunt.userZoomPan = true;
       hunt.camZoom = newZoom;
       hunt.camFx = nFx;
@@ -4257,6 +4448,15 @@ _HTML_PAGE = f"""<!doctype html>
 
     sfx.shutterClick(false);
     switch (action) {{
+      case "ribbon_dismiss": hunt.ribbonDismissed = true; break;
+      case "toggle_vetoes":
+        hunt.showVetoes = !hunt.showVetoes;
+        if (!hunt.showVetoes) {{
+          hunt.vetoTargets = [];
+          clearVetoSelection();
+        }}
+        break;
+      case "back_to_hits": return clearVetoSelection();
       case "step_prev": return window.stepScene(-1);
       case "step_next": return window.stepScene(1);
       case "toggle_arrange": return window.toggleArrangeMode();
@@ -4322,6 +4522,14 @@ _HTML_PAGE = f"""<!doctype html>
       }}
     }}
     if (!inViewport(mx, my, activeView)) return;
+    const v = vetoAt(mx, my);
+    if (v) {{
+      hunt.selectedVetoIdx = v.idx;
+      if (hunt.loupeState === "closed" || hunt.loupeState === "minimized") hunt.loupeState = "normal";
+      snapToBox(hunt.checks[v.idx].box, "#FF1E8A");
+      sfx.shutterClick(false);
+      return;
+    }}
     for (const h of hunt.hitTargets) {{
       if (mx >= h.x0 && mx <= h.x1 && my >= h.y0 && my <= h.y1) {{
         triggerCameraWhip(h.idx, 0, "whip");
@@ -4344,7 +4552,20 @@ _HTML_PAGE = f"""<!doctype html>
   const promptLbl = document.getElementById("prompt-lbl");
   const keyLbl = document.getElementById("key-lbl");
   const inPrompt = document.getElementById("in-prompt");
+  const maxMatchesRow = document.getElementById("max-matches-row");
+  const inMaxMatches = document.getElementById("in-max-matches");
   const inKey = document.getElementById("in-key");
+  if (inMaxMatches) {{
+    try {{
+      const savedMax = parseInt(window.localStorage?.getItem("jev_max_matches") || "", 10);
+      if (Number.isFinite(savedMax) && savedMax >= 1 && savedMax <= 200) inMaxMatches.value = String(savedMax);
+    }} catch (_) {{}}
+    inMaxMatches.addEventListener("change", () => {{
+      const clamped = Math.max(1, Math.min(200, parseInt(inMaxMatches.value, 10) || 48));
+      inMaxMatches.value = String(clamped);
+      try {{ window.localStorage?.setItem("jev_max_matches", String(clamped)); }} catch (_) {{}}
+    }});
+  }}
   const liveStatus = document.getElementById("live-status");
   let logoWhereDraft = "";
   let findQueryDraft = "";
@@ -4605,6 +4826,7 @@ _HTML_PAGE = f"""<!doctype html>
     document.getElementById("m-find").className = "mode-btn" + (m === "find" ? " sel" : "");
     document.getElementById("m-all").className = "mode-btn" + (m === "find_all" ? " sel-all" : "");
     logoField.style.display = "flex";
+    if (maxMatchesRow) maxMatchesRow.style.display = m === "find_all" ? "flex" : "none";
     if (m === "logo") {{
       promptLbl.textContent = "Location Filter (optional --where)";
       inPrompt.placeholder = "e.g. left side of the board";
@@ -5002,8 +5224,7 @@ _HTML_PAGE = f"""<!doctype html>
       }};
       es.onerror = () => {{
         if (hunt.running) {{
-          hunt.running = false;
-          hunt.done = true;
+          finishHunt(performance.now() / 1000);
           if (hunt.matches.length === 0) {{
             hunt.status = "error";
             hunt.stageHead = "CONNECTION ENDED";
@@ -5069,6 +5290,9 @@ _HTML_PAGE = f"""<!doctype html>
     const typedKey = inKey.value.trim();
     const looksLikeOxfordClause = /, and /i.test(promptVal);
     const effectiveMode = (huntMode !== "logo" && promptVal.includes(",") && !looksLikeOxfordClause) ? "find_all" : huntMode;
+    const maxMatchesVal = inMaxMatches
+      ? Math.max(1, Math.min(200, parseInt(inMaxMatches.value, 10) || 48))
+      : 48;
     try {{
       await launchStreamHunt({{
         demo: false,
@@ -5079,6 +5303,7 @@ _HTML_PAGE = f"""<!doctype html>
         logo_id: selLogo ? selLogo.id : "",
         logo_name: selLogo ? selLogo.name : "",
         ref_ids: activeRefIds,
+        max_matches: maxMatchesVal,
         query: promptVal,
         where: huntMode === "logo" ? promptVal : "",
         api_key: typedKey,
@@ -5121,6 +5346,10 @@ _HTML_PAGE = f"""<!doctype html>
     else if (k === "ArrowDown" && currentScene === "hunt" && hunt.viewMode === "arrange") {{ ev.preventDefault(); cycleCategoryFilter(1); }}
     else if (k === "Tab") {{ ev.preventDefault(); toggleZoom(); }}
     else if (k.toLowerCase() === "g") {{ ev.preventDefault(); window.toggleArrangeMode(); }}
+    else if (k.toLowerCase() === "v" && !ev.ctrlKey && !ev.metaKey && currentScene === "hunt" && hunt.viewMode === "inspect") {{
+      ev.preventDefault();
+      if (!ev.repeat) runCanvasAction("toggle_vetoes");
+    }}
     else if (k.toLowerCase() === "i" && currentScene === "hunt") {{ ev.preventDefault(); window.toggleCropMode(); }}
     else if (k.toLowerCase() === "o" && currentScene === "hunt" && hunt.viewMode === "arrange") {{ ev.preventDefault(); cycleSortMode(); }}
     else if (k.toLowerCase() === "s") {{ ev.preventDefault(); window.toggleSearchPanel(); }}
@@ -5152,6 +5381,13 @@ _HTML_PAGE = f"""<!doctype html>
     categories: hunt.categories.map(c => ({{ index: c.index, query: c.query, count: c.count }})),
     activeCatFilter: hunt.activeCatFilter,
     selectedMatchIdx: hunt.selectedMatchIdx,
+    selectedVetoIdx: hunt.selectedVetoIdx,
+    showVetoes: hunt.showVetoes,
+    vetoRects: hunt.vetoTargets.map(r => ({{ ...r }})),
+    ribbonVisible: currentScene === "hunt" && hunt.viewMode === "inspect" && ribbonAlpha(performance.now() / 1000) > 0,
+    speedText: speedText(),
+    loupeHoldMs: LOUPE_HOLD_MS,
+    loupeCrossfadeActive: performance.now() / 1000 < cropFadeStart + cropFadeDuration,
     sortMode: hunt.sortMode,
     arrangeIsolate: hunt.arrangeIsolate,
     whipActive: whip.active,
@@ -6305,7 +6541,7 @@ class WebPreviewServer:
             logo_du = req.get("logo_data_url")
             query = str(req.get("query") or req.get("prompt") or "").strip()
             where = str(req.get("where") or "").strip()
-            max_matches = max(1, min(64, int(req.get("max_matches") or 48)))
+            max_matches = max(1, min(200, int(req.get("max_matches") or 48)))
             ref_pairs = list(predecoded_refs or [])
             ref_bgrs = [pair[0] for pair in ref_pairs]
             ref_names = [pair[1] for pair in ref_pairs]
@@ -6547,6 +6783,11 @@ class WebPreviewServer:
                                         "hidden": float(ck.get("hidden", 0.0)),
                                         "causal_drop": float(ck.get("causal_drop", 0.0)),
                                         "accepted": bool(ck.get("accepted", False)),
+                                        **{
+                                            key: ck[key]
+                                            for key in ("identity_choice", "identity_exact_prob", "identity_score", "identity_passed")
+                                            if ck.get(key) is not None
+                                        },
                                     },
                                     secret=api_key,
                                 )
