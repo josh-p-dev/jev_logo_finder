@@ -113,7 +113,7 @@ Response answer
 - **Inspect `probabilities`**, not just `score`: a bimodal `(0.5, 0.0, 0.5)` and a peaked `(0.0, 1.0, 0.0)` both yield `score = 1.0`, distinguishable via `probabilities` and `confidence`.
 - Do **not** use `score` to interpolate exact continuous quantities (`model-jaggedness.md`).
 
-### 4. `box` — Spatial Bounding Box (`jev-1.14.0` + Images Header)
+### 4. `box` — Spatial Bounding Box (`jev-1.14.0+` / `jev-1.16.0` LTSafe + Images Header)
 
 - **Use when:** Localizing a single target inside an image. Takes **no `criteria`**.
 - **Always returns a box**, even if target is absent → **always pair with a companion `noul`** in the same request.

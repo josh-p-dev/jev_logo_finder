@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/readme/hero-banner.svg" alt="*typesafe logo finder — fast Jev 1.14.0 visual search with zero false alarms" width="100%">
+  <img src="assets/readme/hero-banner.svg" alt="*typesafe logo finder — fast Jev 1.16.0 visual search with zero false alarms" width="100%">
 </p>
 
 <p align="center">
@@ -10,9 +10,9 @@
   <a href="docs/RESEARCH.md#blind-round-2"><img src="https://img.shields.io/badge/blind%20R2-47%2F48%20(0%20FA)-B8FF00?style=flat-square&labelColor=070812" alt="47/48 Blind R2"></a>
 </p>
 
-**It find typesafe logo fast** — or anything else you type. Give it a cluttered image and a tiny logo, *or* skip the logo file and describe what you want in plain English. Built on [TypeSafe AI’s Jev (`jev-1.14.0`)](https://docs.typesafe.ai/images): `361 ms`, `$0.00004` per lock, and refuses to guess when nothing's there.
+**It find typesafe logo fast** — or anything else you type. Give it a cluttered image and a tiny logo, *or* skip the logo file and describe what you want in plain English. Upgraded to **[TypeSafe AI’s Jev 1.16 LTSafe (`jev-1.16.0`)](https://docs.typesafe.ai/models)**: 1 call (`149 ms`, `$0.00002` at the 50%-off launch rate through Dec 31, 2026), and refuses to guess when nothing's there.
 
-**[Live Demo](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[Download v1.1.3](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.3)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
+**[Live Demo](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[Download v1.2.0](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.0)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
   <a href="https://josh-p-dev.github.io/jev_logo_finder/">
@@ -26,9 +26,9 @@
 
 ## Quickstart
 
-Pass your `TYPESAFE_API_KEY` (env var or pasted into `[L] LIVE` → **RUN LIVE JEV**, localhost-only) to search any image for **$0.00004** per logo lock *(recorded replays included so you can preview immediately)*:
+Pass your `TYPESAFE_API_KEY` (env var or saved locally in the Search panel → **Run with Jev**) to search any image for **$0.00002** per logo lock on `jev-1.16.0` *(packaged samples, offline local logo matching, and auto-recorded run replays included)*:
 
-- **Windows 1-click:** Download [`typesafe-logo-finder-v1.1.3.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.3), unzip, and double-click `run-windows.bat`, or run:
+- **Windows 1-click:** Download [`typesafe-logo-finder-v1.2.0.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.0), unzip, and double-click `run-windows.bat`, or run:
   ```powershell
   irm https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.ps1 | iex
   ```
@@ -72,7 +72,7 @@ Send the reference logo once in Jev's shared `state` and evaluate every candidat
 
 - **Comma-separated queries with counts:** Run `"octopus, people wearing red and white stripes, bright yellow school bus"` on the [2560×1595 toy spread](assets/toys_spread.jpg) → **1 octopus, 8 striped people (including Waldo), and 0 school buses** (zero false alarms).
 - **Scales to 4K crowds:** Same code, no tweaks on an 8-megapixel Where's Waldo page (`4/4`, including a half-hidden 36×49 Odlaw). *(Specific descriptions keep false alarms at zero; vague one-word queries like `"robots"` pull in lookalikes.)*
-- **Interactive viewer (`launch.py`):** Drop in any image with your `TYPESAFE_API_KEY`, press `[G]` for the match grid, `[I]` to toggle tight crops vs context, click any match to zoom in, and step across matches with `[←]` / `[→]` (`RiveR - Solo` soundtrack, `[M]` to mute).
+- **Interactive viewer (`launch.py`):** Drop in any image (saved in your local library across launches with one-click `×` removal), save your `TYPESAFE_API_KEY` locally, scroll to zoom locked to your cursor, click-and-drag to pan, auto-record every run for instant replay, press `[G]` for the match grid, `[I]` for tight crops vs context, and step with `[←]` / `[→]` (`RiveR - Solo` + independent tactile UI SFX).
 
 ## Math, Benchmarks & Source
 
@@ -80,14 +80,19 @@ Send the reference logo once in Jev's shared `state` and evaluate every candidat
 - **[Ranking & `--where` Rules (`docs/jev/rank.md`)](docs/jev/rank.md)** — One-request ranking, natural-language context filtering & tie-breaking.
 - **[Blind Exam (`blind_exam/README.md`)](blind_exam/README.md)** · **[Offline Viewer](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)** — 48-board blind protocol & offline rescoring kit.
 - **[Native Rust Engine (`rust/jev_fast/`)](rust/jev_fast/Cargo.toml)** · **[Benchmarks (`scripts/bench_rust.py`)](scripts/bench_rust.py)** — Zero-dep `cdylib` kernels & Python FFI (`jev_finder/jev_fast.py`).
-- **[Jev 1.14 Field Guide (`docs/jev/README.md`)](docs/jev/README.md)** — Primitives, image limits, packing playbooks & API reference.
+- **[Jev 1.16 Field Guide (`docs/jev/README.md`)](docs/jev/README.md)** — LTSafe model specs, primitives, image limits, packing playbooks & API reference.
 - **[ECOC Screening (`jev_finder/ecoc.py`)](jev_finder/ecoc.py)** · [Guide](docs/ecoc-screening.md) — Multi-target error-correcting screening & token packing math.
 - **[PR Gate (`jev_finder/jev_gate.py`)](jev_finder/jev_gate.py)** & **[Metacog (`jev_finder/jev_metacog.py`)](jev_finder/jev_metacog.py)** — System One PR auditor ([guide](docs/jev-pr-gate.md)) & router/curator ([guide](docs/metacognitive-jev.md)).
 
 <details>
 <summary><strong>Exact Receipts, Rust Benchmarks, Packing Law &amp; Full Repo Map</strong></summary>
 
-### Verified Live `jev-1.14.0` Receipts (`$0.042 / 1M` input tokens · `$0` output)
+### Live `jev-1.16.0` Spot Verification (`$0.021 / 1M` promo through 2026-12-31 UTC · `$0.042 / 1M` std)
+
+- **Auto logo lock (`--mode auto`):** `148.9 ms`, `1 req`, `955 tok` (`$0.000020`), exact `[1176, 599, 21, 30]`, presence **`0.89`** (up from `0.81` on `jev-1.14.0`).
+- **Plain-English search (`--find`):** Toys green cartoon octopus **`0.96`** (`[232, 904, 94, 133]`), cat **`0.85 → 0.05`**, absent school bus **`0` false alarms**.
+
+### Archived `jev-1.14.0` Full Benchmark Receipts (`$0.042 / 1M` input tokens · `$0` output)
 
 | Route / Live Proof | Wall Time | Calls | Tokens (Cost) | Verified Result & Receipt |
 | --- | ---: | ---: | ---: | --- |
@@ -150,7 +155,7 @@ python scripts/bench_rust.py
 
 #### Core Solver & Native Rust
 - **[`finder.py`](finder.py)** · **[`jev_finder/finder.py`](jev_finder/finder.py)** — Main CLI & search router (`--mode`, `--where`, `--find`, `--all`, `--any-angle`, `--offline`, `--replay`).
-- **[`jev_finder/jev.py`](jev_finder/jev.py)** — Pooled multipart `jev-1.14.0` client, image bounds & `<= 32 MiB` validator, `zstd`/`gzip` compression, telemetry.
+- **[`jev_finder/jev.py`](jev_finder/jev.py)** — Pooled multipart `jev-1.16.0` client, image bounds & `<= 32 MiB` validator, `zstd`/`gzip` compression, telemetry.
 - **[`jev_finder/fast_cv.py`](jev_finder/fast_cv.py)** · **[`jev_finder/imaging.py`](jev_finder/imaging.py)** — Fast CV shortlisting, Strategy A-72 rotation matching, EXIF & alpha matte loader.
 - **[`jev_finder/ranking.py`](jev_finder/ranking.py)** · **[`jev_finder/pyramid.py`](jev_finder/pyramid.py)** · **[`jev_finder/windows.py`](jev_finder/windows.py)** — 1-call ranking + `--where` context crops, 4K/8K tile search + Masked IOR + 4-primitive close-up audit.
 - **[`jev_finder/jev_fast.py`](jev_finder/jev_fast.py)** · **[`rust/jev_fast/`](rust/jev_fast/Cargo.toml)** · **[`scripts/bench_rust.py`](scripts/bench_rust.py)** — Zero-dep Rust `cdylib` kernels (`ctypes` FFI, `JEV_DISABLE_RUST=1` pure-Python fallback).
@@ -164,6 +169,6 @@ python scripts/bench_rust.py
 #### Research Modules & Agent Docs
 - **[`blind_exam/`](blind_exam/README.md)** · **[`scripts/blind_predict.py`](scripts/blind_predict.py)** · **[`scripts/blind_compare.py`](scripts/blind_compare.py)** — 48-board blind exam protocol (`protocol.sha256`, Round 1 summaries, Round 2 scorer).
 - **[`jev_finder/ecoc.py`](jev_finder/ecoc.py)** · **[`jev_finder/jev_gate.py`](jev_finder/jev_gate.py)** · **[`jev_finder/jev_metacog.py`](jev_finder/jev_metacog.py)** — Standalone offline-verified ECOC screening, PR integrity gate & metacognitive extensions.
-- **[`AGENTS.md`](AGENTS.md)** · **[`docs/jev/README.md`](docs/jev/README.md)** — Engineering rules + 11-doc Jev `1.14.0` reference (`openapi.json`, `llms.txt`, `vision-search-playbook.md`).
+- **[`AGENTS.md`](AGENTS.md)** · **[`docs/jev/README.md`](docs/jev/README.md)** — Engineering rules + 11-doc Jev `1.16.0` reference (`openapi.json`, `llms.txt`, `vision-search-playbook.md`).
 
 </details>

@@ -36,7 +36,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 import cv2
 import numpy as np
@@ -53,6 +53,7 @@ from jev_finder.tui.engine import (
     RANK_JSON,
     run_live_search,
 )
+from jev_finder.tui.library_store import LibraryStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOYS_BOARD_PATH = REPO_ROOT / "assets" / "toys_spread.jpg"
@@ -90,7 +91,7 @@ _HTML_PAGE = f"""<!doctype html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23FF1E8A'/%3E%3C/svg%3E" />
-<title>*typesafe logo finder // JEV-1.14.0</title>
+<title>*typesafe logo finder // JEV-1.16.0</title>
 <style>
   :root {{ color-scheme: dark; }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -146,9 +147,10 @@ _HTML_PAGE = f"""<!doctype html>
   #search-panel {{
     width: 372px; flex-shrink: 0; height: 100%; overflow-y: auto;
     background: #080A11; border-right: 1px solid rgba(234, 240, 248, 0.18);
-    padding: 16px; display: flex; flex-direction: column; gap: 14px;
+    padding: 14px; display: flex; flex-direction: column; gap: 12px;
     font-size: 12px; user-select: text;
   }}
+  #search-panel > * {{ flex-shrink: 0; }}
   #search-panel.collapsed {{ display: none; }}
   .panel-section {{ display: flex; flex-direction: column; gap: 6px; }}
   .panel-label {{
@@ -164,8 +166,17 @@ _HTML_PAGE = f"""<!doctype html>
   .mode-btn.sel {{ background: #FF1E8A; border-color: #FFFFFF; color: #06060A; }}
   .mode-btn.sel-all {{ background: #CCFF00; border-color: #FFFFFF; color: #06060A; }}
 
-  .sample-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }}
+  .panel-head {{
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }}
+  .link-btn {{
+    background: none; border: none; color: #8F9DB6; font: inherit; font-size: 10.5px;
+    cursor: pointer; padding: 0; text-decoration: underline;
+  }}
+  .link-btn:hover {{ color: #00F0FF; }}
+  .sample-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; max-height: 224px; overflow-y: auto; }}
   .sample-card {{
+    position: relative;
     background: #0D101B; border: 1px solid rgba(234, 240, 248, 0.24);
     padding: 6px; cursor: pointer; text-align: left; color: #EAF0F8; font: inherit;
     display: flex; flex-direction: column; gap: 5px;
@@ -173,36 +184,97 @@ _HTML_PAGE = f"""<!doctype html>
   .sample-card:hover {{ border-color: #00F0FF; }}
   .sample-card.active {{ border-color: #CCFF00; box-shadow: 0 0 0 1px #CCFF00 inset; background: #121828; }}
   .sample-card img {{
-    width: 100%; height: 68px; object-fit: cover; display: block;
+    width: 100%; height: 64px; object-fit: cover; display: block;
     border: 1px solid rgba(255, 255, 255, 0.14); background: #05060A;
   }}
-  .sample-name {{ font-size: 11.5px; font-weight: 800; color: #FFFFFF; }}
-  .sample-meta {{ font-size: 10px; color: #95A3BC; }}
+  .sample-name {{
+    font-size: 11px; font-weight: 800; color: #FFFFFF;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }}
+  .sample-meta {{ font-size: 9.5px; color: #95A3BC; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+  .card-rm {{
+    position: absolute; top: 4px; right: 4px; z-index: 3;
+    width: 20px; height: 20px; padding: 0; border-radius: 2px;
+    background: rgba(6, 7, 13, 0.90); color: #EAF0F8;
+    border: 1px solid rgba(255, 30, 138, 0.72);
+    font: 800 12px/18px "Segoe UI", system-ui, sans-serif;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }}
+  .card-rm:hover {{ background: #FF1E8A; color: #06060A; border-color: #FFFFFF; }}
+  .empty-note {{
+    padding: 10px; border: 1px dashed rgba(234, 240, 248, 0.22); background: #0A0D16;
+    color: #8F9DB6; font-size: 11px; text-align: center;
+  }}
 
   #drop-zone {{
-    border: 1px dashed rgba(0, 240, 255, 0.65); padding: 10px 12px; text-align: center;
-    color: #C7D3E6; background: #0C0F19; cursor: pointer; font-size: 11.5px; line-height: 1.4;
+    border: 1px dashed rgba(0, 240, 255, 0.65); padding: 9px 10px; text-align: center;
+    color: #C7D3E6; background: #0C0F19; cursor: pointer; font-size: 11px; line-height: 1.4;
   }}
   #drop-zone:hover, #drop-zone.drag {{ border-color: #FF1E8A; color: #FFFFFF; background: #190C17; }}
   #drop-zone strong {{ color: #00F0FF; }}
   .file-hidden {{ display: none; }}
 
-  .logo-row {{
-    display: flex; align-items: center; gap: 10px; padding: 8px 10px;
-    background: #0D101B; border: 1px solid rgba(234, 240, 248, 0.22);
+  .logo-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; max-height: 112px; overflow-y: auto; }}
+  .logo-card {{
+    position: relative;
+    background: #0D101B; border: 1px solid rgba(234, 240, 248, 0.24);
+    padding: 6px 26px 6px 6px; cursor: pointer; text-align: left; color: #EAF0F8; font: inherit;
+    display: flex; align-items: center; gap: 7px; min-width: 0;
   }}
-  .logo-row img {{
-    width: 38px; height: 38px; object-fit: contain; background: #FF1E8A;
-    border: 1px solid #FFFFFF; padding: 3px; flex-shrink: 0;
+  .logo-card:hover {{ border-color: #00F0FF; }}
+  .logo-card.active {{ border-color: #FF1E8A; box-shadow: 0 0 0 1px #FF1E8A inset; background: #160D19; }}
+  .logo-card img {{
+    width: 30px; height: 30px; object-fit: contain; background: #FF1E8A;
+    border: 1px solid #FFFFFF; padding: 2px; flex-shrink: 0;
   }}
-  .logo-meta {{ flex: 1; min-width: 0; }}
-  .logo-title {{ font-size: 11.5px; font-weight: 700; color: #FFFFFF; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-  .logo-actions {{ display: flex; gap: 6px; margin-top: 4px; }}
+  .logo-card-name {{
+    font-size: 10.5px; font-weight: 700; color: #FFFFFF;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }}
   .mini-btn {{
     background: #14192B; color: #00F0FF; border: 1px solid rgba(0, 240, 255, 0.45);
-    padding: 3px 8px; cursor: pointer; font: inherit; font-size: 10.5px; font-weight: 700;
+    padding: 5px 9px; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700;
   }}
   .mini-btn:hover {{ background: #00F0FF; color: #06060A; }}
+
+  .key-row {{ display: flex; gap: 6px; align-items: stretch; }}
+  .key-row input {{ flex: 1; min-width: 0; }}
+  .saved-key-pill {{
+    display: none; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 9px; background: #0C1712; border: 1px solid rgba(204, 255, 0, 0.65);
+    color: #CCFF00; font-size: 11px; font-weight: 700;
+  }}
+  .saved-key-rm {{
+    background: #14192B; color: #FFFFFF; border: 1px solid rgba(255, 30, 138, 0.8);
+    padding: 2px 7px; cursor: pointer; font: inherit; font-size: 11px; font-weight: 800;
+  }}
+  .saved-key-rm:hover {{ background: #FF1E8A; color: #06060A; border-color: #FFFFFF; }}
+
+  .runs-list {{ display: flex; flex-direction: column; gap: 6px; max-height: 210px; overflow-y: auto; }}
+  .run-item {{
+    position: relative;
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 28px 6px 6px;
+    background: #0D101B; border: 1px solid rgba(234, 240, 248, 0.22);
+    cursor: pointer; text-align: left; color: #EAF0F8; font: inherit;
+  }}
+  .run-item:hover {{ border-color: #00F0FF; background: #111626; }}
+  .run-item.active {{ border-color: #CCFF00; box-shadow: 0 0 0 1px #CCFF00 inset; }}
+  .run-item img {{
+    width: 44px; height: 32px; object-fit: cover; flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.16); background: #05060A;
+  }}
+  .run-meta {{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }}
+  .run-title {{
+    font-size: 11px; font-weight: 700; color: #FFFFFF;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }}
+  .run-sub {{
+    font-size: 9.5px; color: #95A3BC;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }}
+  .run-badge {{ color: #CCFF00; font-weight: 800; }}
+  .run-badge.zero {{ color: #FF6B9A; }}
 
   #search-panel input[type="text"], #search-panel input[type="password"] {{
     width: 100%; background: #0E121E; color: #FFFFFF;
@@ -222,11 +294,6 @@ _HTML_PAGE = f"""<!doctype html>
     padding: 9px 12px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700;
   }}
   .offline-btn:hover {{ background: #00F0FF; color: #06060A; }}
-  .recorded-btn {{
-    width: 100%; background: #101620; border: 1px solid rgba(204, 255, 0, 0.65); color: #CCFF00;
-    padding: 8px 12px; cursor: pointer; font: inherit; font-size: 11.5px; font-weight: 700;
-  }}
-  .recorded-btn:hover {{ background: #CCFF00; color: #06060A; }}
   #live-status {{
     color: #CCFF00; font-size: 11.5px; line-height: 1.45; min-height: 18px;
     padding: 6px 8px; background: #0B0E17; border-left: 2px solid #00F0FF;
@@ -261,7 +328,7 @@ _HTML_PAGE = f"""<!doctype html>
     <div class="brand">
       <span class="brand-sq">*</span>
       <span>*typesafe logo finder</span>
-      <span class="brand-ver">jev-1.14.0</span>
+      <span class="brand-ver">jev-1.16.0</span>
     </div>
     <div class="grp">
       <button id="btn-sidebar" class="active" onclick="toggleSearchPanel()">Search [S]</button>
@@ -274,6 +341,7 @@ _HTML_PAGE = f"""<!doctype html>
     <div class="grp">
       <button id="audio-banner" onclick="unlockAudio()">&#9834; Play Music</button>
       <span id="fps-pill">60 FPS</span>
+      <button id="btn-sfx" class="active" onclick="toggleSfx()">SFX: ON</button>
       <button id="btn-mute" onclick="toggleMute()">RiveR - Solo [M]</button>
       <button onclick="quitApp()">Quit [Q]</button>
     </div>
@@ -291,37 +359,37 @@ _HTML_PAGE = f"""<!doctype html>
       </div>
 
       <div class="panel-section">
-        <span class="panel-label">2. Image</span>
-        <div class="sample-grid">
-          <button id="sample-typesafe" type="button" class="sample-card active" onclick="selectSampleBoard('typesafe')">
-            <img src="/api/board" alt="TypeSafe Board sample" />
+        <div class="panel-head">
+          <span class="panel-label">2. Images</span>
+          <button id="btn-restore-boards" type="button" class="link-btn" style="display:none;" onclick="restoreDefaults('boards')">Restore defaults</button>
+        </div>
+        <div id="board-grid" class="sample-grid">
+          <div class="sample-card active" data-id="default:typesafe" onclick="selectBoardById('default:typesafe')">
+            <button type="button" class="card-rm" title="Remove image" onclick="removeBoard('default:typesafe', event)">&times;</button>
+            <img src="/api/board" alt="TypeSafe Board" />
             <span class="sample-name">TypeSafe Board</span>
-            <span class="sample-meta">1671x941 · Logo hunt</span>
-          </button>
-          <button id="sample-toys" type="button" class="sample-card" onclick="selectSampleBoard('toys')">
-            <img src="/api/preset-board/toys" alt="Toys Spread sample" />
+            <span class="sample-meta">1671×941 · Logo hunt</span>
+          </div>
+          <div class="sample-card" data-id="default:toys" onclick="selectBoardById('default:toys')">
+            <button type="button" class="card-rm" title="Remove image" onclick="removeBoard('default:toys', event)">&times;</button>
+            <img src="/api/preset-board/toys" alt="Toys Spread" />
             <span class="sample-name">Toys Spread</span>
-            <span class="sample-meta">2560x1595 · Crowd</span>
-          </button>
+            <span class="sample-meta">2560×1595 · Crowd</span>
+          </div>
         </div>
         <div id="drop-zone" onclick="document.getElementById('in-board').click()">
-          <strong>Drop any image here</strong> or click to browse your files
+          <strong>+ Drop any image here</strong> or click to add &amp; save
         </div>
         <input id="in-board" class="file-hidden" type="file" accept="image/*" />
       </div>
 
       <div id="logo-field" class="panel-section">
-        <span class="panel-label">Target Logo</span>
-        <div class="logo-row">
-          <img id="logo-thumb" src="/api/logo" alt="Target logo preview" />
-          <div class="logo-meta">
-            <div id="logo-name" class="logo-title">typesafeLogo.png (packaged)</div>
-            <div class="logo-actions">
-              <button type="button" class="mini-btn" onclick="document.getElementById('in-logo').click()">Choose Logo</button>
-              <button id="btn-reset-logo" type="button" class="mini-btn" style="display:none;" onclick="resetCustomLogo()">Use Default</button>
-            </div>
-          </div>
+        <div class="panel-head">
+          <span class="panel-label">Target Logo</span>
+          <button id="btn-restore-logos" type="button" class="link-btn" style="display:none;" onclick="restoreDefaults('logos')">Restore default</button>
         </div>
+        <div id="logo-grid" class="logo-grid"></div>
+        <button type="button" class="mini-btn" onclick="document.getElementById('in-logo').click()">+ Add Target Logo</button>
         <input id="in-logo" class="file-hidden" type="file" accept="image/*" />
       </div>
 
@@ -332,17 +400,33 @@ _HTML_PAGE = f"""<!doctype html>
       </div>
 
       <div class="panel-section">
-        <label id="key-lbl" class="panel-label" for="in-key">TYPESAFE_API_KEY (localhost-only)</label>
-        <input id="in-key" type="password" placeholder="Paste key or set TYPESAFE_API_KEY env var" />
+        <label id="key-lbl" class="panel-label" for="in-key">TYPESAFE_API_KEY (saved locally)</label>
+        <div id="saved-key-pill" class="saved-key-pill">
+          <span id="saved-key-text">Saved locally</span>
+          <button id="btn-rm-key" type="button" class="saved-key-rm" title="Remove saved API key" onclick="removeSavedKey()">&times;</button>
+        </div>
+        <div id="key-input-row" class="key-row">
+          <input id="in-key" type="password" placeholder="Paste key (auto-saved locally)" />
+          <button id="btn-save-key" type="button" class="mini-btn" onclick="saveKeyNow()">Save</button>
+        </div>
       </div>
 
       <div class="action-stack">
-        <button id="btn-run-jev" type="button" class="run-btn" onclick="runLiveSearch()">Run with Jev</button>
+        <button id="btn-run-jev" type="button" class="run-btn" onclick="runLiveSearch()">Run with Jev (1.16)</button>
         <button id="btn-offline" type="button" class="offline-btn" onclick="runOfflineLogoMatch()">Run Offline Logo Match (No Key)</button>
-        <button id="btn-recorded-toys" type="button" class="recorded-btn" style="display:none;" onclick="startToysBatchDemo()">Load Recorded Toys Jev Run (9 Matches)</button>
       </div>
 
-      <div id="live-status">Ready. Pick a packaged image or drop your own, then run live with Jev or test offline logo matching.</div>
+      <div id="live-status">Ready. Pick a saved image or drop your own, then run with Jev 1.16 or test offline logo matching.</div>
+
+      <div class="panel-section">
+        <div class="panel-head">
+          <span class="panel-label">Saved Runs (Replay)</span>
+          <span id="runs-count" class="panel-hint">0</span>
+        </div>
+        <div id="runs-list" class="runs-list">
+          <div class="empty-note">Runs auto-record here so you can replay any search.</div>
+        </div>
+      </div>
     </aside>
 
     <div id="stage-wrap">
@@ -367,24 +451,30 @@ _HTML_PAGE = f"""<!doctype html>
   const localAudio = document.getElementById("local-audio");
   const audioBanner = document.getElementById("audio-banner");
   const muteBtn = document.getElementById("btn-mute");
+  const sfxBtn = document.getElementById("btn-sfx");
   const fpsPill = document.getElementById("fps-pill");
   const sidebarEl = document.getElementById("search-panel");
   const btnSidebar = document.getElementById("btn-sidebar");
   const btnIsolateTop = document.getElementById("btn-isolate");
   const btnOffline = document.getElementById("btn-offline");
-  const btnRecordedToys = document.getElementById("btn-recorded-toys");
-  const sampleTypesafeBtn = document.getElementById("sample-typesafe");
-  const sampleToysBtn = document.getElementById("sample-toys");
-  const logoThumb = document.getElementById("logo-thumb");
-  const logoNameEl = document.getElementById("logo-name");
-  const btnResetLogo = document.getElementById("btn-reset-logo");
+  const boardGridEl = document.getElementById("board-grid");
+  const logoGridEl = document.getElementById("logo-grid");
+  const btnRestoreBoards = document.getElementById("btn-restore-boards");
+  const btnRestoreLogos = document.getElementById("btn-restore-logos");
+  const savedKeyPill = document.getElementById("saved-key-pill");
+  const savedKeyText = document.getElementById("saved-key-text");
+  const keyInputRow = document.getElementById("key-input-row");
+  const runsListEl = document.getElementById("runs-list");
+  const runsCountEl = document.getElementById("runs-count");
   const promptHint = document.getElementById("prompt-hint");
-  const toysImg = new Image();
-  const customPreviewImg = new Image();
-  let toysReady = false, customPreviewReady = false;
-  let selectedSample = "typesafe";
+  const workspaceImg = new Image();
+  let workspaceImgReady = false;
+  let workspaceImgLabel = "TypeSafe Board";
+  let libraryState = {{ boards: [], logos: [], runs: [], selected_board_id: "default:typesafe", selected_logo_id: "default:typesafe_logo", has_saved_key: false, saved_key_hint: "", has_env_key: false, has_hidden_defaults: false, has_hidden_default_logos: false }};
+  let activeReplayId = "";
+  let replayTimer = null;
   let hasEnvKey = false;
-  let hasToysAsset = false;
+  let hasSavedKey = false;
 
   // Offscreen GPU-cached buffers (computed ONCE on asset load!)
   const boardImg = new Image();
@@ -539,14 +629,21 @@ _HTML_PAGE = f"""<!doctype html>
   let paused = true;
   let zoomToggle = false;
   let isMuted = false;
+  let sfxMuted = false;
   let audioMode = "none";
   let audioUnlocked = false;
+  let sfxUnlocked = false;
   let ytFrame = null;
   let ytReady = false;
   let ytPlaying = false;
   let ytMuted = true;
   let ytError = null;
   let ytTime = 0;
+  let audioMuteRect = null;
+  let activeView = null;
+  const wsCam = {{ fx: 0, fy: 0, zoom: 1.0, imgKey: "" }};
+  const panDrag = {{ active: false, moved: false, pointerId: null, startMx: 0, startMy: 0, startFx: 0, startFy: 0, scale: 1, mode: "" }};
+  let suppressNextClick = false;
 
   // Real WebAudio AnalyserNode FFT + Tactile SfxEngine
   let audioCtx = null, analyser = null, freqBins = null, analyserAttached = false;
@@ -604,10 +701,9 @@ _HTML_PAGE = f"""<!doctype html>
 
   boardImg.onload = () => {{ boardReady = true; prebakeBoardTextures(); }};
   logoImg.onload = () => {{ logoReady = true; }};
-  toysImg.onload = () => {{ toysReady = true; }};
+  workspaceImg.onload = () => {{ workspaceImgReady = true; }};
   boardImg.src = "/api/board";
   logoImg.src = "/api/logo";
-  toysImg.src = "/api/preset-board/toys";
 
   // Audio setup (Real RiveR - Solo via /api/audio + AnalyserNode, or YouTube Embed fallback)
   function ensureAudioContext(allowCreate) {{
@@ -642,8 +738,8 @@ _HTML_PAGE = f"""<!doctype html>
     const SAMPLE_FALLBACK = 48000;
     const isExternal = Boolean(opts.context);
     let ctx = opts.context || null;
-    const masterGainVal = typeof opts.masterGain === "number" ? opts.masterGain : 0.11;
-    let muted = typeof opts.muted === "boolean" ? opts.muted : isMuted;
+    const masterGainVal = typeof opts.masterGain === "number" ? opts.masterGain : 0.36;
+    let muted = typeof opts.muted === "boolean" ? opts.muted : sfxMuted;
     let sfxBus = null;
     let sfxComp = null;
     let sfxMaster = null;
@@ -763,7 +859,7 @@ _HTML_PAGE = f"""<!doctype html>
       const ac = ensureGraph(false);
       if (!ac) return null;
       const isOffline = typeof OfflineAudioContext !== "undefined" && ac instanceof OfflineAudioContext;
-      if (!isOffline && (!audioUnlocked || ac.state === "closed")) return null;
+      if (!isOffline && (!(audioUnlocked || sfxUnlocked) || ac.state === "closed")) return null;
       const t = typeof whenSec === "number" ? whenSec : ac.currentTime;
       if (typeof whenSec !== "number") {{
         const prev = lastAt[name] ?? -1e9;
@@ -833,8 +929,8 @@ _HTML_PAGE = f"""<!doctype html>
         const t0 = canTrigger("hoverTick", 65, whenSec);
         if (t0 === null) return false;
         try {{
-          // Warm woody low-mid tap (6ms soft attack, lowpass 1100 Hz)
-          playOsc("sine", 420, 260, t0, 0.022, 0.006, 0.09, pan, {{ type: "lowpass", fStart: 1100, Q: 0.7 }});
+          // Warm woody low-mid tap (6ms soft attack, lowpass 1400 Hz)
+          playOsc("sine", 460, 290, t0, 0.032, 0.006, 0.38, pan, {{ type: "lowpass", fStart: 1400, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -843,8 +939,8 @@ _HTML_PAGE = f"""<!doctype html>
         if (t0 === null) return false;
         try {{
           // Soft damped mechanical velvet tap (low-passed pink air + warm triangle)
-          playNoise(pinkBuf, t0, 0.032, "lowpass", isolated ? 950 : 760, isolated ? 540 : 420, 0.8, 0.14, 0, 0.006);
-          playOsc("triangle", isolated ? 320 : 260, isolated ? 180 : 145, t0, 0.030, 0.006, 0.15, 0, {{ type: "lowpass", fStart: 950, Q: 0.7 }});
+          playNoise(pinkBuf, t0, 0.042, "lowpass", isolated ? 1250 : 980, isolated ? 640 : 480, 0.8, 0.48, 0, 0.006);
+          playOsc("triangle", isolated ? 360 : 280, isolated ? 200 : 155, t0, 0.042, 0.006, 0.50, 0, {{ type: "lowpass", fStart: 1200, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -852,7 +948,7 @@ _HTML_PAGE = f"""<!doctype html>
         const t0 = canTrigger("whipWhoosh", 80, whenSec);
         if (t0 === null) return false;
         try {{
-          // Silky low-passed breathy air swoosh (180 -> 780 -> 240 Hz, Q=0.9) + soft muted settle tap
+          // Silky low-passed breathy air swoosh (180 -> 880 -> 240 Hz, Q=0.9) + soft muted settle tap
           const d = dir === 0 ? 0 : (dir > 0 ? 1 : -1);
           const src = ctx.createBufferSource();
           src.buffer = pinkBuf;
@@ -860,11 +956,11 @@ _HTML_PAGE = f"""<!doctype html>
           bp.type = "bandpass";
           bp.Q.value = 0.9;
           bp.frequency.setValueAtTime(180, t0);
-          bp.frequency.exponentialRampToValueAtTime(780, t0 + 0.088);
+          bp.frequency.exponentialRampToValueAtTime(880, t0 + 0.088);
           bp.frequency.exponentialRampToValueAtTime(240, t0 + 0.215);
           const g = ctx.createGain();
           g.gain.setValueAtTime(0.0001, t0);
-          g.gain.exponentialRampToValueAtTime(0.24, t0 + 0.075);
+          g.gain.exponentialRampToValueAtTime(0.68, t0 + 0.075);
           g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
           src.connect(bp);
           bp.connect(g);
@@ -881,7 +977,7 @@ _HTML_PAGE = f"""<!doctype html>
           src.stop(t0 + 0.23);
 
           const tLock = t0 + 0.185;
-          playOsc("sine", 260, 140, tLock, 0.036, 0.007, 0.11, d * 0.35, {{ type: "lowpass", fStart: 900, Q: 0.7 }});
+          playOsc("sine", 290, 155, tLock, 0.044, 0.007, 0.42, d * 0.35, {{ type: "lowpass", fStart: 1100, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -889,9 +985,9 @@ _HTML_PAGE = f"""<!doctype html>
         const t0 = canTrigger("radarPing", 240, whenSec);
         if (t0 === null) return false;
         try {{
-          // Soft warm muted marimba/water-drop blip (8ms soft attack, 95ms decay)
-          const f = hot ? 520 : 380;
-          playOsc("sine", f, f * 0.94, t0, 0.095, 0.008, hot ? 0.08 : 0.055, pan, {{ type: "lowpass", fStart: 1050, Q: 0.7 }});
+          // Soft warm marimba/water-drop blip (8ms soft attack, 110ms decay)
+          const f = hot ? 580 : 410;
+          playOsc("sine", f, f * 0.94, t0, 0.11, 0.008, hot ? 0.56 : 0.36, pan, {{ type: "lowpass", fStart: 1500, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -899,8 +995,8 @@ _HTML_PAGE = f"""<!doctype html>
         const t0 = canTrigger("maskThud", 120, whenSec);
         if (t0 === null) return false;
         try {{
-          // Soft muffled sub-pulse (110 -> 48 Hz, LP 380 Hz)
-          playOsc("sine", 110, 48, t0, 0.115, 0.008, 0.16, 0, {{ type: "lowpass", fStart: 380, Q: 0.7 }});
+          // Soft muffled sub-pulse (125 -> 52 Hz, LP 440 Hz)
+          playOsc("sine", 125, 52, t0, 0.13, 0.008, 0.58, 0, {{ type: "lowpass", fStart: 440, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -908,8 +1004,9 @@ _HTML_PAGE = f"""<!doctype html>
         const t0 = canTrigger("eraseZap", 120, whenSec);
         if (t0 === null) return false;
         try {{
-          // Gentle low-mid velvet brush sweep (pinkBuf BP 620 -> 200 Hz, Q=1.1)
-          playNoise(pinkBuf, t0, 0.088, "bandpass", 620, 200, 1.1, 0.14, 0, 0.009);
+          // Gentle low-mid velvet brush sweep (pinkBuf BP 720 -> 220 Hz + warm downward triangle body)
+          playNoise(pinkBuf, t0, 0.11, "bandpass", 760, 240, 0.9, 1.35, 0, 0.008);
+          playOsc("triangle", 340, 150, t0, 0.095, 0.008, 0.44, 0, {{ type: "lowpass", fStart: 980, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -917,11 +1014,11 @@ _HTML_PAGE = f"""<!doctype html>
         const base = canTrigger("lockChime", 280, whenSec);
         if (base === null) return false;
         try {{
-          // Warm soft mellow fifth (392 Hz -> 587.33 Hz soft sines, 12ms attack, 180ms decay)
+          // Warm soft mellow fifth (440 Hz -> 659.25 Hz soft sines, 12ms attack, 210ms decay)
           const t0 = base + Math.max(0, delaySec || 0);
-          playOsc("sine", 392.0, 392.0, t0, 0.18, 0.012, 0.10, 0, {{ type: "lowpass", fStart: 1050, Q: 0.7 }});
-          const t1 = t0 + 0.058;
-          playOsc("sine", 587.33, 587.33, t1, 0.19, 0.012, 0.10, 0, {{ type: "lowpass", fStart: 1050, Q: 0.7 }});
+          playOsc("sine", 440.0, 440.0, t0, 0.21, 0.012, 0.50, 0, {{ type: "lowpass", fStart: 1500, Q: 0.7 }});
+          const t1 = t0 + 0.062;
+          playOsc("sine", 659.25, 659.25, t1, 0.22, 0.012, 0.52, 0, {{ type: "lowpass", fStart: 1600, Q: 0.7 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -929,12 +1026,12 @@ _HTML_PAGE = f"""<!doctype html>
         const base = canTrigger("vetoGlitch", 140, whenSec);
         if (base === null) return false;
         try {{
-          // Muted low double-thud (210 -> 140 Hz LP sine + soft pink pulse)
+          // Muted low double-thud (220 -> 145 Hz LP sine + soft pink pulse)
           const t0 = base + Math.max(0, delaySec || 0);
-          playOsc("sine", 210, 140, t0, 0.055, 0.007, 0.12, -0.10, {{ type: "lowpass", fStart: 460, Q: 0.8 }});
-          playNoise(pinkBuf, t0, 0.048, "lowpass", 420, 220, 0.8, 0.075, 0.10, 0.007);
-          const t1 = t0 + 0.062;
-          playOsc("sine", 165, 115, t1, 0.068, 0.008, 0.10, 0.10, {{ type: "lowpass", fStart: 380, Q: 0.8 }});
+          playOsc("sine", 220, 145, t0, 0.065, 0.007, 0.48, -0.10, {{ type: "lowpass", fStart: 560, Q: 0.8 }});
+          playNoise(pinkBuf, t0, 0.055, "lowpass", 520, 240, 0.8, 0.34, 0.10, 0.007);
+          const t1 = t0 + 0.068;
+          playOsc("sine", 170, 118, t1, 0.075, 0.008, 0.42, 0.10, {{ type: "lowpass", fStart: 460, Q: 0.8 }});
           return true;
         }} catch (_) {{ errorCount++; return false; }}
       }},
@@ -952,6 +1049,7 @@ _HTML_PAGE = f"""<!doctype html>
         }}
       }},
       unlock() {{
+        sfxUnlocked = true;
         const ac = ensureGraph(true);
         if (!ac) return false;
         try {{
@@ -970,7 +1068,7 @@ _HTML_PAGE = f"""<!doctype html>
         }}
       }},
       isMuted: () => muted,
-      isUnlocked: () => audioUnlocked,
+      isUnlocked: () => (audioUnlocked || sfxUnlocked),
       hasContext: () => Boolean(ctx),
       contextState: () => (ctx ? ctx.state : "none"),
       masterGain: () => (sfxMaster ? sfxMaster.gain.value : (muted ? 0 : masterGainVal)),
@@ -996,7 +1094,7 @@ _HTML_PAGE = f"""<!doctype html>
     if (!ytFrame || isMuted) return;
     postYT("setLoop", [true]);
     postYT("unMute");
-    postYT("setVolume", [100]);
+    postYT("setVolume", [55]);
     postYT("playVideo");
   }}
 
@@ -1076,10 +1174,16 @@ _HTML_PAGE = f"""<!doctype html>
   function applyAudio() {{
     muteBtn.textContent = isMuted ? "[M] MUTED" : "[M] AUDIO ON";
     muteBtn.classList.toggle("muted", isMuted);
-    sfx.setMuted(isMuted);
-    if (!isMuted && audioUnlocked) sfx.unlock();
+    if (sfxBtn) {{
+      sfxBtn.textContent = sfxMuted ? "SFX: OFF" : "SFX: ON";
+      sfxBtn.classList.toggle("active", !sfxMuted);
+      sfxBtn.classList.toggle("muted", sfxMuted);
+    }}
+    sfx.setMuted(sfxMuted);
+    if (!sfxMuted && (audioUnlocked || sfxUnlocked)) sfx.unlock();
     if (audioMode === "local") {{
       localAudio.loop = true;
+      localAudio.volume = 0.58;
       localAudio.muted = isMuted;
       if (!isMuted && localAudio.paused) {{
         localAudio.play().then(() => {{
@@ -1407,12 +1511,16 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.fillRect(eqX + i * 7, eqBase - bh, 4, bh);
     }}
 
-    // Right status pill
-    ctx.fillStyle = "#10131F"; ctx.fillRect(x + w - 72, cy - 10, 62, 20);
-    ctx.strokeStyle = isMuted ? "#6E7A90" : "#FF1E8A";
-    ctx.strokeRect(x + w - 71.5, cy - 9.5, 61, 19);
+    // Right status pill (clickable mute button inside canvas!)
+    const mbX = x + w - 72, mbY = cy - 10, mbW = 62, mbH = 20;
+    audioMuteRect = {{ x0: mbX - 4, y0: mbY - 4, x1: mbX + mbW + 4, y1: mbY + mbH + 4 }};
+    const muteHov = mouseX >= audioMuteRect.x0 && mouseX <= audioMuteRect.x1 && mouseY >= audioMuteRect.y0 && mouseY <= audioMuteRect.y1;
+    ctx.fillStyle = muteHov ? (isMuted ? "#1B2236" : "#FF1E8A") : "#10131F";
+    ctx.fillRect(mbX, mbY, mbW, mbH);
+    ctx.strokeStyle = muteHov ? "#FFFFFF" : (isMuted ? "#6E7A90" : "#FF1E8A");
+    ctx.strokeRect(mbX + 0.5, mbY + 0.5, mbW - 1, mbH - 1);
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = isMuted ? "#8A96AC" : "#FFFFFF";
+    ctx.fillStyle = muteHov && !isMuted ? "#06060A" : (isMuted ? "#8A96AC" : "#FFFFFF");
     ctx.fillText(isMuted ? "[M] OFF" : "[M] ON", x + w - 60, cy + 4);
   }}
 
@@ -1537,7 +1645,7 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "rgba(6,6,10,0.82)"; ctx.fillRect(24, 14, W - 48, 28);
     ctx.fillStyle = "rgba(255,30,138,0.55)"; ctx.fillRect(24, 41, W - 48, 1);
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = "#FFFFFF"; ctx.fillText("TYPESAFE // JEV-1.14.0", 36, 32);
+    ctx.fillStyle = "#FFFFFF"; ctx.fillText("TYPESAFE // JEV-1.16.0", 36, 32);
     ctx.fillStyle = "#00F0FF"; ctx.fillText("SYSTEM ONE VISUAL GROUNDING", 232, 32);
     const rt = "60 FPS GPU CANVAS · ZERO-KEY + LIVE BYO-KEY";
     ctx.fillStyle = "#E8EEF8"; ctx.fillText(rt, W - 36 - ctx.measureText(rt).width, 32);
@@ -1604,7 +1712,7 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "#6E7A90"; ctx.fillText("AUTO HYBRID", rx + 16, dy + 28);
     ctx.fillText("BLIND R2", rx + 16, dy + 60);
     ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = "#CCFF00"; ctx.fillText(`${{autoMs.toFixed(1)}} ms  ·  ${{autoTok.toLocaleString()}} tok  ·  $${{(autoTok * 0.042 / 1e6).toFixed(6)}}`, rx + 106, dy + 29);
+    ctx.fillStyle = "#CCFF00"; ctx.fillText(`${{autoMs.toFixed(1)}} ms  ·  ${{autoTok.toLocaleString()}} tok  ·  $${{(autoTok * 0.021 / 1e6).toFixed(6)}}`, rx + 106, dy + 29);
     ctx.fillStyle = "#00F0FF"; ctx.fillText("47/48 clean  ·  0 FA  ·  2.20 px", rx + 106, dy + 61);
   }}
 
@@ -1614,7 +1722,7 @@ _HTML_PAGE = f"""<!doctype html>
       const box = liveResult.box_xywh;
       return {{
         title: `finder.py --mode ${{liveResult.mode || "live"}}`,
-        head: liveResult.find_query || liveResult.where || `Live jev-1.14.0 search · ${{liveResult.search_ms || 0}} ms`,
+        head: liveResult.find_query || liveResult.where || `Live jev-1.16.0 search · ${{liveResult.search_ms || 0}} ms`,
         box,
         cands: items.map((s, i) => ({{
           short: (s.accepted || (box && JSON.stringify(s.box_xywh) === JSON.stringify(box))) ? "TARGET" : `CAND #${{i+1}}`,
@@ -1837,7 +1945,7 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.fillText(`BOX ${{d.box ? `[${{d.box.join(", ")}}]` : "null"}} · IoU 1.000`, cx0, cy0 + ch + 22);
       ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = "#00F0FF";
-      ctx.fillText(d.subMeta || `MODEL jev-1.14.0 · ${{d.proposals.toLocaleString()}} proposals`, cx0, cy0 + ch + 38);
+      ctx.fillText(d.subMeta || `MODEL jev-1.16.0 · ${{d.proposals.toLocaleString()}} proposals`, cx0, cy0 + ch + 38);
 
       // Spring-animated probability bars
       let ry = cy0 + ch + 66;
@@ -2066,6 +2174,7 @@ _HTML_PAGE = f"""<!doctype html>
     camFx: 835,
     camFy: 470,
     camZoom: 1.0,
+    userZoomPan: false,
     loupeRevealAt: 0,
     hitTargets: [],
     chipTargets: [],
@@ -2176,6 +2285,7 @@ _HTML_PAGE = f"""<!doctype html>
     const endZoom = zoomToggle ? 2.65 : 2.12;
 
     hunt.selectedMatchIdx = origIdx;
+    hunt.userZoomPan = false;
     hunt.loupeRevealAt = performance.now() / 1000;
 
     whip.mode = mode;
@@ -2253,6 +2363,7 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.done = false;
     hunt.isDemo = Boolean(opts.isDemo);
     hunt.isOffline = Boolean(opts.isOffline);
+    hunt.isReplay = Boolean(opts.isReplay);
     hunt.proposals = 0;
     hunt.mode = opts.mode || "find_all";
     hunt.viewMode = "inspect";
@@ -2265,10 +2376,12 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.query = opts.query || "TypeSafe visual hunt";
     hunt.wave = 0;
     hunt.stepNum = 1;
-    hunt.stageHead = "RADAR SWEEP · LAUNCHING";
-    hunt.storyLine = hunt.isDemo
-      ? "0-key multi-category demo: watching neon tiles, gray IOR masks, and causal erase live!"
-      : `Launching jev-1.14.0 hunt for "${{hunt.query}}"...`;
+    hunt.stageHead = hunt.isReplay ? "SAVED RUN REPLAY · STREAMING" : "RADAR SWEEP · LAUNCHING";
+    hunt.storyLine = hunt.isReplay
+      ? `Replaying saved run for "${{hunt.query}}"...`
+      : (hunt.isDemo
+        ? "0-key multi-category demo: watching neon tiles, gray IOR masks, and causal erase live!"
+        : `Launching jev-1.16.0 hunt for "${{hunt.query}}"...`);
     hunt.status = "running";
     hunt.decision = "";
     hunt.error = "";
@@ -2287,6 +2400,7 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.savedDir = "";
     hunt.useLiveImg = Boolean(opts.useLiveImg);
     hunt.camZoom = 1.0;
+    hunt.userZoomPan = false;
     hunt.loupeRevealAt = performance.now() / 1000;
     hunt.hitTargets = [];
     hunt.chipTargets = [];
@@ -2535,7 +2649,7 @@ _HTML_PAGE = f"""<!doctype html>
       hunt.loupeRevealAt = nowS;
       hunt.requests = Number(ev.metrics?.requests ?? ev.requests ?? 1);
       hunt.tokens = Number(ev.metrics?.input_tokens ?? ev.input_tokens ?? 0);
-      hunt.costUsd = ev.metrics?.cost_usd !== undefined ? Number(ev.metrics.cost_usd) : (hunt.tokens * 0.042) / 1e6;
+      hunt.costUsd = ev.metrics?.cost_usd !== undefined ? Number(ev.metrics.cost_usd) : (hunt.tokens * 0.021) / 1e6;
       hunt.searchMs = Number(ev.search_ms ?? 0);
       const mc = hunt.matches.length;
       const catSummary = hunt.categories.length > 1
@@ -3141,6 +3255,9 @@ _HTML_PAGE = f"""<!doctype html>
           hunt.camFy = whip.endFy;
           hunt.camZoom = whip.endZoom;
         }}
+      }} else if (hunt.userZoomPan) {{
+        whip.velNorm *= 0.8;
+        whip.lockPulse *= 0.8;
       }} else {{
         const targetFx = focusBox ? (focusBox[0] + focusBox[2] * 0.5) : bw * 0.5;
         const targetFy = focusBox ? (focusBox[1] + focusBox[3] * 0.5) : bh * 0.5;
@@ -3160,16 +3277,26 @@ _HTML_PAGE = f"""<!doctype html>
       ox = sw <= vw ? (vw - sw) / 2 : Math.min(0, Math.max(vw - sw, ox));
       oy = sh <= vh ? (vh - sh) / 2 : Math.min(0, Math.max(vh - sh, oy));
       sx = sy = scale;
+      activeView = {{ vx, vy, vw, vh, bw, bh, baseScale, scale, ox, oy, mode: "hunt", loupe: {{ x0: 896, y0: 74, x1: 896 + 358, y1: 74 + 520 }} }};
 
-      const srcKey = (imgPan === liveDisplayCanvas) ? `liveDisp|${{liveBoardImg.src}}` : imgFull.src;
+      const renderSrc = (hunt.camZoom > 1.35 || hunt.userZoomPan) ? imgFull : imgPan;
+      const srcKey = (renderSrc === liveDisplayCanvas) ? `liveDisp|${{liveBoardImg.src}}` : imgFull.src;
       const viewKey = `${{srcKey}}|${{Math.round(ox)}}|${{Math.round(oy)}}|${{Math.round(sw)}}|${{Math.round(sh)}}`;
       if (viewKey !== lastBoardViewKey) {{
         boardViewCtx.fillStyle = "#06060A";
         boardViewCtx.fillRect(0, 0, vw, vh);
-        boardViewCtx.drawImage(imgPan, ox, oy, sw, sh);
+        boardViewCtx.drawImage(renderSrc, ox, oy, sw, sh);
         lastBoardViewKey = viewKey;
       }}
       ctx.drawImage(boardViewCanvas, vx, vy);
+      if (hunt.userZoomPan && hunt.camZoom > 1.04) {{
+        const zLbl = `${{hunt.camZoom.toFixed(1)}}x · DRAG TO PAN · DBL-CLICK RESET`;
+        ctx.font = '700 9.5px "Cascadia Mono", Consolas, monospace';
+        const zw = Math.ceil(ctx.measureText(zLbl).width + 14);
+        ctx.fillStyle = "rgba(6,7,12,0.88)"; ctx.fillRect(vx + 10, vy + 34, zw, 18);
+        ctx.strokeStyle = "#00F0FF"; ctx.strokeRect(vx + 10.5, vy + 34.5, zw - 1, 17);
+        ctx.fillStyle = "#00F0FF"; ctx.fillText(zLbl, vx + 17, vy + 46);
+      }}
     }}
     ctx.strokeStyle = "rgba(232,238,248,0.55)"; ctx.strokeRect(vx + 0.5, vy + 0.5, vw - 1, vh - 1);
 
@@ -3363,7 +3490,7 @@ _HTML_PAGE = f"""<!doctype html>
         ? (hunt.isOffline
           ? "RUST+CV LOCAL MATCH (0 API)"
           : (isLogoRank
-            ? (ruPct != null ? `1 CALL · RUNNER-UP ${{ruPct}}%` : "JEV-1.14.0 VERIFIED")
+            ? (ruPct != null ? `1 CALL · RUNNER-UP ${{ruPct}}%` : "JEV-1.16.0 VERIFIED")
             : `SHOW ${{Math.round(Number(m.score ?? 0) * 100)}}% -> HIDE ${{Math.round(Number(m.hidden ?? 0) * 100)}}%`))
         : "";
       drawCvBox(
@@ -3384,8 +3511,8 @@ _HTML_PAGE = f"""<!doctype html>
     // ---- FLOATING RIGHT-MARGIN '07 MACRO LOUPE & MULTI-MATCH GALLERY ----
     const activeAccent = activeMatch ? catColor(activeMatch.category_index ?? 0) : (isLocked ? "#CCFF00" : "#00F0FF");
     const loupeTitle = hunt.isOffline
-      ? "offline match // rust + opencv"
-      : (hunt.isDemo ? "recorded run // jev-1.14.0" : `finder.py --${{hunt.mode}}`);
+      ? (hunt.isReplay ? "saved replay // offline rust+cv" : "offline match // rust + opencv")
+      : (hunt.isReplay ? "saved replay // jev-1.16.0" : (hunt.isDemo ? "recorded run // jev-1.16.0" : `finder.py --${{hunt.mode}}`));
     const lw = drawScene07Window(loupeX, loupeY, loupeW, loupeH, loupeTitle, {{
       ghosts: 1, dx: 12, dy: -10, barH: 28, pinkBar: isVeto, checker: false
     }});
@@ -3449,7 +3576,7 @@ _HTML_PAGE = f"""<!doctype html>
       }} else if (activeMatch.match_kind === "logo_rank") {{
         const ruPct = activeMatch.runner_up != null ? Math.round(Number(activeMatch.runner_up) * 100) : null;
         const ruTxt = ruPct != null ? ` VS ${{ruPct}}% RUNNER-UP` : "";
-        ctx.fillText(`JEV-1.14.0 · MATCH ${{shPct}}%${{ruTxt}}`, cx0, cy0 + ch + 36);
+        ctx.fillText(`JEV-1.16.0 · MATCH ${{shPct}}%${{ruTxt}}`, cx0, cy0 + ch + 36);
       }} else if (hasAud) {{
         const exStr = activeMatch.identity_exact_prob != null ? `EXACT ${{Math.round(Number(activeMatch.identity_exact_prob) * 100)}}%` : "";
         const scStr = activeMatch.identity_score != null ? `${{Number(activeMatch.identity_score).toFixed(1)}}/3` : "";
@@ -3462,7 +3589,7 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.fillText(isVeto ? "BOX null · ZERO HALLUCINATIONS" : "LIVE RADAR · SCANNING", cx0, cy0 + ch + 20);
       ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
-      ctx.fillText(isVeto ? "Every candidate failed show->hide erase gate" : "Scanning native-res tiles on jev-1.14.0", cx0, cy0 + ch + 36);
+      ctx.fillText(isVeto ? "Every candidate failed show->hide erase gate" : "Scanning native-res tiles on jev-1.16.0", cx0, cy0 + ch + 36);
     }}
 
     // Clickable Match Gallery / Causal Check List inside loupe (ordered left-to-right!)
@@ -3529,10 +3656,12 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8";
     const footTxt = hunt.isOffline
-      ? `OFFLINE RUST+CV · ${{Math.round(hunt.searchMs || 0)}} ms · [G] MATCH GRID`
-      : (hunt.isDemo
-        ? "RECORDED JEV RUN · [G] MATCH GRID · [<-/->] STEP"
-        : `${{hunt.requests}} req · ${{hunt.tokens.toLocaleString()}} tok · $${{hunt.costUsd.toFixed(6)}}`);
+      ? `${{hunt.isReplay ? "REPLAY · " : ""}}OFFLINE RUST+CV · ${{Math.round(hunt.searchMs || 0)}} ms · [G] MATCH GRID`
+      : (hunt.isReplay
+        ? `REPLAY · ${{hunt.requests}} req · ${{hunt.tokens.toLocaleString()}} tok · $${{hunt.costUsd.toFixed(6)}}`
+        : (hunt.isDemo
+          ? "RECORDED JEV RUN · [G] MATCH GRID · [<-/->] STEP"
+          : `${{hunt.requests}} req · ${{hunt.tokens.toLocaleString()}} tok · $${{hunt.costUsd.toFixed(6)}}`));
     ctx.fillText(footTxt, cx0, lw.iy + lw.ih - 12);
 
     // Plain-English Story Ribbon along bottom of board
@@ -3556,17 +3685,12 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillRect(0, 0, W, H);
     drawEdgeRails(t);
 
-    // Pick the real active image preview: uploaded file -> Toys Spread -> TypeSafe Board
+    // Pick the active image from the persistent library
     let img = null;
-    let label = "TypeSafe Board (1671x941)";
-    if (customPreviewReady && customPreviewImg.naturalWidth > 0) {{
-      img = customPreviewImg;
-      const fname = (inBoard.files?.[0] || droppedBoardFile)?.name || "Uploaded image";
-      label = `${{fname}} (${{img.naturalWidth}}x${{img.naturalHeight}})`;
-    }} else if (selectedSample === "toys" && toysReady && toysImg.naturalWidth > 0) {{
-      img = toysImg;
-      label = `Toys Spread (${{img.naturalWidth}}x${{img.naturalHeight}})`;
-    }} else if (boardReady && boardImg.naturalWidth > 0) {{
+    let label = workspaceImgLabel || "No image selected";
+    if (workspaceImgReady && workspaceImg.naturalWidth > 0) {{
+      img = workspaceImg;
+    }} else if (libraryState.boards.length > 0 && boardReady && boardImg.naturalWidth > 0) {{
       img = boardImg;
       label = `TypeSafe Board (${{img.naturalWidth}}x${{img.naturalHeight}})`;
     }}
@@ -3583,29 +3707,62 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillStyle = "#FFFFFF";
     const modeTag = huntMode === "logo" ? "LOGO MATCH" : (huntMode === "find" ? "FIND ONE" : "FIND ALL");
     ctx.fillText(`READY  ·  ${{modeTag}}  //  ${{label}}`, 42, 31);
-    const rightTxt = hasEnvKey ? "TYPESAFE_API_KEY READY" : "BYO KEY OR OFFLINE LOGO MATCH";
-    ctx.fillStyle = hasEnvKey ? "#CCFF00" : "#9AA8BE";
+    const keyReady = hasEnvKey || hasSavedKey;
+    const rightTxt = hasEnvKey ? "ENV API KEY READY" : (hasSavedKey ? "SAVED API KEY READY" : "BYO KEY OR OFFLINE LOGO MATCH");
+    ctx.fillStyle = keyReady ? "#CCFF00" : "#9AA8BE";
     const rw = ctx.measureText(rightTxt).width;
     ctx.fillText(rightTxt, W - 38 - rw, 31);
 
-    // Crisp aspect-preserving image viewport
+    // Crisp aspect-preserving image viewport with cursor-anchored wheel zoom + click-drag pan!
     const vx = 26, vy = 52, vw = W - 52, vh = H - 118;
     ctx.fillStyle = "#040508";
     ctx.fillRect(vx, vy, vw, vh);
     if (img) {{
-      const scale = Math.min(vw / img.naturalWidth, vh / img.naturalHeight);
-      const dw = Math.round(img.naturalWidth * scale);
-      const dh = Math.round(img.naturalHeight * scale);
-      const dx = vx + Math.round((vw - dw) * 0.5);
-      const dy = vy + Math.round((vh - dh) * 0.5);
-      ctx.drawImage(img, dx, dy, dw, dh);
+      const bw = img.naturalWidth, bh = img.naturalHeight;
+      const imgKey = `${{img.src}}|${{bw}}x${{bh}}`;
+      if (wsCam.imgKey !== imgKey) {{
+        wsCam.imgKey = imgKey;
+        wsCam.zoom = 1.0;
+        wsCam.fx = bw * 0.5;
+        wsCam.fy = bh * 0.5;
+      }}
+      const baseScale = Math.min(vw / bw, vh / bh);
+      const scale = baseScale * wsCam.zoom;
+      const sw = bw * scale, sh = bh * scale;
+      let ox = vw * 0.5 - wsCam.fx * scale;
+      let oy = vh * 0.5 - wsCam.fy * scale;
+      ox = sw <= vw ? (vw - sw) * 0.5 : Math.min(0, Math.max(vw - sw, ox));
+      oy = sh <= vh ? (vh - sh) * 0.5 : Math.min(0, Math.max(vh - sh, oy));
+      activeView = {{ vx, vy, vw, vh, bw, bh, baseScale, scale, ox, oy, mode: "workspace", loupe: null }};
+
+      ctx.save();
+      ctx.beginPath(); ctx.rect(vx, vy, vw, vh); ctx.clip();
+      ctx.drawImage(img, vx + ox, vy + oy, sw, sh);
       ctx.strokeStyle = "rgba(255,30,138,0.65)";
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(dx + 0.5, dy + 0.5, dw - 1, dh - 1);
+      ctx.strokeRect(vx + ox + 0.5, vy + oy + 0.5, sw - 1, sh - 1);
+      if (wsCam.zoom > 1.04) {{
+        const zLbl = `${{wsCam.zoom.toFixed(1)}}x · SCROLL ZOOM · DRAG PAN · DBL-CLICK RESET`;
+        ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
+        const zw = Math.ceil(ctx.measureText(zLbl).width + 14);
+        ctx.fillStyle = "rgba(6,7,12,0.88)"; ctx.fillRect(vx + 10, vy + 10, zw, 20);
+        ctx.strokeStyle = "#00F0FF"; ctx.strokeRect(vx + 10.5, vy + 10.5, zw - 1, 19);
+        ctx.fillStyle = "#00F0FF"; ctx.fillText(zLbl, vx + 17, vy + 24);
+      }}
+      ctx.restore();
+      ctx.strokeStyle = "rgba(232,238,248,0.35)"; ctx.lineWidth = 1;
+      ctx.strokeRect(vx + 0.5, vy + 0.5, vw - 1, vh - 1);
     }} else {{
+      activeView = null;
       ctx.font = '700 14px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = "#9AA8BE";
-      ctx.fillText("Loading packaged image...", vx + 30, vy + 44);
+      ctx.fillText(
+        libraryState.boards.length === 0
+          ? "No images in library. Drop an image in the sidebar or click Restore defaults."
+          : "Loading image preview...",
+        vx + 30,
+        vy + 44
+      );
     }}
 
     // Bottom Audio Deck + concise instructions
@@ -3617,7 +3774,7 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8";
     const hintLine = huntMode === "logo"
-      ? "Click Run with Jev (live jev-1.14.0) or Run Offline Logo Match (Rust + OpenCV, no key)."
+      ? "Click Run with Jev (live jev-1.16.0) or Run Offline Logo Match (Rust + OpenCV, no key)."
       : "Type plain-English targets in the Search panel (comma-separated for counts) and click Run with Jev.";
     ctx.fillText(hintLine, 466, H - 28);
   }}
@@ -3746,15 +3903,11 @@ _HTML_PAGE = f"""<!doctype html>
       updateDockButtons();
       return;
     }}
-    if (selectedSample === "toys" && hasToysAsset && !inKey.value.trim() && !hasEnvKey) {{
-      await window.startToysBatchDemo(true);
-      return;
-    }}
-    if (huntMode === "logo") {{
+    if (huntMode === "logo" && libraryState.selected_board_id) {{
       await window.runOfflineLogoMatch(true);
       return;
     }}
-    setStatus("Run a search first (or select Toys Spread -> Load Recorded Toys Jev Run) to open Match Grid.", false);
+    setStatus("Run a search (or click any Saved Run to replay) to open Match Grid.", false);
   }};
   window.stepScene = (dir) => {{
     if (!audioUnlocked && !isMuted) window.unlockAudio();
@@ -3773,48 +3926,204 @@ _HTML_PAGE = f"""<!doctype html>
     }}
   }};
   window.togglePlay = () => {{ paused = !paused; updateDockButtons(); sendKey("space"); }};
-  window.toggleZoom = () => {{ zoomToggle = !zoomToggle; sendKey("tab"); }};
+  window.toggleZoom = () => {{
+    sfx.unlock(); sfx.shutterClick(false);
+    if (currentScene === "workspace") {{
+      wsCam.zoom = wsCam.zoom > 1.05 ? 1.0 : 2.2;
+      if (wsCam.zoom <= 1.05 && activeView) {{ wsCam.fx = activeView.bw * 0.5; wsCam.fy = activeView.bh * 0.5; }}
+      return;
+    }}
+    hunt.userZoomPan = false;
+    zoomToggle = !zoomToggle;
+    sendKey("tab");
+  }};
+  window.toggleSfx = () => {{
+    sfxMuted = !sfxMuted;
+    sfx.setMuted(sfxMuted);
+    if (!sfxMuted) {{ sfx.unlock(); sfx.shutterClick(true); }}
+    applyAudio();
+  }};
   window.toggleMute = () => {{
     isMuted = !isMuted; audioUnlocked = true; audioBanner.style.display = "none";
+    sfx.unlock(); sfx.shutterClick(!isMuted);
     applyAudio(); sendKey("m");
   }};
   window.quitApp = () => {{ sendKey("q"); }};
 
-  // Interactive Canvas pointer tracking for Arrangement card hover lift & clickable cursors
-  canvas.addEventListener("mousemove", (ev) => {{
+  function inRect(x, y, r) {{
+    return Boolean(r && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1);
+  }}
+  function inViewport(mx, my, av) {{
+    if (!av) return false;
+    if (mx < av.vx || mx > av.vx + av.vw || my < av.vy || my > av.vy + av.vh) return false;
+    if (av.loupe && inRect(mx, my, av.loupe)) return false;
+    return true;
+  }}
+  function clampCamFocal(fx, fy, zoom, av) {{
+    const sc = av.baseScale * zoom;
+    const sw = av.bw * sc, sh = av.bh * sc;
+    const cFx = sw <= av.vw ? av.bw * 0.5 : Math.max(av.vw * 0.5 / sc, Math.min(av.bw - av.vw * 0.5 / sc, fx));
+    const cFy = sh <= av.vh ? av.bh * 0.5 : Math.max(av.vh * 0.5 / sc, Math.min(av.bh - av.vh * 0.5 / sc, fy));
+    return [cFx, cFy];
+  }}
+  function canvasCoords(ev) {{
     const rect = canvas.getBoundingClientRect();
-    mouseX = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * W;
-    mouseY = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * H;
-    if (currentScene !== "hunt") {{ canvas.style.cursor = "default"; return; }}
-    const pools = hunt.viewMode === "arrange"
-      ? [hunt.cardTargets, hunt.pillTargets, hunt.actionTargets]
-      : [hunt.actionTargets, hunt.chipTargets, hunt.hitTargets];
-    let hit = false;
-    for (const list of pools) {{
-      for (const r of list) {{
-        if (mouseX >= r.x0 && mouseX <= r.x1 && mouseY >= r.y0 && mouseY <= r.y1) {{ hit = true; break; }}
-      }}
-      if (hit) break;
+    return [
+      ((ev.clientX - rect.left) / Math.max(1, rect.width)) * W,
+      ((ev.clientY - rect.top) / Math.max(1, rect.height)) * H,
+    ];
+  }}
+
+  // Interactive Canvas pointer tracking: clickable canvas [M] mute, drag pan, hover lift & cursors!
+  canvas.addEventListener("pointerdown", (ev) => {{
+    if (ev.button !== 0) return;
+    const [mx, my] = canvasCoords(ev);
+    if (inRect(mx, my, audioMuteRect)) return;
+    if (currentScene === "hunt" && hunt.viewMode === "arrange") return;
+    if (!activeView || !inViewport(mx, my, activeView)) return;
+    if (currentScene === "hunt") {{
+      for (const a of hunt.actionTargets) {{ if (inRect(mx, my, a)) return; }}
     }}
-    canvas.style.cursor = hit ? "pointer" : "default";
+    const curFx = activeView.mode === "workspace" ? wsCam.fx : hunt.camFx;
+    const curFy = activeView.mode === "workspace" ? wsCam.fy : hunt.camFy;
+    panDrag.active = true;
+    panDrag.moved = false;
+    panDrag.pointerId = ev.pointerId;
+    panDrag.startMx = mx;
+    panDrag.startMy = my;
+    panDrag.startFx = curFx;
+    panDrag.startFy = curFy;
+    panDrag.scale = activeView.scale;
+    panDrag.mode = activeView.mode;
+    try {{ canvas.setPointerCapture(ev.pointerId); }} catch (_) {{}}
   }});
-  canvas.addEventListener("mouseleave", () => {{ mouseX = -1000; mouseY = -1000; hunt.lastHoveredCardIdx = -1; canvas.style.cursor = "default"; }});
+
+  canvas.addEventListener("pointermove", (ev) => {{
+    const [mx, my] = canvasCoords(ev);
+    mouseX = mx; mouseY = my;
+    if (panDrag.active && activeView && activeView.mode === panDrag.mode) {{
+      const dx = mx - panDrag.startMx;
+      const dy = my - panDrag.startMy;
+      if (!panDrag.moved && Math.hypot(dx, dy) > 3) panDrag.moved = true;
+      if (panDrag.moved) {{
+        const curZ = panDrag.mode === "workspace" ? wsCam.zoom : hunt.camZoom;
+        const [nFx, nFy] = clampCamFocal(
+          panDrag.startFx - dx / Math.max(1e-6, panDrag.scale),
+          panDrag.startFy - dy / Math.max(1e-6, panDrag.scale),
+          curZ,
+          activeView
+        );
+        if (panDrag.mode === "workspace") {{
+          wsCam.fx = nFx; wsCam.fy = nFy;
+        }} else {{
+          whip.active = false;
+          hunt.userZoomPan = true;
+          hunt.camFx = nFx; hunt.camFy = nFy;
+        }}
+        canvas.style.cursor = "grabbing";
+        return;
+      }}
+    }}
+    if (inRect(mx, my, audioMuteRect)) {{
+      canvas.style.cursor = "pointer";
+      return;
+    }}
+    if (currentScene === "hunt") {{
+      const pools = hunt.viewMode === "arrange"
+        ? [hunt.cardTargets, hunt.pillTargets, hunt.actionTargets]
+        : [hunt.actionTargets, hunt.chipTargets, hunt.hitTargets];
+      let hit = false;
+      for (const list of pools) {{
+        for (const r of list) {{
+          if (inRect(mx, my, r)) {{ hit = true; break; }}
+        }}
+        if (hit) break;
+      }}
+      if (hit) {{ canvas.style.cursor = "pointer"; return; }}
+    }}
+    if ((currentScene === "workspace" || (currentScene === "hunt" && hunt.viewMode === "inspect")) && inViewport(mx, my, activeView)) {{
+      const curZ = currentScene === "workspace" ? wsCam.zoom : hunt.camZoom;
+      canvas.style.cursor = curZ > 1.02 ? "grab" : "zoom-in";
+      return;
+    }}
+    canvas.style.cursor = "default";
+  }});
+
+  function endPanDrag(ev) {{
+    if (!panDrag.active) return;
+    if (panDrag.moved) suppressNextClick = true;
+    const pid = panDrag.pointerId;
+    panDrag.active = false;
+    panDrag.moved = false;
+    panDrag.pointerId = null;
+    try {{ if (pid !== null) canvas.releasePointerCapture(pid); }} catch (_) {{}}
+  }}
+  canvas.addEventListener("pointerup", endPanDrag);
+  canvas.addEventListener("pointercancel", endPanDrag);
+  canvas.addEventListener("mouseleave", () => {{
+    if (!panDrag.active) {{
+      mouseX = -1000; mouseY = -1000; hunt.lastHoveredCardIdx = -1; canvas.style.cursor = "default";
+    }}
+  }});
+
+  canvas.addEventListener("dblclick", (ev) => {{
+    const [mx, my] = canvasCoords(ev);
+    if (!activeView || !inViewport(mx, my, activeView)) return;
+    sfx.unlock(); sfx.shutterClick(false);
+    if (activeView.mode === "workspace") {{
+      wsCam.zoom = 1.0; wsCam.fx = activeView.bw * 0.5; wsCam.fy = activeView.bh * 0.5;
+    }} else if (activeView.mode === "hunt") {{
+      hunt.userZoomPan = false; zoomToggle = false;
+    }}
+  }});
 
   canvas.addEventListener("wheel", (ev) => {{
-    if (currentScene !== "hunt" || hunt.viewMode !== "arrange") return;
-    const filtered = getFilteredMatches(true);
-    const totalPages = Math.max(1, Math.ceil(filtered.length / 12));
-    if (totalPages <= 1) return;
+    if (currentScene === "hunt" && hunt.viewMode === "arrange") {{
+      const filtered = getFilteredMatches(true);
+      const totalPages = Math.max(1, Math.ceil(filtered.length / 12));
+      if (totalPages <= 1) return;
+      ev.preventDefault();
+      hunt.arrangePage = Math.max(0, Math.min(totalPages - 1, hunt.arrangePage + (ev.deltaY > 0 ? 1 : -1)));
+      return;
+    }}
+    const [mx, my] = canvasCoords(ev);
+    if (!activeView || !inViewport(mx, my, activeView)) return;
     ev.preventDefault();
-    hunt.arrangePage = Math.max(0, Math.min(totalPages - 1, hunt.arrangePage + (ev.deltaY > 0 ? 1 : -1)));
+    const av = activeView;
+    const imgX = Math.max(0, Math.min(av.bw, (mx - av.vx - av.ox) / Math.max(1e-6, av.scale)));
+    const imgY = Math.max(0, Math.min(av.bh, (my - av.vy - av.oy) / Math.max(1e-6, av.scale)));
+    const curZ = av.mode === "workspace" ? wsCam.zoom : hunt.camZoom;
+    const step = Math.sign(ev.deltaY) * Math.min(1.8, Math.max(0.35, Math.abs(ev.deltaY) / 100));
+    const factor = Math.pow(1.22, -step);
+    const newZoom = Math.max(1.0, Math.min(12.0, curZ * factor));
+    const newScale = av.baseScale * newZoom;
+    const desiredOx = mx - av.vx - imgX * newScale;
+    const desiredOy = my - av.vy - imgY * newScale;
+    const rawFx = (av.vw * 0.5 - desiredOx) / newScale;
+    const rawFy = (av.vh * 0.5 - desiredOy) / newScale;
+    const [nFx, nFy] = clampCamFocal(rawFx, rawFy, newZoom, av);
+    if (av.mode === "workspace") {{
+      wsCam.zoom = newZoom;
+      wsCam.fx = nFx;
+      wsCam.fy = nFy;
+    }} else {{
+      whip.active = false;
+      hunt.userZoomPan = true;
+      hunt.camZoom = newZoom;
+      hunt.camFx = nFx;
+      hunt.camFy = nFy;
+    }}
   }}, {{ passive: false }});
 
-  // Interactive Canvas click: Arrangement card dive, category filter pills, whip-snap reticles & chips!
+  // Interactive Canvas click: canvas [M] mute button, Arrangement card dive, category pills, reticles & chips!
   canvas.addEventListener("click", (ev) => {{
+    if (suppressNextClick) {{ suppressNextClick = false; return; }}
+    const [mx, my] = canvasCoords(ev);
+    if (inRect(mx, my, audioMuteRect)) {{
+      window.toggleMute();
+      return;
+    }}
     if (currentScene !== "hunt") return;
-    const rect = canvas.getBoundingClientRect();
-    const mx = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * W;
-    const my = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * H;
 
     for (const a of hunt.actionTargets) {{
       if (mx >= a.x0 && mx <= a.x1 && my >= a.y0 && my <= a.y1) {{
@@ -3862,7 +4171,7 @@ _HTML_PAGE = f"""<!doctype html>
     }}
   }});
 
-  // ---- Search Panel Controls (Always Ready on Launch — Zero Hidden Modal!) ----
+  // ---- Search Panel Controls & Persistent Library (Boards, Logos, Saved Key, Auto-Recorded Runs) ----
   const dropZone = document.getElementById("drop-zone");
   const inBoard = document.getElementById("in-board");
   const inLogo = document.getElementById("in-logo");
@@ -3872,11 +4181,12 @@ _HTML_PAGE = f"""<!doctype html>
   const inPrompt = document.getElementById("in-prompt");
   const inKey = document.getElementById("in-key");
   const liveStatus = document.getElementById("live-status");
-  let droppedBoardFile = null;
-  let customPreviewUrl = null;
-  let customLogoUrl = null;
   let logoWhereDraft = "";
   let findQueryDraft = "";
+
+  function escHtml(s) {{
+    return String(s ?? "").replace(/[&<>"']/g, ch => ({{ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }}[ch]));
+  }}
 
   function setStatus(msg, isError = false) {{
     liveStatus.textContent = msg;
@@ -3887,13 +4197,165 @@ _HTML_PAGE = f"""<!doctype html>
     if (btnOffline) {{
       btnOffline.style.display = huntMode === "logo" ? "block" : "none";
     }}
-    const customSelected = Boolean(inBoard.files?.[0] || droppedBoardFile);
-    if (btnRecordedToys) {{
-      btnRecordedToys.style.display = (huntMode !== "logo" && selectedSample === "toys" && !customSelected && hasToysAsset) ? "block" : "none";
+  }}
+
+  function stopReplayTimer() {{
+    if (replayTimer !== null) {{
+      clearTimeout(replayTimer);
+      replayTimer = null;
     }}
   }}
 
+  function syncWorkspacePreview() {{
+    const boards = Array.isArray(libraryState.boards) ? libraryState.boards : [];
+    const active = boards.find(b => b.id === libraryState.selected_board_id) || boards[0] || null;
+    if (!active) {{
+      workspaceImgReady = false;
+      workspaceImgLabel = "No image selected";
+      wsCam.imgKey = "";
+      return;
+    }}
+    workspaceImgLabel = `${{active.name}} (${{active.width || "?"}}x${{active.height || "?"}})`;
+    const nextUrl = active.url;
+    if (!workspaceImg.dataset.libUrl || workspaceImg.dataset.libUrl !== nextUrl) {{
+      workspaceImgReady = false;
+      workspaceImg.dataset.libUrl = nextUrl;
+      workspaceImg.src = nextUrl;
+    }}
+  }}
+
+  function renderBoardGrid() {{
+    const boards = Array.isArray(libraryState.boards) ? libraryState.boards : [];
+    if (btnRestoreBoards) {{
+      btnRestoreBoards.style.display = libraryState.has_hidden_defaults ? "inline" : "none";
+    }}
+    if (!boards.length) {{
+      boardGridEl.innerHTML = `<div class="empty-note" style="grid-column:1/-1;">No saved images. Drop one below or click Restore defaults.</div>`;
+      return;
+    }}
+    boardGridEl.innerHTML = boards.map(b => {{
+      const isAct = b.id === libraryState.selected_board_id;
+      const safeId = escHtml(b.id);
+      return `<div class="sample-card${{isAct ? " active" : ""}}" data-id="${{safeId}}" onclick="selectBoardById('${{safeId}}')">`
+        + `<button type="button" class="card-rm" title="Remove image" aria-label="Remove ${{escHtml(b.name)}}" onclick="removeBoard('${{safeId}}', event)">&times;</button>`
+        + `<img src="${{escHtml(b.url)}}" alt="${{escHtml(b.name)}}" />`
+        + `<span class="sample-name">${{escHtml(b.name)}}</span>`
+        + `<span class="sample-meta">${{escHtml(b.meta || "")}}</span>`
+        + `</div>`;
+    }}).join("");
+  }}
+
+  function renderLogoGrid() {{
+    const logos = Array.isArray(libraryState.logos) ? libraryState.logos : [];
+    if (btnRestoreLogos) {{
+      btnRestoreLogos.style.display = libraryState.has_hidden_default_logos ? "inline" : "none";
+    }}
+    if (!logos.length) {{
+      logoGridEl.innerHTML = `<div class="empty-note" style="grid-column:1/-1;">No target logo. Add one below or restore default.</div>`;
+      return;
+    }}
+    logoGridEl.innerHTML = logos.map(lg => {{
+      const isAct = lg.id === libraryState.selected_logo_id;
+      const safeId = escHtml(lg.id);
+      return `<div class="logo-card${{isAct ? " active" : ""}}" data-id="${{safeId}}" onclick="selectLogoById('${{safeId}}')">`
+        + `<button type="button" class="card-rm" title="Remove logo" aria-label="Remove ${{escHtml(lg.name)}}" onclick="removeLogo('${{safeId}}', event)">&times;</button>`
+        + `<img src="${{escHtml(lg.url)}}" alt="${{escHtml(lg.name)}}" />`
+        + `<span class="logo-card-name" title="${{escHtml(lg.name)}}">${{escHtml(lg.name)}}</span>`
+        + `</div>`;
+    }}).join("");
+  }}
+
+  function renderSavedKeyUi() {{
+    if (hasSavedKey) {{
+      savedKeyPill.style.display = "flex";
+      savedKeyText.textContent = libraryState.saved_key_hint
+        ? `Saved locally · ${{libraryState.saved_key_hint}}`
+        : "Saved locally";
+      keyInputRow.style.display = "none";
+      keyLbl.textContent = "TYPESAFE_API_KEY (saved locally)";
+    }} else {{
+      savedKeyPill.style.display = "none";
+      keyInputRow.style.display = "flex";
+      if (hasEnvKey) {{
+        keyLbl.textContent = "TYPESAFE_API_KEY (detected from environment)";
+        inKey.placeholder = "Environment key detected — or paste to save";
+      }} else {{
+        keyLbl.textContent = "TYPESAFE_API_KEY (saved locally)";
+        inKey.placeholder = "Paste key (auto-saved locally)";
+      }}
+    }}
+  }}
+
+  function renderRunsList() {{
+    const runs = Array.isArray(libraryState.runs) ? libraryState.runs : [];
+    if (runsCountEl) runsCountEl.textContent = String(runs.length);
+    if (!runs.length) {{
+      runsListEl.innerHTML = `<div class="empty-note">Runs auto-record here so you can replay any search.</div>`;
+      return;
+    }}
+    runsListEl.innerHTML = runs.map(r => {{
+      const isAct = r.id === activeReplayId;
+      const safeId = escHtml(r.id);
+      const cnt = Number(r.match_count || 0);
+      const ms = Math.round(Number(r.search_ms || 0));
+      const modeLabel = r.offline ? "OFFLINE" : (r.mode === "logo" ? "LOGO" : (r.mode === "find" ? "FIND ONE" : "FIND ALL"));
+      const badgeCls = cnt > 0 ? "run-badge" : "run-badge zero";
+      const badgeTxt = cnt > 0 ? `${{cnt}} HIT${{cnt === 1 ? "" : "S"}}` : "0 HITS";
+      return `<div class="run-item${{isAct ? " active" : ""}}" data-id="${{safeId}}" onclick="replaySavedRun('${{safeId}}')" title="Click to replay this run">`
+        + `<img src="${{escHtml(r.board_url)}}" alt="${{escHtml(r.board_name || "Run")}}" />`
+        + `<div class="run-meta">`
+        + `<span class="run-title">${{escHtml(r.query || r.board_name || "Saved run")}}</span>`
+        + `<span class="run-sub"><span class="${{badgeCls}}">${{badgeTxt}}</span> · ${{modeLabel}} · ${{ms}} ms · ${{escHtml(r.created_label || "")}}</span>`
+        + `</div>`
+        + `<button type="button" class="card-rm" title="Remove saved run" aria-label="Remove saved run" onclick="deleteSavedRun('${{safeId}}', event)">&times;</button>`
+        + `</div>`;
+    }}).join("");
+  }}
+
+  function applyLibrarySnapshot(snap) {{
+    if (!snap || typeof snap !== "object") return;
+    libraryState = {{
+      ...libraryState,
+      ...snap,
+      boards: Array.isArray(snap.boards) ? snap.boards : [],
+      logos: Array.isArray(snap.logos) ? snap.logos : [],
+      runs: Array.isArray(snap.runs) ? snap.runs : [],
+    }};
+    hasSavedKey = Boolean(libraryState.has_saved_key);
+    hasEnvKey = Boolean(libraryState.has_env_key);
+    renderBoardGrid();
+    renderLogoGrid();
+    renderSavedKeyUi();
+    renderRunsList();
+    syncWorkspacePreview();
+  }}
+
+  async function loadLibrary() {{
+    try {{
+      const res = await fetch("/api/library");
+      if (res.ok) {{
+        const snap = await res.json();
+        applyLibrarySnapshot(snap);
+      }}
+    }} catch (_) {{}}
+  }}
+
+  async function postLibraryJson(url, body) {{
+    const res = await fetch(url, {{
+      method: "POST",
+      headers: {{ "Content-Type": "application/json" }},
+      body: JSON.stringify(body || {{}}),
+    }});
+    const data = await res.json();
+    if (!res.ok || !data.ok) {{
+      throw new Error(data.error || "Library request failed.");
+    }}
+    if (data.library) applyLibrarySnapshot(data.library);
+    return data;
+  }}
+
   window.setHuntMode = (m) => {{
+    const prevMode = huntMode;
     const prevWasLogo = huntMode === "logo";
     const nextIsLogo = m === "logo";
     if (prevWasLogo !== nextIsLogo) {{
@@ -3902,6 +4364,7 @@ _HTML_PAGE = f"""<!doctype html>
       inPrompt.value = nextIsLogo ? logoWhereDraft : findQueryDraft;
     }}
     huntMode = m;
+    if (prevMode !== m && (audioUnlocked || sfxUnlocked)) sfx.shutterClick(true);
     document.getElementById("m-logo").className = "mode-btn" + (m === "logo" ? " sel" : "");
     document.getElementById("m-find").className = "mode-btn" + (m === "find" ? " sel" : "");
     document.getElementById("m-all").className = "mode-btn" + (m === "find_all" ? " sel-all" : "");
@@ -3922,47 +4385,199 @@ _HTML_PAGE = f"""<!doctype html>
     refreshActionButtons();
   }};
 
-  window.selectSampleBoard = (kind) => {{
-    selectedSample = kind === "toys" ? "toys" : "typesafe";
-    droppedBoardFile = null;
-    inBoard.value = "";
-    customPreviewReady = false;
-    if (customPreviewUrl) {{ URL.revokeObjectURL(customPreviewUrl); customPreviewUrl = null; }}
-    dropZone.innerHTML = "<strong>Drop any image here</strong> or click to browse your files";
-    sampleTypesafeBtn.classList.toggle("active", selectedSample === "typesafe");
-    sampleToysBtn.classList.toggle("active", selectedSample === "toys");
-    if (selectedSample === "toys") {{
-      window.setHuntMode("find_all");
-      setStatus("Loaded packaged Toys Spread (2560x1595). Type what to find and click Run with Jev, or load the recorded run.");
-    }} else {{
-      window.setHuntMode("logo");
-      setStatus("Loaded packaged TypeSafe Board (1671x941) + typesafeLogo.png. Run with Jev or run offline.");
-    }}
+  window.selectBoardById = async (id) => {{
+    sfx.unlock(); sfx.shutterClick(true);
+    libraryState.selected_board_id = id;
+    renderBoardGrid();
+    syncWorkspacePreview();
     switchSceneLocal("workspace");
-    refreshActionButtons();
+    const chosen = (libraryState.boards || []).find(b => b.id === id);
+    if (chosen) setStatus(`Selected ${{chosen.name}} (${{chosen.width}}x${{chosen.height}}). Persists across modes & launches.`);
+    try {{ await postLibraryJson("/api/library/boards/select", {{ id }}); }} catch (_) {{}}
   }};
 
-  function loadCustomBoardPreview(file) {{
+  window.removeBoard = async (id, ev) => {{
+    if (ev) ev.stopPropagation();
+    sfx.unlock(); sfx.shutterClick(false);
+    try {{
+      await postLibraryJson("/api/library/boards/delete", {{ id }});
+      if (currentScene === "workspace") syncWorkspacePreview();
+      setStatus("Image removed from library.");
+    }} catch (err) {{
+      setStatus("Error: " + err.message, true);
+    }}
+  }};
+
+  window.selectLogoById = async (id) => {{
+    sfx.unlock(); sfx.shutterClick(true);
+    libraryState.selected_logo_id = id;
+    renderLogoGrid();
+    const chosen = (libraryState.logos || []).find(lg => lg.id === id);
+    if (chosen) setStatus(`Selected target logo: ${{chosen.name}}.`);
+    try {{ await postLibraryJson("/api/library/logos/select", {{ id }}); }} catch (_) {{}}
+  }};
+
+  window.removeLogo = async (id, ev) => {{
+    if (ev) ev.stopPropagation();
+    sfx.unlock(); sfx.shutterClick(false);
+    try {{
+      await postLibraryJson("/api/library/logos/delete", {{ id }});
+      setStatus("Target logo removed.");
+    }} catch (err) {{
+      setStatus("Error: " + err.message, true);
+    }}
+  }};
+
+  window.restoreDefaults = async (kind) => {{
+    sfx.unlock(); sfx.shutterClick(true);
+    try {{
+      await postLibraryJson("/api/library/restore-defaults", {{ kind: kind || "all" }});
+      setStatus("Restored default images.");
+    }} catch (err) {{
+      setStatus("Error: " + err.message, true);
+    }}
+  }};
+
+  window.saveKeyNow = async () => {{
+    const k = inKey.value.trim();
+    if (!k) {{
+      setStatus("Paste your TYPESAFE_API_KEY first.", true);
+      inKey.focus();
+      return;
+    }}
+    sfx.unlock(); sfx.shutterClick(true);
+    try {{
+      await postLibraryJson("/api/saved-key", {{ api_key: k }});
+      inKey.value = "";
+      setStatus("API key saved locally. It will stay saved until you click ×.");
+    }} catch (err) {{
+      setStatus("Error: " + err.message, true);
+    }}
+  }};
+
+  window.removeSavedKey = async () => {{
+    sfx.unlock(); sfx.shutterClick(false);
+    try {{
+      await postLibraryJson("/api/saved-key/delete", {{}});
+      inKey.value = "";
+      setStatus("Saved API key removed.");
+      inKey.focus();
+    }} catch (err) {{
+      setStatus("Error: " + err.message, true);
+    }}
+  }};
+
+  async function uploadAndSaveBoard(file) {{
     if (!file) return;
-    if (customPreviewUrl) URL.revokeObjectURL(customPreviewUrl);
-    customPreviewUrl = URL.createObjectURL(file);
-    customPreviewReady = false;
-    customPreviewImg.onload = () => {{ customPreviewReady = true; }};
-    customPreviewImg.src = customPreviewUrl;
-    sampleTypesafeBtn.classList.remove("active");
-    sampleToysBtn.classList.remove("active");
-    dropZone.innerHTML = `<strong>Loaded:</strong> ${{file.name}} (click to change)`;
-    switchSceneLocal("workspace");
-    refreshActionButtons();
-    setStatus(`Loaded ${{file.name}}. Ready to run search.`);
+    sfx.unlock(); sfx.shutterClick(true);
+    setStatus(`Saving ${{file.name}} to local library...`);
+    try {{
+      const dataUrl = await readDataURL(file);
+      const res = await postLibraryJson("/api/library/boards", {{ name: file.name, data_url: dataUrl }});
+      switchSceneLocal("workspace");
+      setStatus(`Saved ${{res.item?.name || file.name}}. Persists across launches and mode swaps.`);
+    }} catch (err) {{
+      setStatus("Could not add image: " + err.message, true);
+    }}
   }}
 
-  window.resetCustomLogo = () => {{
-    inLogo.value = "";
-    if (customLogoUrl) {{ URL.revokeObjectURL(customLogoUrl); customLogoUrl = null; }}
-    logoThumb.src = "/api/logo";
-    logoNameEl.textContent = "typesafeLogo.png (packaged)";
-    btnResetLogo.style.display = "none";
+  async function uploadAndSaveLogo(file) {{
+    if (!file) return;
+    sfx.unlock(); sfx.shutterClick(true);
+    setStatus(`Saving logo ${{file.name}}...`);
+    try {{
+      const dataUrl = await readDataURL(file);
+      const res = await postLibraryJson("/api/library/logos", {{ name: file.name, data_url: dataUrl }});
+      setStatus(`Saved target logo ${{res.item?.name || file.name}}. Persists across launches.`);
+    }} catch (err) {{
+      setStatus("Could not add logo: " + err.message, true);
+    }}
+  }}
+
+  window.replaySavedRun = async (runId) => {{
+    if (!runId) return;
+    if (!audioUnlocked && !isMuted) window.unlockAudio();
+    sfx.unlock(); sfx.radarPing(true, 0);
+    if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
+    stopReplayTimer();
+    try {{
+      const res = await fetch("/api/runs/" + encodeURIComponent(runId));
+      const data = await res.json();
+      if (!res.ok || !data.ok) {{
+        setStatus(data.error || "Could not load saved run.", true);
+        return;
+      }}
+      const meta = data.meta || {{}};
+      const events = Array.isArray(data.events) ? data.events : [];
+      activeReplayId = runId;
+      renderRunsList();
+
+      liveBoardReady = false;
+      liveDisplayReady = false;
+      liveBoardImg.onload = () => {{
+        liveBoardReady = true;
+        prepareLiveDisplayCanvas();
+        clearCardThumbCache();
+        lastBoardViewKey = "";
+        lastLoupeCropKey = "";
+      }};
+      const bUrl = meta.board_url || (`/api/runs/${{encodeURIComponent(runId)}}/board`);
+      liveBoardImg.src = bUrl + (bUrl.includes("?") ? "&" : "?") + "t=" + Date.now();
+
+      resetHuntState({{
+        isDemo: false,
+        isOffline: Boolean(meta.offline),
+        isReplay: true,
+        mode: meta.mode || "find_all",
+        query: meta.query || "Saved run",
+        useLiveImg: true,
+        autoArrangeOnDone: false,
+      }});
+      paused = true;
+      switchSceneLocal("hunt");
+      setStatus(`Replaying saved run: ${{meta.query || meta.board_name}}...`);
+
+      const stepMs = events.length > 25 ? 70 : (events.length > 10 ? 120 : 185);
+      let idx = 0;
+      const playNext = () => {{
+        if (idx >= events.length) {{
+          replayTimer = null;
+          updateDockButtons();
+          const cnt = Number(meta.match_count || hunt.matches.length || 0);
+          setStatus(`Replay finished (${{cnt}} hit${{cnt === 1 ? "" : "s"}}). Press [G] for Match Grid, [<-/->] to step, or scroll to zoom.`);
+          return;
+        }}
+        const ev = events[idx++];
+        handleHuntEvent(ev);
+        if (ev && ev.type === "complete") {{
+          replayTimer = null;
+          updateDockButtons();
+          const cnt = Number(ev.match_count || 0);
+          setStatus(`Replay finished (${{cnt}} hit${{cnt === 1 ? "" : "s"}}). Press [G] for Match Grid, [<-/->] to step, or scroll to zoom.`);
+          return;
+        }}
+        const dly = (ev && (ev.type === "init" || ev.type === "category_start")) ? 90 : stepMs;
+        replayTimer = setTimeout(playNext, dly);
+      }};
+      playNext();
+    }} catch (err) {{
+      setStatus("Replay error: " + err.message, true);
+    }}
+  }};
+
+  window.deleteSavedRun = async (runId, ev) => {{
+    if (ev) ev.stopPropagation();
+    sfx.unlock(); sfx.shutterClick(false);
+    if (activeReplayId === runId) {{
+      stopReplayTimer();
+      activeReplayId = "";
+    }}
+    try {{
+      await postLibraryJson("/api/runs/delete", {{ id: runId }});
+      setStatus("Saved run removed.");
+    }} catch (err) {{
+      setStatus("Error: " + err.message, true);
+    }}
   }};
 
   window.openLiveModal = () => {{
@@ -3977,29 +4592,19 @@ _HTML_PAGE = f"""<!doctype html>
 
   inBoard.addEventListener("change", () => {{
     const f = inBoard.files?.[0];
-    if (f) {{
-      droppedBoardFile = f;
-      loadCustomBoardPreview(f);
-    }}
+    inBoard.value = "";
+    if (f) uploadAndSaveBoard(f);
   }});
   inLogo.addEventListener("change", () => {{
     const f = inLogo.files?.[0];
-    if (f) {{
-      if (customLogoUrl) URL.revokeObjectURL(customLogoUrl);
-      customLogoUrl = URL.createObjectURL(f);
-      logoThumb.src = customLogoUrl;
-      logoNameEl.textContent = f.name;
-      btnResetLogo.style.display = "inline-block";
-    }}
+    inLogo.value = "";
+    if (f) uploadAndSaveLogo(f);
   }});
   dropZone.addEventListener("dragover", e => {{ e.preventDefault(); dropZone.classList.add("drag"); }});
   dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag"));
   dropZone.addEventListener("drop", e => {{
     e.preventDefault(); dropZone.classList.remove("drag");
-    if (e.dataTransfer.files?.[0]) {{
-      droppedBoardFile = e.dataTransfer.files[0];
-      loadCustomBoardPreview(droppedBoardFile);
-    }}
+    if (e.dataTransfer.files?.[0]) uploadAndSaveBoard(e.dataTransfer.files[0]);
   }});
 
   function readDataURL(file) {{
@@ -4013,10 +4618,13 @@ _HTML_PAGE = f"""<!doctype html>
 
   async function launchStreamHunt(payload) {{
     if (activeEventSource) {{ activeEventSource.close(); activeEventSource = null; }}
+    stopReplayTimer();
+    activeReplayId = "";
+    sfx.unlock(); sfx.radarPing(true, 0);
     setStatus(
       payload.offline
         ? "Running local Rust + OpenCV logo match..."
-        : (payload.demo ? "Loading recorded Jev run..." : "Running live jev-1.14.0 search..."),
+        : "Running live jev-1.16.0 search...",
       false
     );
     try {{
@@ -4029,6 +4637,10 @@ _HTML_PAGE = f"""<!doctype html>
       if (!resp.ok || !data.ok) {{
         setStatus(data.error || "Could not start search.", true);
         return;
+      }}
+      if (payload.save_key && payload.api_key) {{
+        inKey.value = "";
+        loadLibrary();
       }}
       const hasCustomBoard = Boolean(data.board_url || payload.board_data_url);
       if (hasCustomBoard) {{
@@ -4052,6 +4664,7 @@ _HTML_PAGE = f"""<!doctype html>
       resetHuntState({{
         isDemo: Boolean(payload.demo),
         isOffline: Boolean(payload.offline),
+        isReplay: false,
         mode: payload.mode || huntMode,
         query: payload.query || payload.prompt || "Logo Match",
         useLiveImg: hasCustomBoard,
@@ -4070,9 +4683,11 @@ _HTML_PAGE = f"""<!doctype html>
             const cnt = Number(ev.match_count || 0);
             const ms = Math.round(Number(ev.search_ms || 0));
             const label = ev.offline
-              ? `Offline match finished in ${{ms}} ms (${{cnt}} hit). Press [G] for Match Grid or [Tab] to zoom.`
-              : `Done in ${{ms}} ms — ${{cnt}} match${{cnt === 1 ? "" : "es"}}. Press [G] for Match Grid or [<-/->] to step.`;
+              ? `Offline match finished in ${{ms}} ms (${{cnt}} hit). Saved to Replays — press [G] for Match Grid.`
+              : `Done in ${{ms}} ms — ${{cnt}} match${{cnt === 1 ? "" : "es"}}. Auto-saved to Replays.`;
             setStatus(label, false);
+            if (ev.saved_run_id) activeReplayId = ev.saved_run_id;
+            loadLibrary();
             updateDockButtons();
           }} else if (ev.type === "error") {{
             setStatus(ev.error || "Search error.", true);
@@ -4099,22 +4714,26 @@ _HTML_PAGE = f"""<!doctype html>
 
   window.runOfflineLogoMatch = async (autoArrange = false) => {{
     if (!audioUnlocked && !isMuted) window.unlockAudio();
-    const bf = inBoard.files?.[0] || droppedBoardFile;
-    const logoFile = inLogo.files?.[0];
+    const selBoard = (libraryState.boards || []).find(b => b.id === libraryState.selected_board_id);
+    const selLogo = (libraryState.logos || []).find(lg => lg.id === libraryState.selected_logo_id);
+    if (!selBoard) {{
+      setStatus("Add an image or click Restore defaults first.", true);
+      return;
+    }}
+    if (!selLogo) {{
+      setStatus("Add a target logo or click Restore default first.", true);
+      return;
+    }}
     try {{
-      const boardDataUrl = bf ? await readDataURL(bf) : null;
-      const logoDataUrl = logoFile ? await readDataURL(logoFile) : null;
       await launchStreamHunt({{
         offline: true,
         demo: false,
         mode: "logo",
-        sample_board: bf ? "" : selectedSample,
-        board_name: bf ? bf.name : (selectedSample === "toys" ? "toys_spread.jpg" : "HZicDELakAAsa1W.jpg"),
-        board_data_url: boardDataUrl,
-        use_sample: !bf && selectedSample !== "toys",
-        logo_name: logoFile ? logoFile.name : "typesafeLogo.png",
-        logo_data_url: logoDataUrl,
-        query: logoFile ? `logo match (${{logoFile.name}})` : "TypeSafe logo (offline Rust+CV)",
+        board_id: selBoard.id,
+        board_name: selBoard.name,
+        logo_id: selLogo.id,
+        logo_name: selLogo.name,
+        query: `logo match (${{selLogo.name}})`,
         autoArrangeOnDone: Boolean(autoArrange),
       }});
     }} catch (err) {{
@@ -4122,46 +4741,40 @@ _HTML_PAGE = f"""<!doctype html>
     }}
   }};
 
-  window.startToysBatchDemo = async (autoArrange = true) => {{
-    if (!audioUnlocked && !isMuted) window.unlockAudio();
-    await launchStreamHunt({{
-      demo: true,
-      preset: "toys_batch",
-      mode: "find_all",
-      query: "recorded Toys run (jev-1.14.0)",
-      fast: true,
-      autoArrangeOnDone: Boolean(autoArrange),
-    }});
-  }};
-
   window.runLiveSearch = async () => {{
     if (!audioUnlocked && !isMuted) window.unlockAudio();
-    const bf = inBoard.files?.[0] || droppedBoardFile;
-    const logoFile = inLogo.files?.[0];
+    const selBoard = (libraryState.boards || []).find(b => b.id === libraryState.selected_board_id);
+    const selLogo = (libraryState.logos || []).find(lg => lg.id === libraryState.selected_logo_id);
+    if (!selBoard) {{
+      setStatus("Add an image or click Restore defaults first.", true);
+      return;
+    }}
+    if (huntMode === "logo" && !selLogo) {{
+      setStatus("Add a target logo or click Restore default first.", true);
+      return;
+    }}
     const promptVal = inPrompt.value.trim();
     if (huntMode !== "logo" && !promptVal) {{
       setStatus("Type what you want to find in the query box above (e.g. octopus, people wearing red and white stripes).", true);
       inPrompt.focus();
       return;
     }}
+    const typedKey = inKey.value.trim();
     const looksLikeOxfordClause = /, and /i.test(promptVal);
     const effectiveMode = (huntMode !== "logo" && promptVal.includes(",") && !looksLikeOxfordClause) ? "find_all" : huntMode;
     try {{
-      const boardDataUrl = bf ? await readDataURL(bf) : null;
-      const logoDataUrl = logoFile ? await readDataURL(logoFile) : null;
       await launchStreamHunt({{
         demo: false,
         offline: false,
         mode: effectiveMode,
-        sample_board: bf ? "" : selectedSample,
-        board_name: bf ? bf.name : (selectedSample === "toys" ? "toys_spread.jpg" : "HZicDELakAAsa1W.jpg"),
-        board_data_url: boardDataUrl,
-        use_sample: !bf && selectedSample !== "toys",
-        logo_name: logoFile ? logoFile.name : null,
-        logo_data_url: logoDataUrl,
+        board_id: selBoard.id,
+        board_name: selBoard.name,
+        logo_id: selLogo ? selLogo.id : "",
+        logo_name: selLogo ? selLogo.name : "",
         query: promptVal,
         where: huntMode === "logo" ? promptVal : "",
-        api_key: inKey.value.trim(),
+        api_key: typedKey,
+        save_key: Boolean(typedKey),
       }});
     }} catch (err) {{
       setStatus("Error: " + err.message, true);
@@ -4169,6 +4782,7 @@ _HTML_PAGE = f"""<!doctype html>
   }};
 
   function unlockOnFirstGesture(ev) {{
+    if (!sfxUnlocked) sfx.unlock();
     if (audioUnlocked || isMuted) return;
     if (ev && ev.type === "keydown") {{
       const lk = String(ev.key || "").toLowerCase();
@@ -4185,6 +4799,9 @@ _HTML_PAGE = f"""<!doctype html>
       if (ev.key === "Enter" && document.activeElement === inPrompt) {{
         ev.preventDefault();
         window.runLiveSearch();
+      }} else if (ev.key === "Enter" && document.activeElement === inKey) {{
+        ev.preventDefault();
+        window.saveKeyNow();
       }}
       if (ev.key === "Escape") document.activeElement.blur();
       return;
@@ -4210,12 +4827,13 @@ _HTML_PAGE = f"""<!doctype html>
     else if (k.toLowerCase() === "q") quitApp();
   }});
 
-  // Clean diagnostic hook for deterministic FPS & transition verification
+  // Clean diagnostic hook for deterministic FPS, zoom/pan, library & replay verification
   window.__jevState = () => ({{
     scene: currentScene,
     viewMode: hunt.viewMode,
     done: hunt.done,
     running: hunt.running,
+    isReplay: Boolean(hunt.isReplay),
     matches: hunt.matches.length,
     categories: hunt.categories.map(c => ({{ index: c.index, query: c.query, count: c.count }})),
     activeCatFilter: hunt.activeCatFilter,
@@ -4224,9 +4842,18 @@ _HTML_PAGE = f"""<!doctype html>
     arrangeIsolate: hunt.arrangeIsolate,
     whipActive: whip.active,
     whipVelNorm: whip.velNorm,
-    camFx: Math.round(hunt.camFx),
-    camFy: Math.round(hunt.camFy),
-    camZoom: Number(hunt.camZoom.toFixed(3)),
+    camFx: Math.round(currentScene === "workspace" ? wsCam.fx : hunt.camFx),
+    camFy: Math.round(currentScene === "workspace" ? wsCam.fy : hunt.camFy),
+    camZoom: Number((currentScene === "workspace" ? wsCam.zoom : hunt.camZoom).toFixed(3)),
+    audioMuteRect: audioMuteRect ? {{ ...audioMuteRect }} : null,
+    sfxMuted,
+    libraryBoards: (libraryState.boards || []).length,
+    libraryLogos: (libraryState.logos || []).length,
+    savedRuns: (libraryState.runs || []).length,
+    selectedBoardId: libraryState.selected_board_id,
+    selectedLogoId: libraryState.selected_logo_id,
+    hasSavedKey,
+    activeReplayId,
     cardRects: hunt.cardTargets.map(c => ({{ origIdx: c.origIdx, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 }})),
     pillRects: hunt.pillTargets.map(p => ({{ catIdx: p.catIdx, x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1 }})),
     fps: window.__jevFps,
@@ -4299,8 +4926,9 @@ _HTML_PAGE = f"""<!doctype html>
 
   async function boot() {{
     try {{
-      const [rRes, sRes] = await Promise.all([fetch("/api/receipts"), fetch("/api/state")]);
+      const [rRes, sRes, lRes] = await Promise.all([fetch("/api/receipts"), fetch("/api/state"), fetch("/api/library")]);
       if (rRes.ok) receipts = await rRes.json();
+      if (lRes.ok) applyLibrarySnapshot(await lRes.json());
       if (sRes.ok) {{
         const st = await sRes.json();
         // YouTube rejects bare IP-literal Referer (http://127.0.0.1) with Error 150, while
@@ -4312,14 +4940,8 @@ _HTML_PAGE = f"""<!doctype html>
         isMuted = !!st.muted; lastServerMuted = st.muted;
         paused = true; lastServerPaused = true;
         hasEnvKey = Boolean(st.has_env_key);
-        hasToysAsset = Boolean(st.has_toys_batch);
-        if (hasEnvKey) {{
-          keyLbl.textContent = "TYPESAFE_API_KEY (detected from environment)";
-          inKey.placeholder = "Environment key detected — leave blank to use it";
-        }}
-        if (!hasToysAsset && sampleToysBtn) {{
-          sampleToysBtn.style.display = "none";
-        }}
+        if (typeof st.has_saved_key === "boolean") hasSavedKey = st.has_saved_key;
+        renderSavedKeyUi();
         if (st.has_local_audio) {{
           audioMode = "local";
           localAudio.src = "/api/audio";
@@ -4373,6 +4995,23 @@ def _parse_find_queries(raw: str) -> list[str]:
     return out
 
 
+def _decode_image_bgr(raw: bytes) -> np.ndarray:
+    """Decode raw image bytes to OpenCV BGR (with PIL fallback for GIF/WebP/animated images)."""
+    buf_arr = np.frombuffer(raw, dtype=np.uint8)
+    bgr = cv2.imdecode(buf_arr, cv2.IMREAD_COLOR)
+    if bgr is not None:
+        return bgr
+    try:
+        with Image.open(io.BytesIO(raw)) as pil_im:
+            rgb_arr = np.asarray(pil_im.convert("RGB"), dtype=np.uint8)
+            bgr = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
+    except Exception as exc:
+        raise ValueError("Could not decode uploaded image.") from exc
+    if bgr is None or bgr.size == 0:
+        raise ValueError("Could not decode uploaded image.")
+    return bgr
+
+
 def _decode_data_url_bytes(data_url: str, fallback_ext: str = ".jpg") -> tuple[bytes, str, str]:
     """Decode a browser FileReader data URL into `(raw_bytes, ext, content_type)`."""
     header, b64 = data_url.split(",", 1) if "," in data_url else ("", data_url)
@@ -4387,6 +5026,9 @@ def _decode_data_url_bytes(data_url: str, fallback_ext: str = ".jpg") -> tuple[b
     elif "image/webp" in header:
         ext = ".webp"
         ctype = "image/webp"
+    elif "image/gif" in header:
+        ext = ".gif"
+        ctype = "image/gif"
     else:
         guessed = mimetypes.guess_type(f"upload{ext}")[0]
         if guessed:
@@ -4430,7 +5072,7 @@ def _enrich_metrics(metrics: dict[str, Any] | None) -> dict[str, Any]:
     m = dict(metrics) if isinstance(metrics, dict) else {}
     reqs = int(m.get("requests") or 0)
     toks = int(m.get("input_tokens") or 0)
-    cost = float(m["cost_usd"]) if m.get("cost_usd") is not None else round((toks * 0.042) / 1_000_000.0, 6)
+    cost = float(m["cost_usd"]) if m.get("cost_usd") is not None else round((toks * 0.021) / 1_000_000.0, 6)
     m["requests"] = reqs
     m["input_tokens"] = toks
     m["cost_usd"] = cost
@@ -4664,6 +5306,7 @@ class WebPreviewServer:
         audio_path_getter: Callable[[], Path | None] | None = None,
         board_path: Path | None = None,
         logo_path: Path | None = None,
+        data_dir: Path | None = None,
         host: str = "127.0.0.1",
         port: int = 0,
     ) -> None:
@@ -4673,6 +5316,12 @@ class WebPreviewServer:
         self._audio_path_getter = audio_path_getter
         self._board_path = board_path or DEFAULT_CONTEST_BOARD
         self._logo_path = logo_path or DEFAULT_LOGO
+        self._store = LibraryStore(
+            data_dir=data_dir,
+            default_board_path=self._board_path,
+            default_logo_path=self._logo_path,
+            toys_board_path=TOYS_BOARD_PATH,
+        )
         self._lock = threading.Lock()
         self._state: dict[str, object] = {}
         self._latest_jpeg: bytes = b""
@@ -4684,6 +5333,42 @@ class WebPreviewServer:
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
+    def _emit_and_record_complete(
+        self,
+        job: _HuntJob,
+        complete_ev: dict[str, Any],
+        *,
+        mode: str,
+        query: str,
+        board_name: str,
+        board_bytes: bytes,
+        board_ext: str,
+        logo_name: str = "",
+        offline: bool = False,
+        secret: str = "",
+    ) -> None:
+        """Auto-record a completed real run into LibraryStore and emit the authoritative `complete` SSE event."""
+        ev_to_emit = dict(complete_ev)
+        if not ev_to_emit.get("demo") and board_bytes:
+            with contextlib.suppress(OSError, ValueError, TypeError):
+                with job.cond:
+                    recorded_events = list(job.events)
+                sanitized_complete = _sanitize_hunt_event(ev_to_emit, secret)
+                recorded_events.append(sanitized_complete)
+                meta = self._store.save_run(
+                    mode=mode,
+                    query=query,
+                    board_name=board_name,
+                    board_bytes=board_bytes,
+                    board_ext=board_ext,
+                    events=recorded_events,
+                    complete_event=sanitized_complete,
+                    logo_name=logo_name,
+                    offline=offline,
+                )
+                ev_to_emit["saved_run_id"] = meta["id"]
+        job.emit(ev_to_emit, secret=secret)
+
     def _create_hunt_job(self, req: dict[str, Any]) -> _HuntJob:
         """Validate a hunt request, decode board synchronously, spawn SSE worker, and return job."""
         mode = str(req.get("mode") or "find_all").strip().lower()
@@ -4691,7 +5376,14 @@ class WebPreviewServer:
             mode = "find_all"
         is_offline = bool(req.get("offline", False)) and mode == "logo"
         is_demo = (bool(req.get("demo")) or mode == "demo") and not is_offline
-        api_key = str(req.get("api_key") or "").strip() or os.environ.get("TYPESAFE_API_KEY", "").strip()
+        raw_req_key = str(req.get("api_key") or "").strip()
+        if raw_req_key and bool(req.get("save_key", False)):
+            self._store.save_api_key(raw_req_key)
+        api_key = (
+            raw_req_key
+            or os.environ.get("TYPESAFE_API_KEY", "").strip()
+            or self._store.get_saved_api_key()
+        )
         if not is_demo and not is_offline and not api_key:
             raise ValueError(
                 "TYPESAFE_API_KEY required for live Jev search (or switch to Logo Match -> Run Offline Logo Match)."
@@ -4699,23 +5391,50 @@ class WebPreviewServer:
 
         job_id = uuid.uuid4().hex[:12]
         board_du = str(req.get("board_data_url") or "").strip()
+        board_id = str(req.get("board_id") or "").strip()
+        logo_du = str(req.get("logo_data_url") or "").strip()
+        logo_id = str(req.get("logo_id") or "").strip()
         preset_name = str(req.get("preset") or "").strip().lower()
         sample_board = str(req.get("sample_board") or "").strip().lower()
         use_sample = bool(req.get("use_sample", False))
 
         predecoded_board: tuple[bytes, str, str] | None = None
+        board_display_name = str(req.get("board_name") or "").strip()
         has_live_board = False
         if board_du:
             raw_board, board_ext, ctype = _decode_data_url_bytes(board_du, ".jpg")
-            buf_arr = np.frombuffer(raw_board, dtype=np.uint8)
-            if cv2.imdecode(buf_arr, cv2.IMREAD_COLOR) is None:
-                raise ValueError("Could not decode uploaded scene image.")
+            _decode_image_bgr(raw_board)
             predecoded_board = (raw_board, board_ext, ctype)
+            board_display_name = board_display_name or "uploaded_image"
+            has_live_board = True
+        elif board_id:
+            resolved_b = self._store.resolve_board_bytes(board_id)
+            if resolved_b is None:
+                raise ValueError("Selected image was not found in the local library.")
+            raw_board, board_ext, ctype, b_name = resolved_b
+            _decode_image_bgr(raw_board)
+            predecoded_board = (raw_board, board_ext, ctype)
+            board_display_name = board_display_name or b_name
             has_live_board = True
         elif (preset_name == "toys_batch" or sample_board == "toys") and TOYS_BOARD_PATH.is_file():
             raw_board = TOYS_BOARD_PATH.read_bytes()
             predecoded_board = (raw_board, ".jpg", "image/jpeg")
+            board_display_name = board_display_name or "toys_spread.jpg"
             has_live_board = True
+        else:
+            board_display_name = board_display_name or self._board_path.name
+
+        predecoded_logo: tuple[bytes, str, str, str] | None = None
+        if mode == "logo":
+            if logo_du:
+                raw_logo, logo_ext, l_ctype = _decode_data_url_bytes(logo_du, ".png")
+                _decode_image_bgr(raw_logo)
+                l_name = str(req.get("logo_name") or f"logo{logo_ext}").strip() or f"logo{logo_ext}"
+                predecoded_logo = (raw_logo, logo_ext, l_ctype, l_name)
+            elif logo_id:
+                resolved_l = self._store.resolve_logo_bytes(logo_id)
+                if resolved_l is not None:
+                    predecoded_logo = resolved_l
 
         job = _HuntJob(job_id=job_id, has_live_board=has_live_board)
         with self._lock:
@@ -4738,7 +5457,7 @@ class WebPreviewServer:
 
         worker = threading.Thread(
             target=self._run_hunt_job,
-            args=(job, req, mode, is_demo, api_key, predecoded_board, is_offline),
+            args=(job, req, mode, is_demo, api_key, predecoded_board, is_offline, predecoded_logo, board_display_name),
             name=f"jev-hunt-{job.job_id}",
             daemon=True,
         )
@@ -5063,6 +5782,8 @@ class WebPreviewServer:
         job: _HuntJob,
         req: dict[str, Any],
         predecoded_board: tuple[bytes, str, str] | None = None,
+        predecoded_logo: tuple[bytes, str, str, str] | None = None,
+        board_display_name: str = "",
     ) -> None:
         """Execute real local Rust + OpenCV deterministic logo matching (zero API key, zero fake data)."""
         from jev_finder import finder
@@ -5076,12 +5797,23 @@ class WebPreviewServer:
                 bp.write_bytes(raw_board)
             else:
                 bp = self._board_path
-            lp = _decode_data_url(str(logo_du), ".png", tdir, "logo") if logo_du else self._logo_path
+                raw_board = bp.read_bytes()
+                board_ext = bp.suffix or ".jpg"
+            if predecoded_logo is not None:
+                raw_logo, logo_ext, _l_ctype, logo_disp_name = predecoded_logo
+                lp = tdir / f"logo{logo_ext}"
+                lp.write_bytes(raw_logo)
+            elif logo_du:
+                lp = _decode_data_url(str(logo_du), ".png", tdir, "logo")
+                logo_disp_name = str(req.get("logo_name") or lp.name).strip() or lp.name
+            else:
+                lp = self._logo_path
+                logo_disp_name = lp.name
 
-            board_bgr = finder.read_image(bp)
-            logo_bgr = finder.read_image(lp)
+            board_bgr = _decode_image_bgr(raw_board)
+            logo_bgr = _decode_image_bgr(lp.read_bytes())
             bh, bw = board_bgr.shape[:2]
-            logo_query = str(req.get("query") or f"logo match ({lp.name})").strip()
+            logo_query = str(req.get("query") or f"logo match ({logo_disp_name})").strip()
             job.emit(
                 {
                     "type": "init",
@@ -5171,7 +5903,8 @@ class WebPreviewServer:
                     "matches": matches,
                 }
             )
-            job.emit(
+            self._emit_and_record_complete(
+                job,
                 {
                     "type": "complete",
                     "status": "found" if matches else "uncertain",
@@ -5188,7 +5921,14 @@ class WebPreviewServer:
                     "proposals": int(res.get("proposals") or 0),
                     "metrics": _enrich_metrics({"requests": 0, "input_tokens": 0}),
                     "search_ms": float(res.get("local_ms") or elapsed_ms),
-                }
+                },
+                mode="logo",
+                query=logo_query,
+                board_name=board_display_name or bp.name,
+                board_bytes=raw_board,
+                board_ext=board_ext,
+                logo_name=logo_disp_name,
+                offline=True,
             )
 
     def _run_hunt_job(
@@ -5200,11 +5940,13 @@ class WebPreviewServer:
         api_key: str,
         predecoded_board: tuple[bytes, str, str] | None = None,
         is_offline: bool = False,
+        predecoded_logo: tuple[bytes, str, str, str] | None = None,
+        board_display_name: str = "",
     ) -> None:
         """Execute an offline local logo match, demo replay, or real live Jev hunt, streaming SSE events."""
         try:
             if is_offline:
-                self._run_offline_logo_match(job, req, predecoded_board)
+                self._run_offline_logo_match(job, req, predecoded_board, predecoded_logo, board_display_name)
                 return
             if is_demo:
                 self._run_demo_hunt(job, req, mode)
@@ -5224,12 +5966,11 @@ class WebPreviewServer:
                 else:
                     bp = self._board_path
                     raw_board = bp.read_bytes()
+                    board_ext = bp.suffix or ".jpg"
 
-                buf_arr = np.frombuffer(raw_board, dtype=np.uint8)
-                board_bgr = cv2.imdecode(buf_arr, cv2.IMREAD_COLOR)
-                if board_bgr is None:
-                    raise ValueError("Could not decode uploaded scene image.")
+                board_bgr = _decode_image_bgr(raw_board)
                 bh, bw = board_bgr.shape[:2]
+                b_name = board_display_name or bp.name
 
                 if mode in ("find", "find_all"):
                     if not query:
@@ -5342,7 +6083,8 @@ class WebPreviewServer:
                             matches.extend(c_matches)
 
                         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
-                        job.emit(
+                        self._emit_and_record_complete(
+                            job,
                             {
                                 "type": "complete",
                                 "status": "found" if matches else "uncertain",
@@ -5358,6 +6100,11 @@ class WebPreviewServer:
                                 "metrics": _enrich_metrics({"requests": tot_req, "input_tokens": tot_tok}),
                                 "search_ms": elapsed_ms,
                             },
+                            mode="find_all",
+                            query=query,
+                            board_name=b_name,
+                            board_bytes=raw_board,
+                            board_ext=board_ext,
                             secret=api_key,
                         )
                         return
@@ -5430,7 +6177,8 @@ class WebPreviewServer:
                                     secret=api_key,
                                 )
 
-                    job.emit(
+                    self._emit_and_record_complete(
+                        job,
                         {
                             "type": "complete",
                             "status": str(result.get("status") or ("found" if matches else "uncertain")),
@@ -5446,11 +6194,24 @@ class WebPreviewServer:
                             "metrics": _enrich_metrics(result.get("metrics")),
                             "search_ms": float(result.get("search_ms") or 0.0),
                         },
+                        mode="find_all" if effective_find_all else "find",
+                        query=query,
+                        board_name=b_name,
+                        board_bytes=raw_board,
+                        board_ext=board_ext,
                         secret=api_key,
                     )
                 else:
-                    lp = _decode_data_url(str(logo_du), ".png", tdir, "logo") if logo_du else self._logo_path
-                    logo_display_name = str(req.get("logo_name") or lp.name).strip() or lp.name
+                    if predecoded_logo is not None:
+                        raw_logo, logo_ext, _l_ctype, logo_display_name = predecoded_logo
+                        lp = tdir / f"logo{logo_ext}"
+                        lp.write_bytes(raw_logo)
+                    elif logo_du:
+                        lp = _decode_data_url(str(logo_du), ".png", tdir, "logo")
+                        logo_display_name = str(req.get("logo_name") or lp.name).strip() or lp.name
+                    else:
+                        lp = self._logo_path
+                        logo_display_name = str(req.get("logo_name") or lp.name).strip() or lp.name
                     logo_query = where or f"logo match ({logo_display_name})"
                     job.emit(
                         {
@@ -5502,7 +6263,8 @@ class WebPreviewServer:
                         if isinstance(res_box, (list, tuple)) and len(res_box) == 4
                         else None
                     )
-                    job.emit(
+                    self._emit_and_record_complete(
+                        job,
                         {
                             "type": "complete",
                             "status": str(result.get("status") or ("found" if matches else "uncertain")),
@@ -5520,6 +6282,12 @@ class WebPreviewServer:
                             "search_ms": float(result.get("search_ms") or 0.0),
                             "saved_dir": saved,
                         },
+                        mode="logo",
+                        query=logo_query,
+                        board_name=b_name,
+                        board_bytes=raw_board,
+                        board_ext=board_ext,
+                        logo_name=logo_display_name,
                         secret=api_key,
                     )
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
@@ -5705,11 +6473,57 @@ class WebPreviewServer:
                 elif path == "/favicon.ico":
                     self.send_response(HTTPStatus.NO_CONTENT)
                     self.end_headers()
+                elif path == "/api/library":
+                    snap = parent._store.get_snapshot()
+                    self._send_bytes(json.dumps(snap).encode("utf-8"), "application/json")
+                elif path.startswith("/api/library/image/board/"):
+                    item_id = unquote(path[len("/api/library/image/board/") :]).strip()
+                    resolved = parent._store.resolve_board_bytes(item_id)
+                    if resolved is None:
+                        self.send_response(HTTPStatus.NOT_FOUND)
+                        self.end_headers()
+                        return
+                    raw_b, _ext, ctype, _name = resolved
+                    self._send_bytes(raw_b, ctype, cache="public, max-age=3600")
+                elif path.startswith("/api/library/image/logo/"):
+                    item_id = unquote(path[len("/api/library/image/logo/") :]).strip()
+                    resolved = parent._store.resolve_logo_bytes(item_id)
+                    if resolved is None:
+                        self.send_response(HTTPStatus.NOT_FOUND)
+                        self.end_headers()
+                        return
+                    raw_l, _ext, ctype, _name = resolved
+                    self._send_bytes(raw_l, ctype, cache="public, max-age=3600")
+                elif path.startswith("/api/runs/"):
+                    rest = path[len("/api/runs/") :].strip("/")
+                    if rest.endswith("/board"):
+                        run_id = unquote(rest[: -len("/board")]).strip()
+                        rb = parent._store.get_run_board(run_id)
+                        if rb is None:
+                            self.send_response(HTTPStatus.NOT_FOUND)
+                            self.end_headers()
+                            return
+                        self._send_bytes(rb[0], rb[1], cache="public, max-age=3600")
+                    else:
+                        run_id = unquote(rest).strip()
+                        rec = parent._store.get_run(run_id)
+                        if rec is None:
+                            self._send_bytes(
+                                json.dumps({"ok": False, "error": "Saved run not found."}).encode("utf-8"),
+                                "application/json",
+                                status=HTTPStatus.NOT_FOUND,
+                            )
+                            return
+                        self._send_bytes(
+                            json.dumps({"ok": True, **rec}).encode("utf-8"),
+                            "application/json",
+                        )
                 elif path == "/api/state":
                     with parent._lock:
                         st = dict(parent._state)
                     st["has_local_audio"] = parent._current_audio_path() is not None
                     st["has_env_key"] = bool(os.environ.get("TYPESAFE_API_KEY", "").strip())
+                    st.update(parent._store.saved_key_summary())
                     st["has_toys_batch"] = _has_toys_batch_assets()
                     self._send_bytes(json.dumps(st).encode("utf-8"), "application/json")
                 else:
@@ -5765,6 +6579,65 @@ class WebPreviewServer:
                         self._send_bytes(
                             json.dumps(resp_body).encode("utf-8"),
                             "application/json",
+                        )
+                    return
+
+                if self.path in (
+                    "/api/library/boards",
+                    "/api/library/boards/select",
+                    "/api/library/boards/delete",
+                    "/api/library/logos",
+                    "/api/library/logos/select",
+                    "/api/library/logos/delete",
+                    "/api/library/restore-defaults",
+                    "/api/saved-key",
+                    "/api/saved-key/delete",
+                    "/api/runs/delete",
+                ):
+                    raw = self.rfile.read(min(length, 28 * 1024 * 1024))
+                    try:
+                        req = json.loads(raw.decode("utf-8")) if raw else {}
+                        if not isinstance(req, dict):
+                            raise TypeError("Expected JSON object.")
+                        resp: dict[str, Any] = {"ok": True}
+                        if self.path == "/api/library/boards":
+                            du = str(req.get("data_url") or "").strip()
+                            if not du:
+                                raise ValueError("Missing image payload.")
+                            raw_img, ext, _ctype = _decode_data_url_bytes(du, ".jpg")
+                            _decode_image_bgr(raw_img)
+                            resp["item"] = parent._store.add_board(str(req.get("name") or "image"), raw_img, ext)
+                        elif self.path == "/api/library/boards/select":
+                            parent._store.select_board(str(req.get("id") or "").strip())
+                        elif self.path == "/api/library/boards/delete":
+                            parent._store.remove_board(str(req.get("id") or "").strip())
+                        elif self.path == "/api/library/logos":
+                            du = str(req.get("data_url") or "").strip()
+                            if not du:
+                                raise ValueError("Missing logo image payload.")
+                            raw_img, ext, _ctype = _decode_data_url_bytes(du, ".png")
+                            _decode_image_bgr(raw_img)
+                            resp["item"] = parent._store.add_logo(str(req.get("name") or "logo"), raw_img, ext)
+                        elif self.path == "/api/library/logos/select":
+                            parent._store.select_logo(str(req.get("id") or "").strip())
+                        elif self.path == "/api/library/logos/delete":
+                            parent._store.remove_logo(str(req.get("id") or "").strip())
+                        elif self.path == "/api/library/restore-defaults":
+                            parent._store.restore_defaults(str(req.get("kind") or "all").strip())
+                        elif self.path == "/api/saved-key":
+                            if not parent._store.save_api_key(str(req.get("api_key") or "")):
+                                raise ValueError("API key cannot be empty.")
+                        elif self.path == "/api/saved-key/delete":
+                            parent._store.delete_api_key()
+                        elif self.path == "/api/runs/delete":
+                            parent._store.delete_run(str(req.get("id") or "").strip())
+                        resp["library"] = parent._store.get_snapshot()
+                        self._send_bytes(json.dumps(resp).encode("utf-8"), "application/json")
+                    except (OSError, RuntimeError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+                        self._send_bytes(
+                            json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"),
+                            "application/json",
+                            status=HTTPStatus.BAD_REQUEST,
                         )
                     return
 

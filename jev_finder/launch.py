@@ -79,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--headless", action="store_true", help="Run without writing escape codes to stdout.")
 
     # Universal BYO-Key live mode options (NEVER reads typesafeAPI_key.txt or .env*)
-    parser.add_argument("--live", action="store_true", help="Run real jev-1.14.0 solver live using TYPESAFE_API_KEY.")
+    parser.add_argument("--live", action="store_true", help="Run real jev-1.16.0 solver live using TYPESAFE_API_KEY.")
     parser.add_argument("--logo", type=Path, default=DEFAULT_LOGO, help="Target logo image for --live mode.")
     parser.add_argument("--scene-image", type=Path, default=DEFAULT_CONTEST_BOARD, help="Scene image for --live mode.")
     parser.add_argument("--where", type=str, default=None, help="Natural-language visual context filter for --live mode.")

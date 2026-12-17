@@ -1,4 +1,4 @@
-"""Hardened multipart client for TypeSafe AI's Jev 1.14 vision primitives.
+"""Hardened multipart client for TypeSafe AI's Jev 1.16 (LTSafe) vision primitives.
 
 Backward-compatible drop-in upgrade preserving ``Jev``, ``Image``, ``encode``,
 ``multipart``, ``validate_answers``, ``probability``, ``MODEL``, ``ENDPOINT``,
@@ -50,7 +50,7 @@ except ImportError:  # pragma: no cover - optional dependency
     _zstd = None
     ZSTD_AVAILABLE = False
 
-MODEL = "jev-1.14.0"
+MODEL = "jev-1.16.0"
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 MAX_BODY = 32 * 1024 * 1024
 
@@ -65,7 +65,7 @@ MAX_CHOICE_OPTIONS = 255
 MAX_SCORE_LEVELS = 10
 MIN_ZSTD_WINDOW_LOG = 10
 MAX_ZSTD_WINDOW_LOG = 23  # 2^23 = 8 MiB server cap
-PRICE_PER_1M_INPUT_TOKENS = 0.042
+PRICE_PER_1M_INPUT_TOKENS = 0.021  # Jev 1.16 launch promo (50% off through 2026-12-31 UTC; $0.042 std)
 DEFAULT_TIMEOUT = (4.0, 15.0)
 MAX_RETRY_DELAY = 10.0
 

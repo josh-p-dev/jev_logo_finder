@@ -1,6 +1,6 @@
 """Multimodal metacognitive search controller, semantic finder, and active decoy curator.
 
-Built for TypeSafe AI's Jev (`jev-1.14.0`) System One model (`*typesafe logo finder`,
+Built for TypeSafe AI's Jev (`jev-1.16.0`) System One model (`*typesafe logo finder`,
 `jev-metacog/1.0`). Demonstrates three composable System One capabilities over shared
 multimodal `state`:
 
@@ -50,7 +50,7 @@ from PIL import ImageOps
 
 from jev_finder.imaging import read_image
 
-MODEL = "jev-1.14.0"
+MODEL = "jev-1.16.0"
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 USER_AGENT = "jev-metacog/1.0"
 
@@ -71,7 +71,7 @@ LONG_CONTEXT_TOKENS = 262_000
 # Calibrated against recorded `jev-1.14.0` telemetry (`example/run.json`):
 # 280x280 -> 256 visual tokens; 560x560 -> 1,024 visual tokens.
 VISUAL_PIXEL_DIVISOR = 306.25
-INPUT_USD_PER_MILLION = 0.042
+INPUT_USD_PER_MILLION = 0.021
 
 IMAGES_HEADER_NAME = "TypeSafe-Danger-Zone-Images"
 LONG_CONTEXT_HEADER_NAME = "TypeSafe-Danger-Zone-Long-Context"
@@ -204,7 +204,7 @@ def estimate_visual_tokens(width: int, height: int) -> int:
 
 
 def estimate_cost_usd(input_tokens: int) -> float:
-    """Calculate exact USD cost at $0.042 per million input tokens (output is free)."""
+    """Calculate exact USD cost at Jev 1.16 pricing ($0.021/M promo; $0.042/M standard; output free)."""
     tok = _require_non_neg_int(input_tokens, "input_tokens")
     return round(tok * INPUT_USD_PER_MILLION / 1_000_000.0, 8)
 

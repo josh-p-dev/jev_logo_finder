@@ -451,7 +451,7 @@ def render_text_console(
         SYNC_START,
         CLEAR_SCREEN,
         top,
-        _row(f"*typesafe logo finder  //  JEV-1.14.0  ·  {status_badge}", _FG_WHITE, bold=True),
+        _row(f"*typesafe logo finder  //  JEV-1.16.0  ·  {status_badge}", _FG_WHITE, bold=True),
         _row(canvas_line, _FG_CYAN, bold=True),
         mid,
         _row(f"ACTIVE VIEW  ::  {scene_title}    [{play_state}]", _FG_LIME, bold=True),

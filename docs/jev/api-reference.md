@@ -21,27 +21,27 @@
 
 ## Models, Aliases, Pricing & Context Limits
 
-| Model ID | Release Date | Input Price | Output Price | Default Context (Per-Request / Per-Question) | Long-Context Header | Modalities | Primitives |
-| - | - | - | - | - | - | - | - |
-| `jev-1.14.0` | 2026-10-14 | `$0.042 / 1M` (`$42 / 1B`) | **Free** | `64k` / `32k` tokens | `262k` / `262k` | Text + Images | `choice`, `score`, `noul`, **`box`** |
-| `jev-1.13.0` | Earlier | `$0.042 / 1M` (`$42 / 1B`) | **Free** | `64k` / `32k` tokens | `262k` / `262k` | Text + Images | `choice`, `score`, `noul` (no `box`) |
+| Model ID | Release Date | Support | Input Price | Output Price | Default Context (Per-Request / Per-Question) | Long-Context Header | Modalities | Primitives |
+| - | - | - | - | - | - | - | - | - |
+| `jev-1.16.0` | 2026-12-16 | **LTSafe** (24 mo, through 2028-12-16) | **`$0.021 / 1M`** promo through 2026-12-31 UTC (`$0.042 / 1M` std) | **Free** | `64k` / `32k` tokens | `262k` / `262k` | Text + Images (improved) | `choice`, `score`, `noul`, **`box`** |
+| `jev-1.14.0` | 2026-10-14 | Standard | `$0.042 / 1M` (`$42 / 1B`) | **Free** | `64k` / `32k` tokens | `262k` / `262k` | Text + Images | `choice`, `score`, `noul`, **`box`** |
+| `jev-1.13.0` | Earlier | Standard | `$0.042 / 1M` (`$42 / 1B`) | **Free** | `64k` / `32k` tokens | `262k` / `262k` | Text + Images | `choice`, `score`, `noul` (no `box`) |
 
-- **Aliases:**
-  - `jev-latest` → currently `jev-1.14.0` (SDK default).
-  - `jev-preview` → currently `jev-1.14.0`.
-- **Pinning rule:** Pin `jev-1.14.0` whenever thresholds or evals are calibrated; always log `response["model"]` (returns the concrete versioned ID).
+- **LTSafe guarantee:** `jev-1.16.0` is TypeSafe's first Long-Term Support model (24-month guaranteed lifespan through at least December 16, 2028, plus at least 12 months' retirement notice).
+- **Regional endpoint:** Default `api.typesafe.ai` routes dynamically; `api.us.typesafe.ai` pins US-only processing at **1.1×** the model rate.
+- **Pinning rule:** Pin `jev-1.16.0` whenever thresholds or evals are calibrated; always log `response["model"]` (returns the concrete versioned ID) and re-verify thresholds when migrating across major releases.
 - **Context definitions:**
   - `per_request_context`: `state` + **all** questions combined.
   - `per_question_context`: `state` + **any single** question.
   - No hard cap on question count; only context limits apply.
-- **Image billing:** Images count as regular input tokens in `usage.input_tokens` at the same `$0.042/Mtok` rate (no separate image surcharge).
+- **Image billing:** Images count as regular input tokens in `usage.input_tokens` at the same model rate (`$0.021/Mtok` promo for `jev-1.16.0` through 2026-12-31 UTC; `$0.042/Mtok` standard — no separate image surcharge).
 - **Data policy:** TypeSafe does **not** train on customer requests or responses (zero-data-retention available for enterprise).
 
 ## Request Envelope (`POST /v1/systemone`)
 
 ```json
 {
-  "model": "jev-1.14.0",
+  "model": "jev-1.16.0",
   "state": { "photo": "img-board" },
   "assets": {
     "img-board": {
@@ -70,7 +70,7 @@ Send this JSON in the multipart `request` part with a PNG or JPEG in the `board`
 
 ```json
 {
-  "model": "jev-1.14.0",
+  "model": "jev-1.16.0",
   "answers": {
     "circle": { "type": "noul", "noul": 0.84 }
   },

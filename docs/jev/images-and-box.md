@@ -8,8 +8,8 @@
 TypeSafe-Danger-Zone-Images: true
 ```
 
-- Images work on **`jev-1.13.0`** and **`jev-1.14.0`**.
-- **`box` questions require `jev-1.14.0`**.
+- Images work on **`jev-1.13.0`**, **`jev-1.14.0`**, and **`jev-1.16.0`** (improved image handling in 1.16).
+- **`box` questions require `jev-1.14.0` or later (`jev-1.16.0` LTSafe recommended)**.
 
 ## Composable Image Placement (The Superpower)
 

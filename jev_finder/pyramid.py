@@ -43,7 +43,7 @@ STRONG_CAUSAL_MAX_HIDE = 0.25
 STRONG_CAUSAL_MIN_DROP = 0.45
 STRONG_CAUSAL_MAX_AREA_FRAC = 0.6
 IDENTITY_MIN_EXACT_PROB = 0.52
-IDENTITY_MIN_SCORE = 2.15
+IDENTITY_MIN_SCORE = 2.0
 IDENTITY_MIN_SUBJECT_PROB = 0.58
 IDENTITY_MIN_LITERAL_PROB = 0.5
 IDENTITY_MIN_PATTERN_PROB = 0.58
@@ -999,9 +999,14 @@ def verify_query(
     def run_chunk(chunk):
         questions, images, checks = {}, {}, []
         for local_i, (global_i, (box, support)) in enumerate(chunk):
-            region = zoom(box, board.shape, zoom_scale)
             bw_box, bh_box = box[2], box[3]
             max_dim = max(1, max(bw_box, bh_box))
+            eff_scale = zoom_scale
+            if not center_focus:
+                min_ctx = min(120, min(board.shape[:2]))
+                if max_dim * eff_scale < min_ctx:
+                    eff_scale = min(4.0, min_ctx / max_dim)
+            region = zoom(box, board.shape, eff_scale)
             siblings = (
                 [
                     other
@@ -1039,8 +1044,11 @@ def verify_query(
             else:
                 spec_tag = tight_tag
 
+            cx_rel = (left + w * 0.5) / max(1, region[2])
+            cy_rel = (top + h * 0.5) / max(1, region[3])
+            use_center_prompt = center_focus and (0.28 <= cx_rel <= 0.72) and (0.28 <= cy_rel <= 0.72)
             for kind, tag in (("show", name), ("hide", control)):
-                if center_focus:
+                if use_center_prompt:
                     q_text = (
                         "Is an instance of `target` clearly visible at the center of `closeup`?"
                     )
@@ -1069,7 +1077,7 @@ def verify_query(
                 "instructions": {
                     "task": (
                         "Tightly bound the central instance of `target` inside `closeup`."
-                        if center_focus
+                        if use_center_prompt
                         else "Tightly bound `target` inside `closeup`."
                     ),
                     "closeup": name,
@@ -1258,16 +1266,7 @@ def verify_query(
             drop = round(score - hidden, 4)
             agreement_box = iou(box, coarse) if box else 0.0
             agreement_tight = iou(tight_box, coarse) if tight_box else 0.0
-            agreement = (
-                max(agreement_box, agreement_tight)
-                if center_focus
-                else agreement_box
-            )
-            causal_ok = (
-                score >= CAUSAL_MIN_SHOW
-                and hidden <= CAUSAL_MAX_HIDE
-                and drop >= CAUSAL_MIN_DROP
-            ) or (score >= 0.45 and hidden <= 0.12 and drop >= 0.38)
+            agreement = max(agreement_box, agreement_tight)
             area_frac = (coarse[2] * coarse[3]) / max(1, region[2] * region[3])
             strong_causal = (
                 score >= STRONG_CAUSAL_MIN_SHOW
@@ -1298,6 +1297,24 @@ def verify_query(
                 and id_subject >= IDENTITY_MIN_SUBJECT_PROB
                 and id_literal >= IDENTITY_MIN_LITERAL_PROB
                 and id_pattern >= IDENTITY_MIN_PATTERN_PROB
+            )
+            corroborated_causal = (
+                identity_ok
+                and exact_prob >= 0.65
+                and agreement >= 0.25
+                and score >= 0.32
+                and hidden <= 0.08
+                and drop >= 0.28
+                and score >= 4.0 * max(hidden, 0.01)
+            )
+            causal_ok = (
+                (
+                    score >= CAUSAL_MIN_SHOW
+                    and hidden <= CAUSAL_MAX_HIDE
+                    and drop >= CAUSAL_MIN_DROP
+                )
+                or (score >= 0.45 and hidden <= 0.12 and drop >= 0.38)
+                or corroborated_causal
             )
 
             accepted = causal_ok and geom_ok and identity_ok

@@ -1,7 +1,7 @@
-# Jev 1.14 integration guide
+# Jev 1.16 integration guide
 
-> **Snapshot date:** 2026-12-14 · **Live model:** `jev-1.14.0` (`jev-latest`) · **API:** `https://api.typesafe.ai/v1/systemone`
-> **Upstream sources:** [`docs.typesafe.ai/llms.txt`](https://docs.typesafe.ai/llms.txt) (155 pages), [`api.typesafe.ai/openapi.json`](https://api.typesafe.ai/openapi.json), [`github.com/typesafe-ai/skills`](https://github.com/typesafe-ai/skills), [`typesafe.ai/blog/jev-1-14`](https://typesafe.ai/blog/jev-1-14).
+> **Snapshot date:** 2026-12-16 · **Live model:** `jev-1.16.0` (LTSafe through 2028-12-16) · **API:** `https://api.typesafe.ai/v1/systemone`
+> **Upstream sources:** [`docs.typesafe.ai/llms.txt`](https://docs.typesafe.ai/llms.txt), [`api.typesafe.ai/openapi.json`](https://api.typesafe.ai/openapi.json), [`docs.typesafe.ai/models`](https://docs.typesafe.ai/models), [`docs.typesafe.ai/changelog`](https://docs.typesafe.ai/changelog), [`github.com/typesafe-ai/skills`](https://github.com/typesafe-ai/skills).
 
 Start with the [search playbook](vision-search-playbook.md) to trace a decision through the finder. For other applications, use the table to find the relevant API contract. This is a dated snapshot. Check the upstream sources for changes before adopting another model version.
 
@@ -25,16 +25,16 @@ Read only the module you need for the current task:
 | [`openapi.json`](openapi.json) | Exact OpenAPI 3.1.0 schema fetched from `https://api.typesafe.ai/openapi.json` |
 | [`llms.txt`](llms.txt) | Full 155-page upstream doc index (append `.md` to any `docs.typesafe.ai` path to fetch live Markdown) |
 
-## 60-Second Jev 1.14 Cheat Sheet
+## 60-Second Jev 1.16 Cheat Sheet
 
 1. **System One, not a chatbot:** Jev never generates prose or code. You send `state` (text, JSON, images) + named `questions` → Jev evaluates all questions **in parallel** over the single encoded `state` and returns **typed, RLCD-calibrated probabilities**.
 2. **Judgments from Jev, decisions in code:** Put narrow, atomic perceptual/semantic judgments in Jev; keep geometry, arithmetic, loops, search trees, thresholds, and side effects in deterministic code.
-3. **Pricing & speed:** `$0.042 / 1M input tokens` (`$42 / 1B`). **Output tokens are free.** Batching many questions into one request over shared `state` pays for `state` once and runs in parallel. [TypeSafe’s 13-question GDPR text benchmark](https://docs.typesafe.ai/cookbooks/parallel_questions) measured 12.2× lower cost and 11.8× faster execution than sequential requests. Measure image workloads separately.
+3. **Pricing & speed:** **50% off `jev-1.16.0` through Dec 31, 2026 UTC (`$0.021 / 1M input tokens`)**; standard rate `$0.042 / 1M input tokens` (`$42 / 1B`) from Jan 1, 2027 UTC. **Output tokens are free.** Batching many questions into one request over shared `state` pays for `state` once and runs in parallel. [TypeSafe’s 13-question GDPR text benchmark](https://docs.typesafe.ai/cookbooks/parallel_questions) measured 12.2× lower cost and 11.8× faster execution than sequential requests. Measure image workloads separately.
 4. **Four primitives:**
    - `noul` → `{"type": "noul", "noul": 0.0..1.0}` (yes/no probability; no separate `confidence`; starting thresholds `> 0.7` yes, `< 0.3` no, middle = uncertain).
    - `choice` → `{"type": "choice", "choice": str, "confidence": 0..1, "probabilities": {opt: p}}` (1–255 options; always picks one → pair with a **companion Noul** for null/absent detection).
    - `score` → `{"type": "score", "score": float, "confidence": 0..1, "legend": {...}, "probabilities": {...}}` (1–10 ordered levels, 0-indexed; `score = sum(i * p_i)`).
-   - `box` → `{"type": "box", "box": {top, bottom, left, right}, "confidence": 0..1 | null}` (**requires `jev-1.14.0`** + `TypeSafe-Danger-Zone-Images: true`; edges are fractions `0..1` from top-left; always returns a box → pair with a **companion Noul**).
+   - `box` → `{"type": "box", "box": {top, bottom, left, right}, "confidence": 0..1 | null}` (**requires `jev-1.14.0` or later (`jev-1.16.0` LTSafe recommended)** + `TypeSafe-Danger-Zone-Images: true`; edges are fractions `0..1` from top-left; always returns a box → pair with a **companion Noul**).
 5. **Composable Images superpower:** Any image in `assets` can be substituted via its reference key anywhere in `state`, `instructions`, **and `criteria`** (e.g., images as `Choice` options or `Noul`/`Score` examples).
 6. **Hard image constraints:** Still PNG or JPEG (this project uses baseline JPEG); **each side `280..1568 px`**; total pixels `78,400..2,458,624`; `<= 16 MiB/file`, `<= 32 MiB` body / all processed images / expanded request; EXIF is stripped (transpose pixels before upload); prefer **`multipart/form-data`** over base64 (avoids +33% overhead).
 7. **Top 3 gotchas to avoid:**
