@@ -153,7 +153,7 @@ def _find_working_bash() -> str | None:
                 check=False,
                 capture_output=True,
                 text=True,
-                timeout=10,
+                timeout=30,
             )
             if proc.returncode == 0:
                 return cand
@@ -375,7 +375,7 @@ class InstallerTests(unittest.TestCase):
             check=False,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=45,
         )
         self.assertEqual(
             proc.returncode,

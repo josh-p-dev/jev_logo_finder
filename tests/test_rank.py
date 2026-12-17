@@ -396,3 +396,127 @@ class RankTests(unittest.TestCase):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 finder.find(self.board, self.ref, **{"key": "mock", **options})
         self.ask.assert_not_called()
+
+    def test_mask_dust_filter_and_exact_edt_parity(self):
+        # 1. Isolated 1-2 px corner speck on a clean glyph is filtered -> 0.0 px Hausdorff.
+        ref_glyph = np.zeros((56, 56), dtype=np.uint8)
+        cv.rectangle(ref_glyph, (12, 12), (44, 44), 255, 4)
+        noisy = ref_glyph.copy()
+        noisy[0, 0] = 255
+        noisy[0, 1] = 255
+
+        dist_clean = ranking._stroke_distances(ref_glyph, [noisy], fast_cv.fit)[0]
+        self.assertAlmostEqual(dist_clean, 0.0, delta=1e-4)
+
+        # 2. If all components are tiny (< 4 px), none are dropped so tiny strokes survive.
+        tiny = np.zeros((56, 56), dtype=np.uint8)
+        tiny[28, 28] = 255
+        tiny_mask = ranking._mask(tiny, fast_cv.fit)
+        self.assertTrue(tiny_mask.any())
+        self.assertAlmostEqual(
+            ranking._stroke_distances(tiny, [tiny], fast_cv.fit)[0], 0.0, delta=1e-4
+        )
+
+        # 3. Genuine extra stroke (O vs Q tail) stays well above MAX_DISTANCE (>= 5.66 px).
+        glyph_o = np.zeros((64, 64), dtype=np.uint8)
+        cv.circle(glyph_o, (32, 32), 20, 255, 4)
+        glyph_q = glyph_o.copy()
+        cv.line(glyph_q, (38, 38), (54, 54), 255, 4)
+        dist_oq = ranking._stroke_distances(glyph_o, [glyph_q], fast_cv.fit)[0]
+        self.assertGreaterEqual(dist_oq, 5.66)
+
+        # 4. Python DIST_MASK_PRECISE fallback matches exact Rust FH EDT within < 1e-4 px.
+        clean_patches = [ref_glyph, glyph_o, glyph_q]
+        with patch.dict("os.environ", {"JEV_DISABLE_RUST": "1"}):
+            py_clean = ranking._stroke_distances(glyph_o, clean_patches, fast_cv.fit)
+        ref_mask = ranking._mask(glyph_o, fast_cv.fit)
+        for cand, py_d in zip(clean_patches, py_clean, strict=True):
+            cand_mask = ranking._mask(cand, fast_cv.fit)
+            da = cv.distanceTransform(1 - ref_mask, cv.DIST_L2, cv.DIST_MASK_PRECISE)
+            db = cv.distanceTransform(1 - cand_mask, cv.DIST_L2, cv.DIST_MASK_PRECISE)
+            exact_d = float(max((ref_mask * db).max(), (cand_mask * da).max()))
+            self.assertLess(abs(py_d - exact_d), 1e-4)
+
+        all_patches = [ref_glyph, noisy, glyph_o, glyph_q]
+        with patch.dict("os.environ", {"JEV_DISABLE_RUST": "1"}):
+            py_dists = ranking._stroke_distances(glyph_o, all_patches, fast_cv.fit)
+        active_dists = ranking._stroke_distances(glyph_o, all_patches, fast_cv.fit)
+        for act_d, py_d in zip(active_dists, py_dists, strict=True):
+            self.assertLess(abs(act_d - py_d), 1e-4)
+
+    def test_reference_aware_dust_filter_preserves_small_features(self):
+        # 1. White ring with radius-2 center dot resized 180^2 -> 135^2 must NOT drop dot.
+        ring_ref = np.zeros((180, 180), dtype=np.uint8)
+        cv.circle(ring_ref, (90, 90), 70, 255, 10)
+        cv.circle(ring_ref, (90, 90), 2, 255, -1)
+        ring_cand = cv.resize(ring_ref, (135, 135), interpolation=cv.INTER_AREA)
+        d_ring_active = ranking._stroke_distances(ring_ref, [ring_cand], fast_cv.fit)[0]
+        with patch.dict("os.environ", {"JEV_DISABLE_RUST": "1"}):
+            d_ring_py = ranking._stroke_distances(ring_ref, [ring_cand], fast_cv.fit)[0]
+        self.assertLessEqual(d_ring_active, 1.5)
+        self.assertLess(abs(d_ring_active - d_ring_py), 1e-4)
+
+        # 2. Outlined square with 5 legitimate 3-px pips vs empty outlined square must reject.
+        sq_empty = np.zeros((64, 64), dtype=np.uint8)
+        cv.rectangle(sq_empty, (6, 6), (57, 57), 255, 3)
+        sq_pips = sq_empty.copy()
+        for px, py in ((20, 20), (43, 20), (32, 32), (20, 43), (43, 43)):
+            sq_pips[py, px] = 255
+            sq_pips[py, px + 1] = 255
+            sq_pips[py + 1, px] = 255
+        d_pips_vs_empty = ranking._stroke_distances(sq_pips, [sq_empty], fast_cv.fit)[0]
+        d_empty_vs_pips = ranking._stroke_distances(sq_empty, [sq_pips], fast_cv.fit)[0]
+        self.assertGreaterEqual(d_pips_vs_empty, 15.0)
+        self.assertGreaterEqual(d_empty_vs_pips, 15.0)
+        with patch.dict("os.environ", {"JEV_DISABLE_RUST": "1"}):
+            d_pips_py = ranking._stroke_distances(sq_pips, [sq_empty], fast_cv.fit)[0]
+        self.assertLess(abs(d_pips_vs_empty - d_pips_py), 1e-4)
+
+        # 3. Three scattered 1-px specks (> 1 speck) are NOT suppressed.
+        ref_sq = np.zeros((56, 56), dtype=np.uint8)
+        cv.rectangle(ref_sq, (12, 12), (44, 44), 255, 4)
+        three_specks = ref_sq.copy()
+        three_specks[0, 0] = 255
+        three_specks[0, 55] = 255
+        three_specks[55, 0] = 255
+        self.assertGreater(
+            ranking._stroke_distances(ref_sq, [three_specks], fast_cv.fit)[0],
+            ranking.MAX_DISTANCE,
+        )
+
+        # 4. Exact 112x112 empty-square ref vs 5-pip candidate (CC areas [632, 1, 1] on 64x64)
+        #    must NOT delete interior pips: dist == 25.0 in Rust & Python, Rank search -> uncertain.
+        sq112_empty = np.zeros((112, 112), dtype=np.uint8)
+        cv.rectangle(sq112_empty, (6, 6), (105, 105), 255, 3)
+        sq112_pips = sq112_empty.copy()
+        for px, py in ((20, 20), (91, 20), (56, 56), (20, 91), (91, 91)):
+            sq112_pips[py, px] = 255
+            sq112_pips[py, px + 1] = 255
+            sq112_pips[py + 1, px] = 255
+        ref112 = sq112_empty[4:-4, 4:-4]
+        cand112 = sq112_pips[4:-4, 4:-4]
+        d112_active = ranking._stroke_distances(ref112, [cand112], fast_cv.fit)[0]
+        with patch.dict("os.environ", {"JEV_DISABLE_RUST": "1"}):
+            d112_py = ranking._stroke_distances(ref112, [cand112], fast_cv.fit)[0]
+        self.assertAlmostEqual(d112_active, 25.0, delta=1e-4)
+        self.assertAlmostEqual(d112_py, 25.0, delta=1e-4)
+
+        # Mocked Rank search with empty-square ref on a board containing only 5-pip square -> uncertain.
+        board112 = np.zeros((200, 200, 3), dtype=np.uint8)
+        board112[44:156, 44:156] = cv.cvtColor(sq112_pips, cv.COLOR_GRAY2BGR)
+        ref112_bgr = cv.cvtColor(sq112_empty, cv.COLOR_GRAY2BGR)
+        self.ask.side_effect = lambda state, questions, assets: {
+            "answers": {k: {"noul": 0.99 if k == "0" else 0.01} for k in questions}
+        }
+        res112 = finder.find(board112, ref112_bgr, "mock", mode="rank")
+        self.assertEqual(res112["status"], "uncertain")
+        self.assertIsNone(res112["box_xywh"])
+
+        # 5. Even a SINGLE 1-px interior dot inside the convex hull is NEVER deleted.
+        single_inner = sq_empty.copy()
+        single_inner[32, 32] = 255
+        d_inner_active = ranking._stroke_distances(sq_empty, [single_inner], fast_cv.fit)[0]
+        with patch.dict("os.environ", {"JEV_DISABLE_RUST": "1"}):
+            d_inner_py = ranking._stroke_distances(sq_empty, [single_inner], fast_cv.fit)[0]
+        self.assertGreater(d_inner_active, 15.0)
+        self.assertLess(abs(d_inner_active - d_inner_py), 1e-4)

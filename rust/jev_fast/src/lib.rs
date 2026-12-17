@@ -63,6 +63,9 @@ pub unsafe extern "C" fn jev_encode_sixel_rgb(
         if rgb.is_null() || out_ptr.is_null() || out_len.is_null() || out_cap.is_null() {
             return ERR_NULL;
         }
+        if !out_ptr.is_aligned() || !out_len.is_aligned() || !out_cap.is_aligned() {
+            return ERR_INVALID;
+        }
         *out_ptr = std::ptr::null_mut();
         *out_len = 0;
         *out_cap = 0;
@@ -193,6 +196,9 @@ pub unsafe extern "C" fn jev_live_glitch_frame_rgba(
         {
             return ERR_NULL;
         }
+        if !edge_1d.is_aligned() || !col_phase_1d.is_aligned() {
+            return ERR_INVALID;
+        }
         let sw_u = sw as usize;
         let sh_u = sh as usize;
         let ow_u = out_w as usize;
@@ -287,6 +293,9 @@ pub unsafe extern "C" fn jev_project_bgr_planes(
         if bgr.is_null() || transforms.is_null() || out_planes.is_null() {
             return ERR_NULL;
         }
+        if !transforms.is_aligned() {
+            return ERR_INVALID;
+        }
         let w = width as usize;
         let h = height as usize;
         let np = n_planes as usize;
@@ -334,12 +343,18 @@ pub unsafe extern "C" fn jev_nms_xywh(
         if out_count.is_null() {
             return ERR_NULL;
         }
+        if !out_count.is_aligned() {
+            return ERR_INVALID;
+        }
         *out_count = 0;
         if count == 0 {
             return 0;
         }
         if boxes_xywh.is_null() || scores.is_null() || out_indices.is_null() {
             return ERR_NULL;
+        }
+        if !boxes_xywh.is_aligned() || !scores.is_aligned() || !out_indices.is_aligned() {
+            return ERR_INVALID;
         }
         let Some(box_len) = count.checked_mul(4) else {
             return ERR_INVALID;
@@ -353,6 +368,59 @@ pub unsafe extern "C" fn jev_nms_xywh(
         let s_slice = slice::from_raw_parts(scores, count);
         let o_slice = slice::from_raw_parts_mut(out_indices, cap);
         match cv::nms_xywh_impl(b_slice, s_slice, iou_threshold, max_keep, o_slice) {
+            Ok(kept) => {
+                *out_count = kept;
+                0
+            }
+            Err(code) => code,
+        }
+    })
+}
+
+/// Score-sorted greedy IoU NMS over `(x, y, w, h)` float64 boxes & scores.
+///
+/// # Safety
+/// `boxes_xywh` must have `count * 4` f64s, `scores` `count` f64s, `out_indices` capacity >=
+/// `min(count, max_keep)` (or `count` when `max_keep == 0`), and `out_count` valid.
+#[no_mangle]
+pub unsafe extern "C" fn jev_nms_xywh_f64(
+    boxes_xywh: *const f64,
+    scores: *const f64,
+    count: usize,
+    iou_threshold: f64,
+    max_keep: usize,
+    out_indices: *mut u32,
+    out_count: *mut usize,
+) -> i32 {
+    ffi_guard(|| {
+        if out_count.is_null() {
+            return ERR_NULL;
+        }
+        if !out_count.is_aligned() {
+            return ERR_INVALID;
+        }
+        *out_count = 0;
+        if count == 0 {
+            return 0;
+        }
+        if boxes_xywh.is_null() || scores.is_null() || out_indices.is_null() {
+            return ERR_NULL;
+        }
+        if !boxes_xywh.is_aligned() || !scores.is_aligned() || !out_indices.is_aligned() {
+            return ERR_INVALID;
+        }
+        let Some(box_len) = count.checked_mul(4) else {
+            return ERR_INVALID;
+        };
+        let cap = if max_keep == 0 {
+            count
+        } else {
+            max_keep.min(count)
+        };
+        let b_slice = slice::from_raw_parts(boxes_xywh, box_len);
+        let s_slice = slice::from_raw_parts(scores, count);
+        let o_slice = slice::from_raw_parts_mut(out_indices, cap);
+        match cv::nms_xywh_f64_impl(b_slice, s_slice, iou_threshold, max_keep, o_slice) {
             Ok(kept) => {
                 *out_count = kept;
                 0
@@ -382,6 +450,9 @@ pub unsafe extern "C" fn jev_hausdorff_l2_masks(
         }
         if ref_mask.is_null() || cand_masks.is_null() || out_dists.is_null() {
             return ERR_NULL;
+        }
+        if !out_dists.is_aligned() {
+            return ERR_INVALID;
         }
         let w = width as usize;
         let h = height as usize;
@@ -459,6 +530,20 @@ mod tests {
                 0
             );
             assert_eq!(out_count, 0);
+            out_count = 99;
+            assert_eq!(
+                jev_nms_xywh_f64(
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    0.5,
+                    0,
+                    std::ptr::null_mut(),
+                    &mut out_count
+                ),
+                0
+            );
+            assert_eq!(out_count, 0);
             assert_eq!(
                 jev_hausdorff_l2_masks(
                     std::ptr::null(),
@@ -498,6 +583,99 @@ mod tests {
             let s = std::str::from_utf8(slice::from_raw_parts(ptr, len)).unwrap();
             assert!(s.contains("#0;2;"));
             jev_free_buf(ptr, len, cap);
+        }
+    }
+
+    #[test]
+    fn ffi_unaligned_pointers_return_err_invalid() {
+        let raw = [0u8; 64];
+        let mut out_raw = [0u8; 64];
+        let mut out_count: usize = 0;
+        unsafe {
+            let unaligned_f64 = raw.as_ptr().add(1) as *const f64;
+            let unaligned_f32 = raw.as_ptr().add(1) as *const f32;
+            let unaligned_u32 = out_raw.as_mut_ptr().add(1) as *mut u32;
+            let unaligned_out_f32 = out_raw.as_mut_ptr().add(1) as *mut f32;
+
+            let valid_boxes_f64 = [0.0_f64; 4];
+            let valid_scores_f64 = [1.0_f64; 1];
+            let mut valid_idx = [0u32; 1];
+            assert_eq!(
+                jev_nms_xywh_f64(
+                    unaligned_f64,
+                    valid_scores_f64.as_ptr(),
+                    1,
+                    0.5,
+                    0,
+                    valid_idx.as_mut_ptr(),
+                    &mut out_count,
+                ),
+                ERR_INVALID
+            );
+            assert_eq!(
+                jev_nms_xywh_f64(
+                    valid_boxes_f64.as_ptr(),
+                    unaligned_f64,
+                    1,
+                    0.5,
+                    0,
+                    valid_idx.as_mut_ptr(),
+                    &mut out_count,
+                ),
+                ERR_INVALID
+            );
+            assert_eq!(
+                jev_nms_xywh_f64(
+                    valid_boxes_f64.as_ptr(),
+                    valid_scores_f64.as_ptr(),
+                    1,
+                    0.5,
+                    0,
+                    unaligned_u32,
+                    &mut out_count,
+                ),
+                ERR_INVALID
+            );
+            assert_eq!(
+                jev_nms_xywh(
+                    unaligned_f32,
+                    unaligned_f32,
+                    1,
+                    0.5,
+                    0,
+                    valid_idx.as_mut_ptr(),
+                    &mut out_count,
+                ),
+                ERR_INVALID
+            );
+            let bgr = [0u8; 3];
+            let mut dst = [0u8; 1];
+            assert_eq!(
+                jev_project_bgr_planes(bgr.as_ptr(), 1, 1, unaligned_f32, 1, dst.as_mut_ptr()),
+                ERR_INVALID
+            );
+            let mask = [1u8; 4];
+            assert_eq!(
+                jev_hausdorff_l2_masks(mask.as_ptr(), mask.as_ptr(), 1, 2, 2, unaligned_out_f32),
+                ERR_INVALID
+            );
+            let mut rgba = [0u8; 16];
+            assert_eq!(
+                jev_live_glitch_frame_rgba(
+                    raw.as_ptr(),
+                    raw.as_ptr(),
+                    unaligned_f32,
+                    unaligned_f32,
+                    2,
+                    2,
+                    2,
+                    2,
+                    0.0,
+                    1.0,
+                    rgba.as_mut_ptr(),
+                ),
+                ERR_INVALID
+            );
         }
     }
 }

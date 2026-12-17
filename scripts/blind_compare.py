@@ -258,9 +258,30 @@ def compare(inputs, labels, wide, jev, commitment):
             head["manifest"] == manifest and head["solver"] == solver,
             "Solver or manifest mismatch",
         )
+        if "backend" in head:
+            backend = head["backend"]
+            require(
+                isinstance(backend, str) and bool(backend),
+                "Invalid backend metadata",
+            )
+            if backend == "rust":
+                digest = head.get("native_lib_sha256")
+                require(
+                    isinstance(digest, str)
+                    and len(digest) == 64
+                    and all(c in "0123456789abcdef" for c in digest),
+                    "Missing or invalid native_lib_sha256 for rust backend",
+                )
+                require(
+                    isinstance(head.get("nms_f64"), bool),
+                    "Missing or invalid nms_f64 for rust backend",
+                )
         environment = {
             k: head[k] for k in ("python", "opencv", "numpy", "pillow", "requests")
         }
+        for optional_key in ("backend", "native_lib_sha256", "nms_f64"):
+            if optional_key in head:
+                environment[optional_key] = head[optional_key]
         require(
             report.setdefault("environment", environment) == environment,
             "Environment mismatch",

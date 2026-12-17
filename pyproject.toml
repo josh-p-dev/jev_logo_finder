@@ -106,3 +106,12 @@ exclude = [
   "/assets/contest_tweet.jpg",
   "/assets/readme/**",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+"finder.py" = ["E402"]
+"launch.py" = ["E402"]
+"scripts/bench_rust.py" = ["E402"]
+"scripts/blind_predict.py" = ["E402"]
+"scripts/intent_demo.py" = ["E402"]
+"tests/test_rust_accel.py" = ["E402"]
+"tests/test_tui.py" = ["E402"]

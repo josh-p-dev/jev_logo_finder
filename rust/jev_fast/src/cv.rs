@@ -104,16 +104,32 @@ pub fn ink_layers_bgr_impl(
 }
 
 #[inline]
+fn round_f32_to_u8(v: f32) -> u8 {
+    // Matches OpenCV `saturate_cast<uchar>(cvRound(v))` bit-for-bit on all in-range values,
+    // while safely clamping +/-inf and extreme floats and mapping NaN -> 0.
+    if v > 0.0 {
+        if v >= 255.0 {
+            255
+        } else {
+            v.round_ties_even() as u8
+        }
+    } else {
+        0
+    }
+}
+
+#[inline]
 fn project_chunk_1(
     bgr: &[u8],
     p0: &mut [u8],
-    lb0: &[i32; 256],
-    lg0: &[i32; 256],
-    lr0: &[i32; 256],
+    lb0: &[f32; 256],
+    lg0: &[f32; 256],
+    lr0: &[f32; 256],
+    bias0: f32,
 ) {
     for (px, d0) in bgr.as_chunks::<3>().0.iter().zip(p0.iter_mut()) {
-        let v = (lb0[usize::from(px[0])] + lg0[usize::from(px[1])] + lr0[usize::from(px[2])]) >> 16;
-        *d0 = v.clamp(0, 255) as u8;
+        let s = lb0[usize::from(px[0])] + lg0[usize::from(px[1])] + lr0[usize::from(px[2])] + bias0;
+        *d0 = round_f32_to_u8(s);
     }
 }
 
@@ -123,12 +139,14 @@ fn project_chunk_2(
     bgr: &[u8],
     p0: &mut [u8],
     p1: &mut [u8],
-    lb0: &[i32; 256],
-    lg0: &[i32; 256],
-    lr0: &[i32; 256],
-    lb1: &[i32; 256],
-    lg1: &[i32; 256],
-    lr1: &[i32; 256],
+    lb0: &[f32; 256],
+    lg0: &[f32; 256],
+    lr0: &[f32; 256],
+    bias0: f32,
+    lb1: &[f32; 256],
+    lg1: &[f32; 256],
+    lr1: &[f32; 256],
+    bias1: f32,
 ) {
     for ((px, d0), d1) in bgr
         .as_chunks::<3>()
@@ -140,8 +158,8 @@ fn project_chunk_2(
         let bi = usize::from(px[0]);
         let gi = usize::from(px[1]);
         let ri = usize::from(px[2]);
-        *d0 = ((lb0[bi] + lg0[gi] + lr0[ri]) >> 16).clamp(0, 255) as u8;
-        *d1 = ((lb1[bi] + lg1[gi] + lr1[ri]) >> 16).clamp(0, 255) as u8;
+        *d0 = round_f32_to_u8(lb0[bi] + lg0[gi] + lr0[ri] + bias0);
+        *d1 = round_f32_to_u8(lb1[bi] + lg1[gi] + lr1[ri] + bias1);
     }
 }
 
@@ -152,13 +170,14 @@ fn project_chunk_3(
     p0: &mut [u8],
     p1: &mut [u8],
     p2: &mut [u8],
-    lb: &[[i32; 256]; 3],
-    lg: &[[i32; 256]; 3],
-    lr: &[[i32; 256]; 3],
+    lb: &[[f32; 256]; 3],
+    lg: &[[f32; 256]; 3],
+    lr: &[[f32; 256]; 3],
+    bias: &[f32; 3],
 ) {
-    let (lb0, lg0, lr0) = (&lb[0], &lg[0], &lr[0]);
-    let (lb1, lg1, lr1) = (&lb[1], &lg[1], &lr[1]);
-    let (lb2, lg2, lr2) = (&lb[2], &lg[2], &lr[2]);
+    let (lb0, lg0, lr0, b0) = (&lb[0], &lg[0], &lr[0], bias[0]);
+    let (lb1, lg1, lr1, b1) = (&lb[1], &lg[1], &lr[1], bias[1]);
+    let (lb2, lg2, lr2, b2) = (&lb[2], &lg[2], &lr[2], bias[2]);
     for (((px, d0), d1), d2) in bgr
         .as_chunks::<3>()
         .0
@@ -170,15 +189,17 @@ fn project_chunk_3(
         let bi = usize::from(px[0]);
         let gi = usize::from(px[1]);
         let ri = usize::from(px[2]);
-        *d0 = ((lb0[bi] + lg0[gi] + lr0[ri]) >> 16).clamp(0, 255) as u8;
-        *d1 = ((lb1[bi] + lg1[gi] + lr1[ri]) >> 16).clamp(0, 255) as u8;
-        *d2 = ((lb2[bi] + lg2[gi] + lr2[ri]) >> 16).clamp(0, 255) as u8;
+        *d0 = round_f32_to_u8(lb0[bi] + lg0[gi] + lr0[ri] + b0);
+        *d1 = round_f32_to_u8(lb1[bi] + lg1[gi] + lr1[ri] + b1);
+        *d2 = round_f32_to_u8(lb2[bi] + lg2[gi] + lr2[ri] + b2);
     }
 }
 
-/// Single-pass fixed-point fused affine BGR24 projection into `n_planes` (`1..=3`) uint8 planes.
+/// Single-pass fused affine BGR24 projection into `n_planes` (`1..=3`) uint8 planes.
 ///
-/// Uses Q16 integer LUTs (zero libm `roundf` calls!) and scoped threading on large boards.
+/// Uses L1-resident `f32` channel LUTs (`1 KB`/channel) accumulated in exact OpenCV
+/// `cv.transform` order (`b*wb + g*wg + r*wr + bias`) with `round_ties_even()` for
+/// bit-exact `max_diff == 0` parity against OpenCV `cv.transform` without Q16 quantization.
 pub fn project_bgr_planes_impl(
     bgr: &[u8],
     width: usize,
@@ -197,30 +218,20 @@ pub fn project_bgr_planes_impl(
         return Err(-2);
     }
 
-    // Build 256-entry Q16 fixed-point LUTs per channel & plane (with +0.5 rounding baked into lb).
-    const SCALE: f64 = 65_536.0;
-    let mut lb = [[0i32; 256]; 3];
-    let mut lg = [[0i32; 256]; 3];
-    let mut lr = [[0i32; 256]; 3];
+    let mut lb = [[0.0_f32; 256]; 3];
+    let mut lg = [[0.0_f32; 256]; 3];
+    let mut lr = [[0.0_f32; 256]; 3];
+    let mut bias = [0.0_f32; 3];
     for p in 0..n_planes {
-        let wb = f64::from(transforms[p * 4]);
-        let wg = f64::from(transforms[p * 4 + 1]);
-        let wr = f64::from(transforms[p * 4 + 2]);
-        let bias = f64::from(transforms[p * 4 + 3]);
+        let wb = transforms[p * 4];
+        let wg = transforms[p * 4 + 1];
+        let wr = transforms[p * 4 + 2];
+        bias[p] = transforms[p * 4 + 3];
         for v in 0..256 {
-            let vf = v as f64;
-            lb[p][v] = ((wb * vf + bias + 0.5) * SCALE)
-                .round()
-                .clamp(f64::from(i32::MIN / 4), f64::from(i32::MAX / 4))
-                as i32;
-            lg[p][v] = (wg * vf * SCALE)
-                .round()
-                .clamp(f64::from(i32::MIN / 4), f64::from(i32::MAX / 4))
-                as i32;
-            lr[p][v] = (wr * vf * SCALE)
-                .round()
-                .clamp(f64::from(i32::MIN / 4), f64::from(i32::MAX / 4))
-                as i32;
+            let vf = v as f32;
+            lb[p][v] = wb * vf;
+            lg[p][v] = wg * vf;
+            lr[p][v] = wr * vf;
         }
     }
 
@@ -229,11 +240,12 @@ pub fn project_bgr_planes_impl(
     let lb_ref = &lb;
     let lg_ref = &lg;
     let lr_ref = &lr;
+    let bias_ref = &bias;
 
     match n_planes {
         1 => {
             if threads <= 1 {
-                project_chunk_1(bgr, out_planes, &lb[0], &lg[0], &lr[0]);
+                project_chunk_1(bgr, out_planes, &lb[0], &lg[0], &lr[0], bias[0]);
             } else {
                 thread::scope(|s| {
                     let mut bgr_rem = bgr;
@@ -248,7 +260,9 @@ pub fn project_bgr_planes_impl(
                         bgr_rem = b_rest;
                         p0_rem = p_rest;
                         s.spawn(move || {
-                            project_chunk_1(b_part, p_part, &lb_ref[0], &lg_ref[0], &lr_ref[0]);
+                            project_chunk_1(
+                                b_part, p_part, &lb_ref[0], &lg_ref[0], &lr_ref[0], bias_ref[0],
+                            );
                         });
                     }
                 });
@@ -257,7 +271,9 @@ pub fn project_bgr_planes_impl(
         2 => {
             let (p0, p1) = out_planes.split_at_mut(pixels);
             if threads <= 1 {
-                project_chunk_2(bgr, p0, p1, &lb[0], &lg[0], &lr[0], &lb[1], &lg[1], &lr[1]);
+                project_chunk_2(
+                    bgr, p0, p1, &lb[0], &lg[0], &lr[0], bias[0], &lb[1], &lg[1], &lr[1], bias[1],
+                );
             } else {
                 thread::scope(|s| {
                     let mut bgr_rem = bgr;
@@ -277,7 +293,7 @@ pub fn project_bgr_planes_impl(
                         s.spawn(move || {
                             project_chunk_2(
                                 b_part, a_part, c_part, &lb_ref[0], &lg_ref[0], &lr_ref[0],
-                                &lb_ref[1], &lg_ref[1], &lr_ref[1],
+                                bias_ref[0], &lb_ref[1], &lg_ref[1], &lr_ref[1], bias_ref[1],
                             );
                         });
                     }
@@ -288,7 +304,7 @@ pub fn project_bgr_planes_impl(
             let (p0, rest) = out_planes.split_at_mut(pixels);
             let (p1, p2) = rest.split_at_mut(pixels);
             if threads <= 1 {
-                project_chunk_3(bgr, p0, p1, p2, lb_ref, lg_ref, lr_ref);
+                project_chunk_3(bgr, p0, p1, p2, lb_ref, lg_ref, lr_ref, bias_ref);
             } else {
                 thread::scope(|s| {
                     let mut bgr_rem = bgr;
@@ -309,7 +325,9 @@ pub fn project_bgr_planes_impl(
                         p1_rem = c_rest;
                         p2_rem = d_rest;
                         s.spawn(move || {
-                            project_chunk_3(b_part, a_part, c_part, d_part, lb_ref, lg_ref, lr_ref);
+                            project_chunk_3(
+                                b_part, a_part, c_part, d_part, lb_ref, lg_ref, lr_ref, bias_ref,
+                            );
                         });
                     }
                 });
@@ -321,7 +339,7 @@ pub fn project_bgr_planes_impl(
     Ok(())
 }
 
-/// Score-sorted greedy IoU non-maximum suppression over `(x, y, w, h)` boxes.
+/// Score-sorted greedy IoU non-maximum suppression over `(x, y, w, h)` float32 boxes (ABI-1 compat).
 pub fn nms_xywh_impl(
     boxes_xywh: &[f32],
     scores: &[f32],
@@ -349,11 +367,93 @@ pub fn nms_xywh_impl(
             (true, true) => a.cmp(&b),
             (true, false) => Ordering::Greater,
             (false, true) => Ordering::Less,
-            (false, false) => sb.total_cmp(&sa).then_with(|| a.cmp(&b)),
+            (false, false) => sb
+                .partial_cmp(&sa)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| a.cmp(&b)),
         }
     });
 
-    let mut kept_boxes: Vec<[f32; 5]> = Vec::with_capacity(cap.min(64));
+    let thr = f64::from(iou_threshold);
+    let mut kept_boxes: Vec<[f64; 5]> = Vec::with_capacity(cap.min(64));
+    let mut kept_n = 0usize;
+
+    for idx in order {
+        let b4 = idx * 4;
+        let x0 = f64::from(boxes_xywh[b4]);
+        let y0 = f64::from(boxes_xywh[b4 + 1]);
+        let w = f64::from(boxes_xywh[b4 + 2]).max(0.0);
+        let h = f64::from(boxes_xywh[b4 + 3]).max(0.0);
+        let x1 = x0 + w;
+        let y1 = y0 + h;
+        let area = w * h;
+
+        let mut suppressed = false;
+        for kb in &kept_boxes {
+            if x0 >= kb[2] || kb[0] >= x1 || y0 >= kb[3] || kb[1] >= y1 {
+                continue;
+            }
+            let ix = x1.min(kb[2]) - x0.max(kb[0]);
+            let iy = y1.min(kb[3]) - y0.max(kb[1]);
+            let inter = ix * iy;
+            let denom = area + kb[4] - inter;
+            if denom > 0.0 && (inter / denom) > thr {
+                suppressed = true;
+                break;
+            }
+        }
+
+        if !suppressed {
+            out_indices[kept_n] = idx as u32;
+            kept_n += 1;
+            kept_boxes.push([x0, y0, x1, y1, area]);
+            if kept_n >= cap {
+                break;
+            }
+        }
+    }
+
+    Ok(kept_n)
+}
+
+/// Score-sorted greedy IoU non-maximum suppression over `(x, y, w, h)` float64 boxes & scores.
+///
+/// Matches Python `fast_cv.nms_xywh` bit-for-bit in IEEE-754 double precision.
+pub fn nms_xywh_f64_impl(
+    boxes_xywh: &[f64],
+    scores: &[f64],
+    iou_threshold: f64,
+    max_keep: usize,
+    out_indices: &mut [u32],
+) -> Result<usize, i32> {
+    let n = scores.len();
+    if boxes_xywh.len() != n.checked_mul(4).ok_or(-2)? {
+        return Err(-2);
+    }
+    if n == 0 {
+        return Ok(0);
+    }
+    let cap = if max_keep == 0 { n } else { max_keep.min(n) };
+    if out_indices.len() < cap {
+        return Err(-3);
+    }
+
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| {
+        let sa = scores[a];
+        let sb = scores[b];
+        match (sa.is_nan(), sb.is_nan()) {
+            (true, true) => a.cmp(&b),
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => sb
+                .partial_cmp(&sa)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| a.cmp(&b)),
+        }
+    });
+
+    let mut kept_boxes: Vec<[f64; 5]> = Vec::with_capacity(cap.min(64));
     let mut kept_n = 0usize;
 
     for idx in order {
@@ -743,5 +843,39 @@ mod tests {
         let mut out = [0u8; 4];
         project_bgr_planes_impl(&bgr, 2, 1, &transforms, 2, &mut out).unwrap();
         assert_eq!(out, [200, 30, 110, 20]);
+    }
+
+    #[test]
+    fn project_bgr_planes_large_cancelling_weights_preserve_signal() {
+        // 100 * 101 - 100 * 100 = 100; previously clamped at +/-8192 before summing -> 0!
+        let bgr = [101u8, 100, 50, 100, 100, 50, 202, 200, 0];
+        let transforms = [100.0_f32, -100.0, 0.0, 0.0];
+        let mut out = [0u8; 3];
+        project_bgr_planes_impl(&bgr, 3, 1, &transforms, 1, &mut out).unwrap();
+        assert_eq!(out, [100, 0, 200]);
+
+        // No Q16 half-tie quantization: pixel [1, 0, 0] with 2.5000002 rounds to 3 (not 2).
+        let bgr_tie = [1u8, 0, 0];
+        let w_tie = [2.5000002_f32, 0.0, 0.0, 0.0];
+        let mut out_tie = [0u8; 1];
+        project_bgr_planes_impl(&bgr_tie, 1, 1, &w_tie, 1, &mut out_tie).unwrap();
+        assert_eq!(out_tie, [3]);
+    }
+
+    #[test]
+    fn nms_f64_preserves_exact_iou_and_score_precision() {
+        // Nested boxes: exact IoU = 6011003 / 12022006 == 0.5 (not > 0.5 -> keep both!).
+        let boxes = [0.0_f64, 0.0, 6002.0, 2003.0, 0.0, 0.0, 3001.0, 2003.0];
+        let scores = [0.9_f64, 0.8];
+        let mut out = [0u32; 2];
+        let kept = nms_xywh_f64_impl(&boxes, &scores, 0.5, 0, &mut out).unwrap();
+        assert_eq!(&out[..kept], &[0, 1]);
+
+        // f64 score ordering distinguishes values that collide in f32.
+        let boxes2 = [0.0_f64, 0.0, 10.0, 10.0, 0.0, 0.0, 10.0, 10.0];
+        let scores2 = [0.50000001_f64, 0.50000002_f64];
+        let mut out2 = [0u32; 2];
+        let kept2 = nms_xywh_f64_impl(&boxes2, &scores2, 0.5, 0, &mut out2).unwrap();
+        assert_eq!(&out2[..kept2], &[1]);
     }
 }

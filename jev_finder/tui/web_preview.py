@@ -43,7 +43,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from jev_finder.imaging import read_pil_bgr
+from jev_finder.imaging import decode_image_bytes
 from jev_finder.tui.audio import DEFAULT_YOUTUBE_ID, discover_local_audio
 from jev_finder.tui.compositor import DEFAULT_CONTEST_BOARD, DEFAULT_LOGO
 from jev_finder.tui.engine import (
@@ -5738,14 +5738,10 @@ def _parse_find_queries(raw: str) -> list[str]:
     return out
 
 
-def _decode_image_bgr(raw: bytes) -> np.ndarray:
-    """Use the same alpha-aware PNG decoder as file-based searches."""
-    if raw and not raw.startswith(b"\x89PNG\r\n\x1a\n"):
-        bgr = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if bgr is not None:
-            return bgr
+def _decode_image_bgr(raw: bytes, *, suffix: str = "") -> np.ndarray:
+    """Use the same alpha-aware and EXIF-aware decoder as file-based searches."""
     try:
-        return read_pil_bgr(io.BytesIO(raw))
+        return decode_image_bytes(raw, suffix=suffix)
     except Exception as exc:
         raise ValueError("Could not decode uploaded image.") from exc
 
@@ -6635,7 +6631,7 @@ class WebPreviewServer:
 
             if board_bgr is None:
                 board_bgr = self._decode_board(raw_board)
-            logo_bgr = _decode_image_bgr(lp.read_bytes())
+            logo_bgr = _decode_image_bgr(lp.read_bytes(), suffix=lp.suffix)
             bh, bw = board_bgr.shape[:2]
             logo_query = str(req.get("query") or f"logo match ({logo_disp_name})").strip()
             job.emit(
