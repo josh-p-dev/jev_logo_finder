@@ -666,6 +666,36 @@ class FastCVAndFinderTests(unittest.TestCase):
         for _, (x, y, w, h) in candidates:
             self.assertEqual((x % 8, y % 8, w, h), (2, 2, 4, 4))
 
+    def test_crowded_shortlist_keeps_slightly_skewed_mark_over_extra_strokes(self):
+        ref = np.zeros((80, 80), np.uint8)
+        cv.rectangle(ref, (14, 8), (64, 70), 255, 6)
+        cv.line(ref, (14, 36), (48, 36), 255, 6)
+        cv.line(ref, (38, 36), (38, 57), 255, 6)
+        decoy = cv.line(ref.copy(), (38, 57), (46, 57), 255, 6)
+        board = np.tile(decoy, (10, 11))
+        for angle in (2, 5):
+            transform = cv.getRotationMatrix2D((40, 40), angle, 1)
+            target = cv.warpAffine(ref, transform, (80, 80))
+            board[240:320, 560:640] = target
+            x, y, w, h = cv.boundingRect(target)
+            expected = (560 + x, 240 + y, w, h)
+            for limit in (4, 12):
+                with self.subTest(angle=angle, limit=limit):
+                    _, _, candidates, count = fast_cv.shortlist(board, ref, limit=limit)
+                    self.assertEqual(count, 110)
+                    self.assertEqual(len(candidates), limit)
+                    self.assertGreater(fast_cv._iou(candidates[0][1], expected), 0.95)
+
+    def test_alignment_rejects_large_warps_and_handles_nonconvergence(self):
+        glyph = self._asymmetric_glyph()
+        scores = np.array([0.8, 0.7], dtype=np.float32)
+        far = np.float32([[1, 0, 10], [0, 1, 0]])
+        failure = cv.error("did not converge")
+        failure.code = cv.Error.StsNoConv
+        with patch.object(cv, "findTransformECC", side_effect=[(0.99, far), failure]):
+            actual = fast_cv._aligned_correlations(glyph, [glyph, glyph], scores)
+        np.testing.assert_array_equal(actual, scores)
+
     def test_large_reference_concurrent_shortlist_never_deadlocks(self):
         # Both board (>= 600k px) and reference (>= 200k px) hit parallel thresholds.
         board = np.zeros((800, 900, 3), np.uint8)

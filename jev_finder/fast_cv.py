@@ -28,6 +28,7 @@ _ARANGE256 = np.arange(256, dtype=np.int16)
 _BINS256 = np.arange(256, dtype=np.float64)
 _LARGE_PIXELS = 600_000
 _PARALLEL_FG_PIXELS = 200_000
+_PRESCREEN_GRID = 6
 
 # Shared worker pool for GIL-free OpenCV C++ ops (split/LUT/max/threshold,
 # integral || CCL overlap, multi-scale matchTemplate).
@@ -802,7 +803,7 @@ def _score_integral_prescreen(
     boxes: np.ndarray,
     templates: list[np.ndarray],
     *,
-    grid: int = 6,
+    grid: int = _PRESCREEN_GRID,
 ) -> np.ndarray:
     """Exact INTER_AREA-equivalent vectorized coarse NCC pre-screen via summed-area table."""
     w1 = integral_img.shape[1]
@@ -854,6 +855,42 @@ def _score_integral_prescreen(
     tpl_norms = np.sqrt(np.einsum("ij,ij->i", tpl_mat, tpl_mat))
     tpl_mat /= np.maximum(tpl_norms, 1.0)[:, None]
     return (rows @ tpl_mat.T).max(axis=1)
+
+
+def _aligned_correlations(
+    ref: np.ndarray, patches: list[np.ndarray], scores: np.ndarray
+) -> np.ndarray:
+    """Resolve close upright matches by allowing small registration errors."""
+    side = 24
+    target = fit(ref, side, 1)
+    corners = np.float32([[0, 0], [0, side - 1], [side - 1, 0], [side - 1, side - 1]])
+    criteria = (cv.TERM_CRITERIA_COUNT | cv.TERM_CRITERIA_EPS, 10, 1e-4)
+    result = scores.copy()
+    for i, patch in enumerate(patches):
+        try:
+            score, warp = cv.findTransformECC(
+                target,
+                fit(patch, side, 1),
+                np.eye(2, 3, dtype=np.float32),
+                cv.MOTION_AFFINE,
+                criteria,
+                None,
+                3,
+            )
+        except cv.error as exc:
+            if exc.code != cv.Error.StsNoConv:
+                raise
+            continue
+        # Limit each corner's motion to one coarse cell per axis. The source
+        # box and the pixels Jev sees always stay in the original coordinates.
+        shifted = cv.transform(corners[None], warp)[0]
+        if (
+            np.max(np.abs(shifted - corners)) <= side / _PRESCREEN_GRID
+            and np.isfinite(score)
+            and score > scores[i]
+        ):
+            result[i] = min(score, 1.0)
+    return result
 
 
 def _snap_box_from_ink(
@@ -994,14 +1031,22 @@ def shortlist(
             ref_c, quarter_turns=qt, any_angle=aa, n_angles=n_angles
         )
         rerank_k = max(32 if not aa else 64, limit * 4)
+        crowded = False
         if total_boxes > rerank_k:
             # Stage 1 integral pre-screen uses at most 36 angles (every 10 deg) for speed.
             stage1_tpls = (
                 templates[::2] if (aa and len(templates) >= 72) else templates
             )
-            coarse = _score_integral_prescreen(
-                integral2x, boxes2x, stage1_tpls, grid=6
-            )
+            coarse = _score_integral_prescreen(integral2x, boxes2x, stage1_tpls)
+            # A displaced stroke can lose ink in one cell and add it in another.
+            # Use two cells' share of the grid as a near-tie heuristic, and cap
+            # extra local work even if the entire board repeats one glyph.
+            if not (qt or aa):
+                cutoff = max(0.5, float(coarse.max()) - 2 / _PRESCREEN_GRID**2)
+                close = np.count_nonzero(coarse >= cutoff)
+                if close > rerank_k:
+                    crowded = True
+                    rerank_k = min(close, rerank_k * 4)
             top_idx = np.argpartition(-coarse, rerank_k - 1)[:rerank_k]
             raw_boxes = [
                 (
@@ -1026,18 +1071,16 @@ def shortlist(
         # Stage 2a: fast 24x24 full-res rerank on coarse boxes (precomputing tpl rows once).
         row_fn = _fit_blur_norm_rows_subpixel if aa else _fit_blur_norm_rows
         tpl_rows = row_fn(templates, side=24, margin=1)
-        mid_patches = [crop(ink, b) for b in raw_boxes]
-        mid_rows = row_fn(mid_patches, side=24, margin=1)
-        mid_scores = (mid_rows @ tpl_rows.T).max(axis=1)
+        snap_k = max(limit * 2, 12 if aa else 8)
+        if not crowded and len(raw_boxes) > snap_k:
+            mid_patches = [crop(ink, b) for b in raw_boxes]
+            mid_rows = row_fn(mid_patches, side=24, margin=1)
+            mid_scores = (mid_rows @ tpl_rows.T).max(axis=1)
+            snap_idx = np.argpartition(-mid_scores, snap_k - 1)[:snap_k]
+        else:
+            snap_idx = np.arange(len(raw_boxes))
 
-        snap_k = min(len(raw_boxes), max(limit * 2, 12 if aa else 8))
-        snap_idx = (
-            np.argpartition(-mid_scores, snap_k - 1)[:snap_k]
-            if len(raw_boxes) > snap_k
-            else np.arange(len(raw_boxes))
-        )
-
-        # Stage 2b: exact 1px full-res contour snap ONLY on Top-snap_k finalists.
+        # Stage 2b: snap finalists to exact full-resolution contour bounds.
         seen: set[tuple[int, int, int, int]] = set()
         uniq_boxes: list[tuple[int, int, int, int]] = []
         for j in snap_idx:
@@ -1062,6 +1105,8 @@ def shortlist(
             sim = cand_rows @ tpl_rows.T
             best_k = sim.argmax(axis=1)
             scores = sim[np.arange(len(patches)), best_k]
+            if crowded:
+                scores = _aligned_correlations(ref_c, patches, scores)
             angles = (
                 best_k.astype(np.float32) * 90.0
                 if qt
