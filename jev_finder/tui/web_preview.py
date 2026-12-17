@@ -2749,6 +2749,7 @@ _HTML_PAGE = f"""<!doctype html>
           hidden: hide,
           causalDrop: drop,
           accepted: acc,
+          verificationMethod: String(ev.verification_method || "causal_erase"),
           category: cName,
           categoryIndex: cIdx,
           addedAt: nowS,
@@ -3556,7 +3557,9 @@ _HTML_PAGE = f"""<!doctype html>
 
       if (!highlight && !(abstained && i < 3)) continue;
       const ck = hunt.checks[idx];
-      const label = `VETO · ${{Math.round(ck.score * 100)}}%->${{Math.round(ck.hidden * 100)}}%`;
+      const label = ck.verificationMethod === "logo_rank"
+        ? `RANK · ${{Math.round(ck.score * 100)}}% RUNNER-UP`
+        : `VETO · ${{Math.round(ck.score * 100)}}%->${{Math.round(ck.hidden * 100)}}%`;
       ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
       const w = Math.ceil(ctx.measureText(label).width) + 16;
       const left = Math.max(clip.x, Math.min(x0, clip.x + clip.w - w));
@@ -3871,7 +3874,10 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#FFFFFF";
     if (veto) {{
-      const heading = `VETO #${{veto.index + 1}} · [${{veto.box[0]}}, ${{veto.box[1]}}] · REJECTED`;
+      const isLogoRank = veto.verificationMethod === "logo_rank";
+      const heading = isLogoRank
+        ? `RUNNER-UP #${{veto.index + 1}} · [${{veto.box[0]}}, ${{veto.box[1]}}] · OUTRANKED`
+        : `VETO #${{veto.index + 1}} · [${{veto.box[0]}}, ${{veto.box[1]}}] · REJECTED`;
       ctx.fillText(heading, cx0, cy0 + ch + 18, hunt.matches.length ? cw - 122 : cw);
       if (hunt.matches.length) {{
         const back = buttonRect(cx0 + cw - 114, cy0 + ch + 4, 114, 21);
@@ -3886,7 +3892,9 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = activeAccent;
       if (audit) ctx.fillText(audit, cx0, cy0 + ch + 33, cw);
-      const scores = `SHOW ${{Math.round(veto.score * 100)}}% -> HIDE ${{Math.round(veto.hidden * 100)}}%`;
+      const scores = isLogoRank
+        ? `LOGO RANK SCORE ${{Math.round(veto.score * 100)}}% · NOT SELECTED`
+        : `SHOW ${{Math.round(veto.score * 100)}}% -> HIDE ${{Math.round(veto.hidden * 100)}}%`;
       ctx.fillText(scores, cx0, cy0 + ch + (audit ? 47 : 34), cw);
     }} else if (activeMatch) {{
       const navPos = Math.max(0, navOrdered.findIndex(item => item.origIdx === hunt.selectedMatchIdx));
@@ -3976,7 +3984,9 @@ _HTML_PAGE = f"""<!doctype html>
         ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
         ctx.fillStyle = "#D6DFEE";
         ctx.fillText(`CHECK #${{j + 1}}`, rx + 4, ry + 10);
-        const stxt = `${{Math.round(ck.score * 100)}}% -> ${{Math.round(ck.hidden * 100)}}% ${{ck.accepted ? "LOCK" : "VETO"}}`;
+        const stxt = ck.verificationMethod === "logo_rank"
+          ? `${{Math.round(ck.score * 100)}}% ${{ck.accepted ? "LOCK" : "RANK"}}`
+          : `${{Math.round(ck.score * 100)}}% -> ${{Math.round(ck.hidden * 100)}}% ${{ck.accepted ? "LOCK" : "VETO"}}`;
         ctx.fillStyle = ck.accepted ? "#CCFF00" : "#FF1E8A";
         ctx.fillText(stxt, rx + colW - 4 - ctx.measureText(stxt).width, ry + 10);
         drawProbBar(rx + 4, ry + 20, colW - 8, ck.score, ck.accepted, !ck.accepted, barH);
@@ -5290,7 +5300,7 @@ _HTML_PAGE = f"""<!doctype html>
     const typedKey = inKey.value.trim();
     const looksLikeOxfordClause = /, and /i.test(promptVal);
     const effectiveMode = (huntMode !== "logo" && promptVal.includes(",") && !looksLikeOxfordClause) ? "find_all" : huntMode;
-    const maxMatchesVal = inMaxMatches
+    const maxMatchesVal = (effectiveMode === "find_all" && inMaxMatches)
       ? Math.max(1, Math.min(200, parseInt(inMaxMatches.value, 10) || 48))
       : 48;
     try {{
@@ -6870,6 +6880,7 @@ class WebPreviewServer:
                                     "hidden": 0.0 if is_acc else sc_val,
                                     "causal_drop": sc_val if is_acc else 0.0,
                                     "accepted": is_acc,
+                                    "verification_method": "logo_rank",
                                 },
                                 secret=api_key,
                             )

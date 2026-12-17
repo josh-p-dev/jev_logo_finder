@@ -959,6 +959,26 @@ class TestLauncherTui(unittest.TestCase):
         frame(300);
         assert.ok(labels.includes("WRONG OBJECT · EXACT 0% · 0.0/3"));
         assert.ok(!labels.includes("[BACK TO HITS]"));
+
+        start();
+        mouseX = mouseY = -1;
+        emit({type: "causal_check", index: 0, box_xywh: [200, 180, 60, 60], score: 0.94, hidden: 0,
+          accepted: true, verification_method: "logo_rank"});
+        emit({type: "causal_check", index: 1, box_xywh: [450, 220, 60, 60], score: 0.18, hidden: 0.18,
+          accepted: false, verification_method: "logo_rank"});
+        emit({type: "complete", matches: [{box_xywh: [200, 180, 60, 60], score: 0.94, hidden: 0, match_kind: "logo_rank"}]});
+        frame();
+        action("loupe_close");
+        frame();
+        const ru = state().vetoRects[0];
+        pointer("pointermove", ru);
+        frame();
+        assert.ok(labels.includes("RANK · 18% RUNNER-UP"));
+        click(ru);
+        frame(300);
+        assert.ok(labels.includes("RUNNER-UP #2 · [450, 220] · OUTRANKED"));
+        assert.ok(labels.includes("LOGO RANK SCORE 18% · NOT SELECTED"));
+        assert.ok(!labels.some(s => s.startsWith("SHOW 18% -> HIDE")));
         """)
 
     def test_hunt_live_scan_and_loupe_hold(self) -> None:
@@ -1394,6 +1414,16 @@ class TestLauncherTui(unittest.TestCase):
         seen_caps: list[int] = []
 
         def _fake_high_recall(board_bgr, query, api_key, *, find_all=False, max_matches=12, on_event=None):
+            finder.validate_options(
+                "find",
+                None,
+                False,
+                offline=False,
+                find_query=query,
+                find_all=find_all,
+                max_matches=max_matches,
+                has_reference=False,
+            )
             seen_caps.append(max_matches)
             return {
                 "status": "found",
