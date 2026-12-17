@@ -6,15 +6,15 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%2305060a'/%3E%3Crect x='4' y='4' width='56' height='56' fill='none' stroke='%23ff1e8a' stroke-width='4'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%2300f0ff' stroke='%23ffffff' stroke-width='2'/%3E%3C/svg%3E">
 <title>Walkthrough — *typesafe logo finder</title>
 <link rel="canonical" href="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">
-<meta name="description" content="15-minute walkthrough of *typesafe logo finder on TypeSafe Jev (jev-1.14.0): locking a 21x30 logo in 361 ms, how System One Jev differs from chat models, and reference-free plain-English search on crowded images.">
+<meta name="description" content="Archived 15-minute walkthrough of *typesafe logo finder on TypeSafe Jev (jev-1.14.0): locking a 21x30 logo in 361 ms, how System One Jev differs from chat models, and reference-free plain-English search on crowded images.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html">
 <meta property="og:title" content="Walkthrough — *typesafe logo finder">
-<meta property="og:description" content="15-minute walkthrough covering 361 ms logo lock, causal erase verification, decoy veto, and plain-English multi-target search with your own TYPESAFE_API_KEY.">
+<meta property="og:description" content="Archived 15-minute walkthrough on jev-1.14.0 covering 361 ms logo lock, causal erase verification, decoy veto, and plain-English multi-target search with your own TYPESAFE_API_KEY.">
 <meta property="og:image" content="https://josh-p-dev.github.io/jev_logo_finder/media/walkthrough-v4-poster.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Walkthrough — *typesafe logo finder">
-<meta name="twitter:description" content="15-minute walkthrough of *typesafe logo finder on jev-1.14.0: 361 ms logo lock, how Jev works, and reference-free plain-English search.">
+<meta name="twitter:description" content="Archived 15-minute walkthrough of *typesafe logo finder on jev-1.14.0: 361 ms logo lock, how Jev works, and reference-free plain-English search.">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 :root{
@@ -403,12 +403,12 @@ h1{
 <body>
 <div class="topbar-wrap">
   <nav class="topbar" aria-label="Portfolio Navigation">
-    <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver nowrap">jev-1.14.0</span></span>
+    <span class="brand-tag"><span class="brand-sq" aria-hidden="true">✦</span> <span>*typesafe logo finder</span> <span class="ver nowrap">jev-1.16.0</span></span>
     <div class="suite-nav">
       <a class="suite-pill" href="./">Demo</a>
       <a class="suite-pill active" href="./walkthrough.html" aria-current="page">Walkthrough</a>
       <a class="suite-pill" href="./challenge.html">Blind Exam</a>
-      <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.3" target="_blank" rel="noopener noreferrer">Download v1.1.3</a>
+      <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.0" target="_blank" rel="noopener noreferrer">Download v1.2.0</a>
       <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
   </nav>
@@ -424,13 +424,13 @@ h1{
 
       <main>
         <div class="status-strip">
-          <span class="status-badge">● FULL WALKTHROUGH · 15:16</span>
+          <span class="status-badge">● ARCHIVED WALKTHROUGH · 15:16</span>
           <span class="status-tag">jev-1.14.0 · 7 CHAPTERS</span>
         </div>
 
         <h1>HOW IT WORKS</h1>
         <p class="lead">
-          Start from scratch: find a <code>21×30</code> pink cube among 1,486 lookalikes in <strong>361 ms</strong> (<code>$0.00004</code>), see why TypeSafe’s <strong>Jev 1.14.0</strong> works differently from chat models, then drop the logo file completely and run comma-separated plain-English searches on your own images with <code>TYPESAFE_API_KEY</code>.
+          This recording shows <code>jev-1.14.0</code> finding a <code>21×30</code> pink cube among 1,486 lookalikes in <strong>361 ms</strong> (<code>$0.00004</code>). The second demo uses plain English to search without a reference image.
         </p>
 
         <div class="theater-frame">
@@ -508,13 +508,17 @@ h1{
           <button class="chap-btn" type="button" data-seek="803.55">
             <span class="chap-top"><span>07</span><span>13:23.5</span></span>
             <span class="chap-title">Limits &amp; What to Build Next</span>
-            <span class="chap-sub">4K Waldo, unseen zero-shot recall (robots/dinosaurs), inspection use cases, and v1.1.3 install</span>
+            <span class="chap-sub">4K Waldo, unseen zero-shot recall (robots/dinosaurs), inspection use cases, and installation of the recorded version</span>
           </button>
         </div>
 
+        <h2 class="section-hd">What’s new in v1.2.0</h2>
+        <p class="lead"><code>jev-1.16.0</code> (LTSafe) · Launch rate of <code>$0.021 / 1M</code> input tokens through Dec 31, 2026 UTC.</p>
+        <p class="lead">Search by text alone or add one or more target images. Your library keeps both search images and target images between sessions. Use the × at the top right of a thumbnail to remove it.</p>
+        <p class="lead">You can save your API key locally. Each run is recorded automatically for replay. Scroll to zoom at the cursor and drag to pan. Tactile sound effects have their own switch.</p>
         <div class="cta-row">
           <a class="btn-cta" href="./">Try the Interactive Demo →</a>
-          <a class="btn-sec" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.3" target="_blank" rel="noopener noreferrer">Download v1.1.3 ↗</a>
+          <a class="btn-sec" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.0" target="_blank" rel="noopener noreferrer">Download v1.2.0 ↗</a>
           <a class="btn-ghost" href="./challenge.html">48-Board Blind Exam →</a>
         </div>
 
@@ -522,7 +526,7 @@ h1{
           <span class="rail-badge"><span class="rail-check"></span> UNDER THE HOOD <span class="rail-check"></span></span>
         </div>
 
-        <h2 class="section-hd">What’s Inside</h2>
+        <h2 class="section-hd">Inside the recording · jev-1.14.0</h2>
         <ul class="build-list">
           <li class="build-item b-lime">
             <span class="build-num">01</span>

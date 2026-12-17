@@ -567,13 +567,13 @@ pre.cli {
     <span class="brand-tag">
       <span class="brand-sq" aria-hidden="true">✦</span>
       <span>*typesafe logo finder</span>
-      <span class="ver nowrap">jev-1.14.0</span>
+      <span class="ver nowrap">jev-1.16.0</span>
     </span>
     <div class="suite-nav">
       <a class="suite-pill" href="./">Demo</a>
       <a class="suite-pill" href="./walkthrough.html">Walkthrough</a>
       <a class="suite-pill" href="./challenge.html">Blind Exam</a>
-      <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.1.3" target="_blank" rel="noopener noreferrer">Download v1.1.3</a>
+      <a class="suite-pill cta" href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.0" target="_blank" rel="noopener noreferrer">Download v1.2.0</a>
       <a class="suite-pill" href="https://github.com/josh-p-dev/jev_logo_finder" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
   </nav>
@@ -841,7 +841,7 @@ pre.cli {
     </div>
     <div class="sec-body">
       <p class="section-sub">
-        Images in <code>state</code> are encoded and billed <strong>once</strong> across every parallel question in the request, and <strong>output tokens are free</strong> (<code>$0.042 / 1M</code> input tokens, <code>$0</code> output). <code>--mode auto</code> pairs OpenCV Lowe-ratio shortlisting with 1-call shared-<code>state</code> verification for <code>6.0×</code>/<code>33.3×</code> token savings, while shared-<code>state</code> packing drives multi-crop/multi-question fan-out in <code>--mode rank <span style="white-space:nowrap">--where</span></code> and multi-question pipelines (<code>Q &ge; 2</code>):
+        In these archived <code>jev-1.14.0</code> runs, images in <code>state</code> were encoded and billed <strong>once</strong> across every parallel question in the request, and <strong>output tokens were free</strong> (<code>$0.042 / 1M</code> input tokens, <code>$0</code> output). <code>--mode auto</code> pairs OpenCV Lowe-ratio shortlisting with 1-call shared-<code>state</code> verification for <code>6.0×</code>/<code>33.3×</code> token savings, while shared-<code>state</code> packing drives multi-crop/multi-question fan-out in <code>--mode rank <span style="white-space:nowrap">--where</span></code> and multi-question pipelines (<code>Q &ge; 2</code>):
       </p>
 
       <div class="law-eq">
@@ -853,7 +853,7 @@ pre.cli {
         <table class="route-table">
           <thead>
             <tr>
-              <th>Live Route (<code>jev-1.14.0</code>)</th>
+              <th>Recorded Route (<code>jev-1.14.0</code>)</th>
               <th class="num">Calls / Waves</th>
               <th class="num">Wall Time</th>
               <th class="num">Input Tokens (Cost)</th>
@@ -927,7 +927,7 @@ pre.cli {
         <div class="box-note is-good">
           <h3>Round 2 Blind Exam — <code>+21</code> over wide (<code>47/48</code>) vs <code>48/48</code> Ablation</h3>
           <p>
-            On 48 unseen boards (144 queries, 487,440 tok, ~$0.02047, scored on the <code>blind-exam-v2-rc1</code> snapshot): Jev <code>--mode rank</code> top-3 + strokes cleared <strong>47/48</strong> (23/24 Orchard, 24/24 Radial, 95/96 hits, 48/48 reject) — <strong>+21</strong> over wide NCC (<strong>26/48</strong>) and ahead of local top-3 (<strong>31/48</strong>) with 0 regressions. Full-pool smallest stroke error cleared <strong>48/48</strong> (deliberate geometry-only ablation). In the 1 miss, the true crop (<code>1.4 px</code>, <code>0.941 IoU</code>) ranked <strong>#5</strong> (<code>0.14</code>) and abstained cleanly.
+            In the archived <code>jev-1.14.0</code> exam on 48 unseen boards (144 queries, 487,440 tok, ~$0.02047, scored on the <code>blind-exam-v2-rc1</code> snapshot): Jev <code>--mode rank</code> top-3 + strokes cleared <strong>47/48</strong> (23/24 Orchard, 24/24 Radial, 95/96 hits, 48/48 reject) — <strong>+21</strong> over wide NCC (<strong>26/48</strong>) and ahead of local top-3 (<strong>31/48</strong>) with 0 regressions. Full-pool smallest stroke error cleared <strong>48/48</strong> (deliberate geometry-only ablation). In the 1 miss, the true crop (<code>1.4 px</code>, <code>0.941 IoU</code>) ranked <strong>#5</strong> (<code>0.14</code>) and abstained cleanly.
           </p>
         </div>
       </div>
@@ -943,7 +943,7 @@ pre.cli {
 python scripts/intent_demo.py
 python -m jev_finder.replay assets/HZicDELakAAsa1W.jpg assets/typesafeLogo.png example/left.json replay.html
 
-# Run live --where tie-break OR reference-free --find (requires TYPESAFE_API_KEY):
+# Run live on jev-1.16.0 with --where tie-break OR reference-free --find (requires TYPESAFE_API_KEY):
 python finder.py pair.png assets/typesafeLogo.png --mode rank --where "left side of the board"
 python finder.py crowd.jpg --find "tiny person in a red-and-white striped shirt and red knit beanie"</pre>
     </div>
