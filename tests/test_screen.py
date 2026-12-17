@@ -116,9 +116,64 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(hit["metrics"]["waves"], 2)
 
     def test_auto_stops_after_a_full_negative_screen(self):
-        result = self.screen([0.1] * 12, mode="auto")
+        result = self.screen([0.18] + [0.1] * 11, mode="auto")
         self.assertIsNone(result["box_xywh"])
+        self.assertNotIn("selected_rank", result)
         self.assertEqual(result["decision"], "no_screen_support")
+
+    def test_auto_ranks_close_shapes_without_pair_or_grid(self):
+        cv.line(self.ref, (10, 18), (28, 18), (255, 255, 255), 2)
+        self.board[44:84, 84:124] = self.ref
+        self.board[4:44, 84:124] = self.ref
+        cv.rectangle(self.board, (111, 15), (113, 18), (0, 0, 0), -1)
+        self.ask.return_value = {
+            "answers": {str(i): {"noul": p} for i, p in enumerate([0.89, 0.84] + [0.1] * 10)}
+        }
+        with patch.object(finder, "judge") as grid, patch.object(finder.pyramid, "search") as pure:
+            hit = finder.find(self.board, self.ref, "mock", mode="auto")
+            grid.assert_not_called()
+            pure.assert_not_called()
+        self.ask.assert_called_once()
+        self.assertEqual(len(self.ask.call_args.args[1]), 12)
+        self.assertEqual((hit["requested_mode"], hit["mode"]), ("auto", "rank"))
+        self.assertEqual(hit["decision"], "verified_rank")
+        self.assertEqual(hit["selected_rank"], 1)
+        self.assertEqual(hit["box_xywh"], self.target)
+        self.assertEqual(hit["metrics"]["waves"], 1)
+        for item in hit["screen"][:2]:
+            self.assertLessEqual(item["stroke_distance"], hit["max_distance"])
+
+    def test_auto_counts_inconclusive_pair_then_rank_wave(self):
+        cv.line(self.ref, (10, 18), (28, 18), (255, 255, 255), 2)
+        self.board[44:84, 84:124] = self.ref
+        self.ask.side_effect = [
+            {"answers": {str(i): {"noul": p} for i, p in enumerate(scores)}}
+            for scores in ([0.8, 0.7], [0.85, 0.95] + [0.1] * 10)
+        ]
+        hit = finder.find(self.board, self.ref, "mock", mode="auto")
+        self.assertEqual([len(call.args[1]) for call in self.ask.call_args_list], [2, 12])
+        self.assertEqual(hit["metrics"]["waves"], 2)
+        self.assertEqual(len(hit["initial_pair"]), 2)
+        self.assertEqual(hit["box_xywh"], self.target)
+        self.assertEqual(hit["selected_rank"], 2)
+        self.assertEqual(hit["presence"], 0.85)
+
+    def test_auto_respects_rank_abstention_and_explicit_screen(self):
+        self.board[4:44, 84:124] = self.ref
+        for decision, scores in (
+            ("ambiguous_rank", [0.9, 0.9] + [0.1] * 6),
+            ("no_verified_match", [0.1, 0.1, 0.99, 0.92, 0.8, 0.1, 0.1, 0.1]),
+        ):
+            with self.subTest(decision=decision), patch.object(finder.pyramid, "search") as pure:
+                self.ask.return_value = {
+                    "answers": {str(i): {"noul": p} for i, p in enumerate(scores)}
+                }
+                hit = finder.find(self.board, self.ref, "mock", mode="auto", screen=8)
+                pure.assert_not_called()
+                self.assertEqual(len(self.ask.call_args.args[1]), 8)
+                self.assertEqual(hit["decision"], decision)
+                self.assertEqual(hit["status"], "uncertain")
+                self.assertIsNone(hit["box_xywh"])
 
     def test_split_cannot_rescue_a_near_tie(self):
         replies = [

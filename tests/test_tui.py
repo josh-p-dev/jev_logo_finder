@@ -1692,6 +1692,48 @@ class TestLauncherTui(unittest.TestCase):
         finally:
             srv.stop()
 
+    def test_auto_rank_reports_selected_crop_beyond_first_four_in_saved_replays(self) -> None:
+        from jev_finder import finder
+        from jev_finder.tui import engine
+        from jev_finder.tui.web_preview import _HuntJob
+
+        root = Path(self._data_tmp.name)
+        board = root / "board.png"
+        Image.new("RGB", (320, 180)).save(board)
+        server = WebPreviewServer(board_path=board, data_dir=root)
+        # Proposal order differs from Jev's ranking. Rank 1 failed the stroke check.
+        screen = [
+            {"box_xywh": (40 * i, 20, 28, 36), "rank": rank, "score": (10 - rank) / 10,
+             "stroke_distance": 2.5 if rank == 2 else 7.0}
+            for i, rank in enumerate((6, 5, 4, 3, 1, 2))
+        ]
+        result = {
+            "mode": "rank", "requested_mode": "auto", "decision": "verified_rank",
+            "status": "found", "box_xywh": screen[-1]["box_xywh"], "selected_rank": 2,
+            "size_wh": [320, 180], "screen": screen, "max_distance": 4.0, "shortlist_size": 3,
+            "metrics": {"requests": 1, "input_tokens": 420},
+        }
+        job = _HuntJob("rank")
+        with mock.patch.object(engine, "REPO_ROOT", root), mock.patch.object(finder, "find", return_value=result):
+            server._run_hunt_job(job, {}, "logo", False, "placeholder")
+        done = job.events[-1]
+        self.assertEqual(done["type"], "complete")
+        match, = done["matches"]
+        self.assertEqual(match["box_xywh"], list(result["box_xywh"]))
+        self.assertEqual((match["score"], match["rank"], match["stroke_distance"]), (0.8, 2, 2.5))
+        self.assertEqual(match["runner_up"], 0.9)
+        saved = server._store.get_run(done["saved_run_id"])["events"]
+        self.assertEqual(saved[-1]["matches"], done["matches"])
+        checks = [ev for ev in saved if ev["type"] == "causal_check"]
+        self.assertEqual([ev["rank"] for ev in checks], [2, 1, 3, 4])
+        accepted, = [ev for ev in checks if ev["accepted"]]
+        self.assertEqual(accepted["box_xywh"], match["box_xywh"])
+        self.assertEqual(accepted["score"], match["score"])
+        html = (Path(done["saved_dir"]) / "replay.html").read_text(encoding="utf-8")
+        data, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
+        self.assertEqual(data["selected_rank"], 2)
+        self.assertEqual(data["screen"][1]["box_xywh"], match["box_xywh"])
+
     def test_persistent_library_saved_key_and_auto_recorded_run_replays(self) -> None:
         """Issue #101: persistent boards/logos with X remove, saved API key with X remove, and auto-recorded replays."""
         with tempfile.TemporaryDirectory(prefix="jev_lib_persist_") as td:
