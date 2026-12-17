@@ -12,7 +12,7 @@
 
 **It find typesafe logo fast** — or anything else you type or drop in. Give it a cluttered image and a tiny logo, *or* search in plain English, by reference image(s), or both. Powered by **[TypeSafe AI’s Jev 1.16 LTSafe (`jev-1.16.0`)](https://docs.typesafe.ai/models)**: 1 call (`149 ms`, `$0.00002` at the 50%-off launch rate through Dec 31, 2026), and refuses to guess when nothing's there.
 
-**[Full Demo Video (2:01)](https://www.youtube.com/watch?v=unhH8TvCmc0)** · **[Live Demo](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[Download v1.2.1](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.1)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
+**[Full Demo Video (2:01)](https://www.youtube.com/watch?v=unhH8TvCmc0)** · **[Live Demo](https://josh-p-dev.github.io/jev_logo_finder/)** · **[Walkthrough](https://josh-p-dev.github.io/jev_logo_finder/walkthrough.html)** · **[Download v1.2.2](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.2)** · **[48-Board Blind Exam (47/48)](https://josh-p-dev.github.io/jev_logo_finder/challenge.html)**
 
 <p align="center">
   <a href="https://www.youtube.com/watch?v=unhH8TvCmc0">
@@ -28,7 +28,7 @@
 
 Pass your `TYPESAFE_API_KEY` (env var or saved locally in the Search panel → **Run with Jev**) to search any image for **$0.00002** per logo lock on `jev-1.16.0` *(packaged samples, offline local logo matching, and auto-recorded run replays included)*:
 
-- **Windows 1-click:** Download [`typesafe-logo-finder-v1.2.1.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.1), unzip, and double-click `run-windows.bat`, or run:
+- **Windows 1-click:** Download [`typesafe-logo-finder-v1.2.2.zip`](https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.2.2), unzip, and double-click `run-windows.bat`, or run:
   ```powershell
   irm https://raw.githubusercontent.com/josh-p-dev/jev_logo_finder/main/install-and-run.ps1 | iex
   ```
