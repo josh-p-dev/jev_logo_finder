@@ -292,6 +292,41 @@ class ContextVerificationTests(unittest.TestCase):
         for v in (a, b):
             np.testing.assert_allclose(v["proposal"], self.anchor, atol=1)
 
+        # Find One replaces streamed candidates with the final event. The
+        # same verification evidence must survive that replacement.
+        events = []
+        with (
+            patch.object(pyramid, "frontier_query", return_value=([self.anchor], [])),
+            patch.object(
+                pyramid, "_locate_tile_with_ior", return_value=[{"score": 0.9}]
+            ),
+            patch.object(
+                pyramid, "_subdivide_and_locate_tiles", return_value=([], [], 0)
+            ),
+            patch.object(
+                pyramid,
+                "_run_refine_and_verify_wave",
+                return_value=([], [check], [check], 2),
+            ),
+        ):
+            result = pyramid.search_query(
+                self.client, self.board, "a rider on a bicycle", on_event=events.append
+            )
+        self.assertEqual(events[-1]["type"], "complete")
+        (match,) = events[-1]["matches"]
+        self.assertEqual(match["verification_method"], "relocated")
+        self.assertEqual(match["relocations"], result["relocations"])
+
+    def test_two_negative_attributes_need_a_shifted_deletion(self):
+        result = self.wave(
+            _answer(literal=0.02),
+            _answer(literal=0.02),
+            sources=[0.74],
+            shifted=[(0.95, 0.90, 0.85), (0.90, 0.87, 0.90)],
+        )
+        self.assertFalse(result["accepted"])
+        self.assertIn("attributes", result["rejection_reasons"])
+
     def test_centered_lookalike_cannot_survive_two_negative_searches(self):
         result = self.wave(
             _answer(grade=2.2),

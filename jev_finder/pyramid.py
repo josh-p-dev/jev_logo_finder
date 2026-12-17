@@ -2396,6 +2396,10 @@ def _relocation_proof(first, wide, views, pair_overlap):
         return None
     strengths = [min(v["show"], v["detail"]) for v in views]
     shifted_pairs = [v for v in views if _paired_deletion(v["show"], v["hide"])]
+    # When both centered views explicitly deny the requested attributes,
+    # a forced choice and a nearby instance cannot establish this match.
+    if not shifted_pairs and all(c["identity_literal"] < NOUL_NEGATIVE for c in centered):
+        return None
     # A tight crop can lose the very feature that identifies the subject.
     # Override an ambiguous attribute only with two strong source tiles,
     # two clear shifted views and a deletion on one of those wider views.
@@ -2916,6 +2920,11 @@ def _search_single_query(
                     "identity_choice": result.get("identity_choice"),
                     "identity_exact_prob": result.get("identity_exact_prob"),
                     "identity_score": result.get("identity_score"),
+                    **{
+                        k: result[k]
+                        for k in ("verification_method", "relocations")
+                        if k in result
+                    },
                 }
             ]
         else:

@@ -2879,7 +2879,7 @@ _HTML_PAGE = f"""<!doctype html>
       if (hunt.decision === "ambiguous_match") {{
         // Old replays include the accepted checks but intentionally end with matches=[].
         for (const m of hunt.matches.slice().sort((a, b) => b.score - a.score)) {{
-          if (!hunt.alternatives.some(other => vetoOverlap(buttonRect(...other.box_xywh), buttonRect(...m.box_xywh)))) {{
+          if (!hunt.alternatives.some(other => sameHitBox(other.box_xywh, m.box_xywh))) {{
             hunt.alternatives.push(m);
           }}
         }}
@@ -3588,6 +3588,19 @@ _HTML_PAGE = f"""<!doctype html>
       left += width + 6;
     }}
     ctx.restore();
+  }}
+
+  // Keep ambiguous replay alternatives consistent with pyramid._same_hit_box.
+  function sameHitBox([x, y, w, h], [bx, by, bw, bh]) {{
+    const iw = Math.max(0, Math.min(x + w, bx + bw) - Math.max(x, bx));
+    const ih = Math.max(0, Math.min(y + h, by + bh) - Math.max(y, by));
+    const intersection = iw * ih;
+    const smaller = Math.min(w * h, bw * bh);
+    if (intersection <= 0 || smaller <= 0) return false;
+    const ratio = Math.max(w * h, bw * bh) / smaller;
+    const coverage = intersection / smaller;
+    return intersection / (w * h + bw * bh - intersection) > 0.3 ||
+      (coverage >= 0.48 && ratio <= 2.5) || (coverage >= 0.38 && ratio <= 1.5);
   }}
 
   function vetoOverlap(a, b, allowContained = false) {{

@@ -990,7 +990,10 @@ class TestLauncherTui(unittest.TestCase):
           assert.ok(!labels.some(s => /NO (VERIFIED )?MATCH/.test(s)));
           // Old replays have only the streamed checks to reconstruct both candidates.
           emit({...match, type: "causal_check", accepted: true, score: 0.96, hidden: 0.04});
-          if (!isReplay) emit({...match, type: "causal_check", accepted: true, box_xywh: [591, 241, 30, 30]});
+          // Half-width overlap has IoU 1/3. The live and replay filters should
+          // deduplicate it even though the veto overlay threshold is higher.
+          emit({...match, type: "causal_check", accepted: true, box_xywh: [605, 240, 30, 30]});
+          emit({...match, type: "causal_check", accepted: true, box_xywh: [608, 240, 30, 30]});
           emit({...match, type: "causal_check", accepted: true, score: 0.90, hidden: 0.05,
             box_xywh: [235, 420, 30, 20]});
           emit({type: "complete", status: "uncertain", decision: "ambiguous_match", match_count: 0, matches: []});
