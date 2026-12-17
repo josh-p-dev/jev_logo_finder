@@ -40,6 +40,9 @@ MAX_GLOBAL_PASSES = 2
 CAUSAL_MIN_SHOW = 0.5
 CAUSAL_MAX_HIDE = 0.35
 CAUSAL_MIN_DROP = 0.35
+CORROBORATED_MIN_SHOW = 0.32
+CORROBORATED_MAX_HIDE = 0.08
+CORROBORATED_MIN_DROP = 0.28
 STRONG_CAUSAL_MIN_SHOW = 0.7
 STRONG_CAUSAL_MAX_HIDE = 0.25
 STRONG_CAUSAL_MIN_DROP = 0.45
@@ -49,12 +52,13 @@ IDENTITY_MIN_SCORE = 2.0
 IDENTITY_MIN_SUBJECT_PROB = 0.58
 IDENTITY_MIN_LITERAL_PROB = 0.5
 IDENTITY_MIN_PATTERN_PROB = 0.58
+NOUL_NEGATIVE = 0.30
 STRONG_IDENTITY_MIN_EXACT_PROB = 0.70
 STRONG_IDENTITY_MIN_SCORE = 1.45
 STRONG_IDENTITY_MIN_SHOW = 0.70
 STRONG_IDENTITY_MAX_HIDE = 0.12
 STRONG_IDENTITY_MIN_DROP = 0.58
-MAX_VERTICAL_ASPECT = 4.6
+MAX_ASPECT_CHANGE = 4.6
 TIGHT_BOX_MARGIN_FRAC = 0.05
 DOMINANCE_MIN_SHOW_GAP = 0.2
 DOMINANCE_MIN_DROP_GAP = 0.2
@@ -62,22 +66,17 @@ NEUTRAL_MASK_VALUE = 128
 
 _ID_CHOICE_CRITERIA_FWD = {
     "wrong_object": (
-        "Completely wrong category of person, creature, or object than `target`, "
-        "background clutter, an inanimate prop or accessory (such as an empty "
-        "hat) when living figures were requested, or a tiny unidentifiable fragment."
+        "The subject is unrelated, indistinguishable from the background, "
+        "or only an unrecognizable fragment."
     ),
     "similar_decoy": (
-        "A lookalike decoy that contradicts a requested visual detail: wrong "
-        "category or species, mismatched pattern colors, solid tunic or "
-        "military/uniform coat showing only collar/cuff/hem trim, waist belt, "
-        "buttons, or crossed straps lacking repeating patterns, or a "
-        "disembodied limb/scrap without a recognizable figure."
+        "The subject resembles `target` but has the wrong structure, lacks a "
+        "requested attribute, or does not show the requested relationship."
     ),
     "exact_match": (
-        "Recognizable centered subject matching `target` whose visible attire or "
-        "body faithfully satisfies the requested attributes with no contradicting "
-        "details (small scale, minor blur, or partial occlusion behind foreground "
-        "objects or bystanders is fine)."
+        "Distinctive visible features identify `target`, including any requested "
+        "attributes and relationships. A recognizable depiction or miniature counts "
+        "unless the description excludes it. Partial occlusion is fine."
     ),
 }
 _ID_CHOICE_CRITERIA_REV = {
@@ -1127,9 +1126,9 @@ def refine_query(
                         f"(only unrelated objects, solid gray masked boxes, or weak lookalikes)."
                     )
                     b_task = (
-                        f"Tightly bound the COMPLETE single centered subject matching `target` "
-                        f"and {example} inside `crop` (including full visible extent, "
-                        f"ignoring any solid gray masked-out boxes). {guide}"
+                        f"Bound one complete instance matching `target` and {example} "
+                        f"near the center of `crop`. Include participants in a requested "
+                        f"interaction. Ignore solid gray masks. {guide}"
                     )
                 else:
                     q_text = (
@@ -1145,8 +1144,9 @@ def refine_query(
                         f"or only a weak lookalike appears."
                     )
                     b_task = (
-                        f"Tightly bound ONLY the exact subject matching `target` and {example} "
-                        f"inside `crop`, excluding adjacent bystanders and background. {guide}"
+                        f"Bound one complete instance matching `target` and {example} "
+                        f"inside `crop`. Include participants in a requested interaction "
+                        f"and exclude bystanders. {guide}"
                     )
             elif single_instance:
                 q_text = "Is a recognizable instance of `target` clearly visible near the center of `crop`?"
@@ -1156,14 +1156,18 @@ def refine_query(
                     "(only unrelated objects, solid gray masked boxes, or weak lookalikes)."
                 )
                 b_task = (
-                    "Tightly bound the COMPLETE single centered subject matching `target` inside "
-                    "`crop` (including their full head, torso, and limbs, ignoring any solid gray masked-out boxes)."
+                    "Bound one complete instance of `target` near the center of `crop`. "
+                    "Include the participants in a requested interaction. Exclude "
+                    "unrelated neighbors and ignore solid gray masks."
                 )
             else:
                 q_text = "Is `target` clearly visible inside `crop`?"
                 c_true = "The requested `target` is clearly visible inside `crop`."
                 c_false = "The requested `target` is absent from `crop` or only a weak lookalike appears."
-                b_task = "Tightly bound ONLY the exact `target` inside `crop`, excluding adjacent bystanders and background."
+                b_task = (
+                    "Bound one complete instance of `target` in `crop`. Include "
+                    "participants in a requested interaction and exclude bystanders."
+                )
             questions[f"present{local_i}"] = {
                 "type": "noul",
                 "instructions": {"question": q_text, "crop": tag},
@@ -1218,21 +1222,14 @@ def refine_query(
         return [entry for part in pool.map(run_chunk, chunks) for entry in part]
 
 
-def _tight_crop_region(box, shape, pad_frac=0.16, *, unclip_short=False):
+def _tight_crop_region(box, shape, pad_frac=0.16):
     """Aspect-preserving focused specimen crop (~1.32x) isolating one subject with minimal bleed."""
     x, y, w, h = box
     bh, bw = shape[:2]
     px = max(4, round(w * pad_frac))
     py = max(4, round(h * pad_frac))
-    if unclip_short and h < 58:
-        # Short torso crops clip head/hat or legs; expand vertically so full attire is visible.
-        target_h = max(h + 2 * py, min(92, round(max(w, h) * 2.0)))
-        cy = y + h / 2
-        y0 = max(0, round(cy - target_h / 2))
-        y1 = min(bh, round(cy + target_h / 2))
-    else:
-        y0 = max(0, y - py)
-        y1 = min(bh, y + h + py)
+    y0 = max(0, y - py)
+    y1 = min(bh, y + h + py)
     x0 = max(0, x - px)
     x1 = min(bw, x + w + px)
     return (x0, y0, max(1, x1 - x0), max(1, y1 - y0))
@@ -1288,6 +1285,90 @@ def _choice_prob_map(choice_ans):
     return {k: (conf if k == chosen else rem) for k in opts}
 
 
+def _has_mask_contrast(score, hidden, drop):
+    """Minimum contrast worth investigating, never enough to accept a match."""
+    return (
+        score >= CORROBORATED_MIN_SHOW
+        and hidden <= CORROBORATED_MAX_HIDE
+        and drop >= CORROBORATED_MIN_DROP
+        and score >= 4.0 * max(hidden, 0.01)
+    )
+
+
+def _consistent_aspect(anchor, box):
+    """Limit changes to the aspect ratio equally after a quarter turn."""
+    a, b = anchor[2] * box[3], anchor[3] * box[2]
+    return min(a, b) > 0 and max(a, b) <= MAX_ASPECT_CHANGE * min(a, b)
+
+
+def _aligned_subject(anchor, box, *, same_extent=False):
+    """Allow different extents of one subject, never two unrelated fragments."""
+    if not anchor or not box or not _consistent_aspect(anchor, box):
+        return False
+    x, y, w, h = anchor
+    bx, by, bw, bh = box
+    smaller = min(w * h, bw * bh)
+    if max(w * h, bw * bh) >= 9 * smaller:
+        return False
+    iw = max(0, min(x + w, bx + bw) - max(x, bx))
+    ih = max(0, min(y + h, by + bh) - max(y, by))
+    required_area = max(w * h, bw * bh) if same_extent else smaller
+    return iw * ih >= 0.65 * required_area
+
+
+def _anchored_context_box(anchor, box, region):
+    """Reject both a sliver and the entire context window."""
+    return (
+        _aligned_subject(anchor, box)
+        and 0.45 * anchor[2] * anchor[3]
+        <= box[2] * box[3]
+        <= STRONG_CAUSAL_MAX_AREA_FRAC * region[2] * region[3]
+    )
+
+
+def _emit_check(emit, index, check):
+    if emit is None:
+        return
+    emit(
+        {
+            "type": "causal_check",
+            "wave": 3,
+            "index": index,
+            "region_xywh": check["box_xywh"],
+            "box_xywh": check.get("estimate") or check["coarse"],
+            **{
+                key: check[key]
+                for key in (
+                    "coarse",
+                    "proposal",
+                    "tight_box",
+                    "score",
+                    "hidden",
+                    "causal_drop",
+                    "causal_passed",
+                    "identity_choice",
+                    "identity_exact_prob",
+                    "identity_score",
+                    "identity_subject",
+                    "identity_literal",
+                    "identity_pattern",
+                    "identity_passed",
+                    "overlap",
+                    "geometry_passed",
+                    "rejection_reasons",
+                    "accepted",
+                    "verification_method",
+                    "source_scores",
+                    "relocations",
+                    "first_check",
+                    "context_check",
+                )
+                if key in check
+            },
+        }
+    )
+
+
 def verify_query(
     client,
     board,
@@ -1295,6 +1376,7 @@ def verify_query(
     candidates,
     *,
     center_focus=False,
+    context_review=False,
     sibling_boxes=None,
     emit=None,
     index_offset=0,
@@ -1336,10 +1418,14 @@ def verify_query(
             bw_box, bh_box = box[2], box[3]
             max_dim = max(1, max(bw_box, bh_box))
             eff_scale = zoom_scale
-            if not center_focus:
+            if not center_focus or context_review:
                 min_ctx = min(120, min(board.shape[:2]))
                 if max_dim * eff_scale < min_ctx:
                     eff_scale = min(4.0, min_ctx / max_dim)
+            if context_review:
+                # Keep the deletion mask fixed. Look beyond the original specimen
+                # for object boundaries and other participants in an interaction.
+                eff_scale = max(3.0, eff_scale * 1.5)
             region = zoom(box, board.shape, eff_scale)
             siblings = (
                 [
@@ -1361,26 +1447,22 @@ def verify_query(
             masked[top : top + h, left : left + w] = NEUTRAL_MASK_VALUE
             images[control], _ = frame(masked, 448, jpeg=True)
 
-            tight_region = _tight_crop_region(box, board.shape, pad_frac=0.16)
-            tight_pixels = _mask_siblings(
-                cut(board, tight_region), tight_region, box, siblings
-            )
-            images[tight_tag], tight_trans = frame(tight_pixels, 384, jpeg=True)
-            if bh_box < 58:
-                spec_region = _tight_crop_region(
-                    box, board.shape, pad_frac=0.16, unclip_short=True
-                )
-                spec_tag = f"img-spec-{local_i}"
-                spec_pixels = _mask_siblings(
-                    cut(board, spec_region), spec_region, box, siblings
-                )
-                images[spec_tag], _ = frame(spec_pixels, 384, jpeg=True)
+            if context_review:
+                # Every identity question needs the relationship in frame. Do
+                # not let the same clipped silhouette decide the retry again.
+                tight_region, tight_trans = region, trans
+                tight_tag = name
             else:
-                spec_tag = tight_tag
-
+                tight_region = _tight_crop_region(box, board.shape, pad_frac=0.16)
+                tight_pixels = _mask_siblings(
+                    cut(board, tight_region), tight_region, box, siblings
+                )
+                images[tight_tag], tight_trans = frame(tight_pixels, 384, jpeg=True)
             cx_rel = (left + w * 0.5) / max(1, region[2])
             cy_rel = (top + h * 0.5) / max(1, region[3])
-            use_center_prompt = center_focus and (0.28 <= cx_rel <= 0.72) and (0.28 <= cy_rel <= 0.72)
+            use_center_prompt = (center_focus or context_review) and (
+                0.28 <= cx_rel <= 0.72 and 0.28 <= cy_rel <= 0.72
+            )
             guide = _ref_guidance(ref_key) if has_refs else ""
             for kind, tag in (("show", name), ("hide", control)):
                 if has_refs:
@@ -1412,43 +1494,28 @@ def verify_query(
                             f"`closeup` (missing, erased, masked out, or unrelated)."
                         )
                 elif use_center_prompt:
-                    q_text = (
-                        "Is an instance of `target` clearly visible at the center of `closeup`?"
-                    )
-                    crit_true = (
-                        "A clear instance of `target` is visible right at the center of `closeup`."
-                    )
+                    q_text = "Is an instance of `target` clearly visible at the center of `closeup`?"
+                    crit_true = "A clear instance of `target` is visible right at the center of `closeup`."
                     crit_false = (
                         "The center of `closeup` is erased, masked out with gray, or does not "
                         "contain an instance of `target` (ignore other copies near the borders)."
                     )
                 else:
                     q_text = "Is `target` clearly visible in `closeup`?"
-                    crit_true = (
-                        "The requested `target` is clearly visible and recognizable in `closeup`."
-                    )
-                    crit_false = (
-                        "The requested `target` is missing, erased, masked out, or not present in `closeup`."
-                    )
+                    crit_true = "The requested `target` is clearly visible and recognizable in `closeup`."
+                    crit_false = "The requested `target` is missing, erased, masked out, or not present in `closeup`."
                 questions[f"{kind}{local_i}"] = {
                     "type": "noul",
                     "instructions": {"question": q_text, "closeup": tag},
                     "criteria": {"true": crit_true, "false": crit_false},
                 }
-            if has_refs:
-                box_task = (
-                    f"Tightly bound the central instance matching `target` and {example} "
-                    f"inside `closeup`. {guide}"
-                    if use_center_prompt
-                    else f"Tightly bound the subject matching `target` and {example} "
-                    f"inside `closeup`. {guide}"
-                )
-            else:
-                box_task = (
-                    "Tightly bound the central instance of `target` inside `closeup`."
-                    if use_center_prompt
-                    else "Tightly bound `target` inside `closeup`."
-                )
+            focus = "the central instance" if use_center_prompt else "one instance"
+            required = f"`target` and {example}" if has_refs else "`target`"
+            box_task = (
+                f"Tightly bound {focus} matching {required} inside `closeup`. Include "
+                "the full visible extent and any participants needed to show a "
+                f"requested relationship. Exclude unrelated neighbors. {guide}"
+            ).rstrip()
             questions[f"box{local_i}"] = {
                 "type": "box",
                 "instructions": {"task": box_task, "closeup": name},
@@ -1458,21 +1525,20 @@ def verify_query(
             if has_refs:
                 id_choice_inst = {
                     "question": (
-                        f"Inspect the primary subject near the center of `specimen` "
-                        f"(ignoring background clutter or foreground bystanders). Does it "
-                        f"faithfully match BOTH `target` and the visual identity shown in "
-                        f"{example}? {guide}"
+                        f"Does {focus} in `specimen` match BOTH `target` and the visual "
+                        f"identity shown in {example}? Include any requested interaction "
+                        f"and ignore unrelated bystanders. {guide}"
                     ),
-                    "specimen": spec_tag,
+                    "specimen": name,
                 }
             else:
                 id_choice_inst = {
                     "question": (
-                        "Inspect the primary subject matching `target` near the center of "
-                        "`specimen` (ignoring background clutter or foreground bystanders). "
-                        "Does it faithfully match the visual attributes requested in `target`?"
+                        "Which description best fits the evidence for `target` in "
+                        "`specimen`? Consider the depicted scene when a relationship "
+                        "is requested. Ignore unrelated bystanders."
                     ),
-                    "specimen": spec_tag,
+                    "specimen": name,
                 }
             questions[f"id_choice_fwd{local_i}"] = {
                 "type": "choice",
@@ -1484,10 +1550,10 @@ def verify_query(
                 "instructions": id_choice_inst,
                 "criteria": choice_criteria_rev,
             }
-            # 4-level independent Score rubric (0..3) on the isolated specimen crop.
+            # Four-level score for the description in its surrounding scene.
             if has_refs:
                 id_score_q = (
-                    f"Rate how strictly the single centered subject inside `specimen` "
+                    f"Rate how clearly the depicted instance inside `specimen` "
                     f"matches BOTH `target` and the visual identity in {example}. {guide}"
                 )
                 id_score_criteria = [
@@ -1514,8 +1580,8 @@ def verify_query(
                 ]
             else:
                 id_score_q = (
-                    "Rate how strictly the single centered subject inside `specimen` "
-                    "matches every visual detail requested in `target`."
+                    "How clearly does `specimen` show an instance of `target`? "
+                    "Judge only what the description requests."
                 )
                 id_score_criteria = [
                     (
@@ -1523,45 +1589,39 @@ def verify_query(
                         "unidentifiable fragment that does not match `target`."
                     ),
                     (
-                        "Superficial decoy or wrong variant: wrong color/pattern pairing, "
-                        "solid garment lacking a requested repeating pattern, or a "
-                        "detached part/prop rather than the requested `target`."
+                        "Only a superficial resemblance, a detached part, an incorrect "
+                        "attribute or a missing participant in the requested scene."
                     ),
                     (
                         "Partial or ambiguous match where visible unoccluded details "
                         "leave genuine doubt whether it satisfies `target`."
                     ),
                     (
-                        "Clear, recognizable match that faithfully satisfies every visual "
-                        "detail requested in `target` (small scale or partial occlusion is fine)."
+                        "A recognizable match, including all requested attributes and "
+                        "relationships. It may be small, partly hidden, illustrated or "
+                        "represented in miniature unless `target` requires otherwise."
                     ),
                 ]
             questions[f"id_score{local_i}"] = {
                 "type": "score",
-                "instructions": {"question": id_score_q, "specimen": spec_tag},
+                "instructions": {"question": id_score_q, "specimen": name},
                 "criteria": id_score_criteria,
             }
-            # Atomic companion Nouls over the same tight specimen crop:
-            # 1) id_subject: whole matching subject vs detached limb, empty hat, or bystander-overlap decoy
-            # 2) id_literal: unoccluded named color/attribute fidelity
-            # 3) id_pattern: genuine repeating pattern on a garment vs solid-coat/single-band decoy
+            # Separate recognition, description fidelity and pattern binding.
             if has_refs:
                 questions[f"id_subject{local_i}"] = {
                     "type": "noul",
                     "instructions": {
                         "question": (
-                            f"Does the main centered entity in `specimen` form a whole "
-                            f"recognizable subject matching `target` and {example} on its "
-                            f"own body/form (NOT merely a disconnected fragment/limb, NOT a "
-                            f"lone empty accessory without the subject, and NOT an unrelated "
-                            f"bystander)? {guide}"
+                            f"Does `specimen` show the distinctive structure of the "
+                            f"subject requested in `target` and shown in {example}? {guide}"
                         ),
                         "specimen": tight_tag,
                     },
                     "criteria": {
                         "true": (
-                            f"A recognizable whole subject matching `target` and {example} "
-                            f"appears clearly as the main centered entity."
+                            f"The subject of `target` is recognizable and matches {example}, "
+                            f"even if partly hidden."
                         ),
                         "false": (
                             "Specimen shows only a detached fragment/limb, an unrelated "
@@ -1573,22 +1633,20 @@ def verify_query(
                     "type": "noul",
                     "instructions": {
                         "question": (
-                            f"Ignoring foreground props, background, lighting, pose, or scale "
-                            f"differences, does the centered subject faithfully match the "
-                            f"distinguishing visual features in {example} and every named "
-                            f"color or attribute in `target`?"
+                            f"Ignoring unrelated clutter, does {focus} faithfully match the "
+                            f"distinguishing visual features in {example} and the requested "
+                            f"attributes and relationships in `target`?"
                         ),
-                        "specimen": spec_tag,
+                        "specimen": name,
                     },
                     "criteria": {
                         "true": (
-                            f"The centered subject faithfully matches the visual identity in "
-                            f"{example} and every named color or attribute in `target` "
-                            f"(scale, pose, lighting, or background differences are fine)."
+                            f"The subject matches the visual identity in {example} and "
+                            f"the requested attributes and interactions in `target`."
                         ),
                         "false": (
-                            f"The centered subject contradicts {identity} or "
-                            f"misses/swaps a named color or visual attribute in `target`."
+                            f"The subject contradicts {identity} or lacks an attribute "
+                            f"or interaction requested by `target`."
                         ),
                     },
                 }
@@ -1597,56 +1655,30 @@ def verify_query(
                     "type": "noul",
                     "instructions": {
                         "question": (
-                            "Does the main centered entity in `specimen` form a complete, "
-                            "recognizable instance of `target` itself (NOT an unrelated "
-                            "bystander, NOT background clutter, NOT only a disconnected "
-                            "fragment or empty accessory when a whole subject is requested)?"
+                            "Does `specimen` show recognizable structure identifying the "
+                            "subject of `target`? A drawing or miniature can depict it."
                         ),
                         "specimen": tight_tag,
                     },
                     "criteria": {
-                        "true": (
-                            "The centered entity itself is a recognizable instance of "
-                            "`target`, even if small or partly occluded."
-                        ),
-                        "false": (
-                            "The center shows an unrelated entity, bystander, background "
-                            "clutter, or only a fragment or accessory of the requested "
-                            "whole subject (such as a detached limb or empty hat when "
-                            "a living figure is requested)."
-                        ),
+                        "true": "Distinctive parts form a recognizable subject, even if partly hidden.",
+                        "false": "Only texture, an outline, a loose part, or an unrelated object is visible.",
                     },
                 }
                 questions[f"id_literal{local_i}"] = {
                     "type": "noul",
                     "instructions": {
                         "question": (
-                            "First check `target`: if `target` does NOT name any specific "
-                            "color, pattern, or fine-grained attribute (only a general category "
-                            "like an object, food, animal, or character), answer TRUE as long "
-                            "as the centered subject in `specimen` belongs to `target`. "
-                            "Otherwise, ignoring foreground props or partial occlusion, does "
-                            "the centered subject genuinely satisfy `target`'s exact named "
-                            "colors and attributes? (If `target` names two colors for a "
-                            "repeating pattern, check ONLY the patterned item itself — "
-                            "plain secondary clothes/background in other colors are fine, "
-                            "as long as the patterned bands use ONLY `target`'s exact named "
-                            "hues without swapping or adding an unrequested stripe hue.)"
+                            "Does the instance in `specimen` satisfy the description in "
+                            "`target`, including any requested relationship or action?"
                         ),
-                        "specimen": spec_tag,
+                        "specimen": name,
                     },
                     "criteria": {
-                        "true": (
-                            "The centered subject matches `target`, and either `target` names "
-                            "no specific colors/attributes OR every named color and visual "
-                            "attribute in `target` is faithfully present (with any repeating "
-                            "band pattern using strictly the requested hues)."
-                        ),
+                        "true": "The subject and any specified attributes or interaction are visible.",
                         "false": (
-                            "The centered subject is the wrong category, OR a named color or "
-                            "attribute in `target` is missing, swapped for another hue, or "
-                            "polluted inside a requested striped pattern by an unmentioned "
-                            "third stripe color."
+                            "A required detail is wrong or missing, or nearby objects "
+                            "do not participate in the requested interaction."
                         ),
                     },
                 }
@@ -1654,52 +1686,32 @@ def verify_query(
                 "type": "noul",
                 "instructions": {
                     "question": (
-                        "First check `target`: if `target` does NOT ask for a repeating "
-                        "pattern (e.g., stripes, checks, or alternating bands), answer "
-                        "TRUE immediately. Otherwise, check torso, sleeves, trousers, AND "
-                        "hat ONLY (never count pale skin/face/shoes or a solid suit as "
-                        "stripes): does at least ONE single worn garment clearly repeat "
-                        "BOTH requested pattern hues (`>= 2` separate bands of `A` AND "
-                        "`>= 2` separate bands of `B` ON that garment fabric itself, "
-                        "ignoring foreground occlusion) — NOT a solid monochrome suit/coat "
-                        "with thin belt/straps, and NOT a plain torso with only ONE middle "
-                        "chest band?"
+                        "Does `specimen` satisfy any repeating pattern required by `target`? "
+                        "If no repeating pattern is requested, answer true."
                     ),
-                    "specimen": spec_tag,
+                    "specimen": tight_tag,
                 },
                 "criteria": {
                     "true": (
-                        "`target` does NOT ask for a repeating pattern (stripes/bands), "
-                        "OR one garment (shirt, sleeves, trousers, or hat) repeats BOTH "
-                        "pattern hues (`>= 2` bands each)."
+                        "No repeating pattern is requested, or the named pattern repeats "
+                        "on the specified item itself using the requested colors."
                     ),
                     "false": (
-                        "`target` asks for a repeating pattern, yet NO garment repeats "
-                        "both hues: solid single-color suit/coat (only pale face/hands/"
-                        "shoes/belt/straps differ), one `+` cross, tri-color band lacking "
-                        "repeating stripes, or ONE lone middle chest band."
+                        "A requested pattern is missing or the colors are wrong. "
+                        "A single band, trim or colors on separate items do not count."
                     ),
                 },
             }
-            # Tight silhouette Box on the zoomed specimen crop.
-            if has_refs:
+            if not context_review:
                 tight_task = (
-                    f"Tightly bound the COMPLETE single centered subject matching `target` "
-                    f"and {example} inside `specimen` (full visible subject without "
-                    f"slicing off parts or merging adjacent separate objects), excluding "
-                    f"neighboring clutter. {guide}"
-                )
-            else:
-                tight_task = (
-                    "Tightly bound the COMPLETE single centered subject matching `target` "
-                    "inside `specimen` (full visible figure including head/hat, torso, "
-                    "and limbs — do not slice off head, arms, or feet, and do not merge "
-                    "adjacent separate figures), excluding neighboring clutter."
-                )
-            questions[f"tight_box{local_i}"] = {
-                "type": "box",
-                "instructions": {"task": tight_task, "specimen": tight_tag},
-            }
+                    f"Tightly bound one complete visible instance matching {required} in "
+                    f"`specimen`. Include participants in the requested interaction and "
+                    f"exclude bystanders. {guide}"
+                ).rstrip()
+                questions[f"tight_box{local_i}"] = {
+                    "type": "box",
+                    "instructions": {"task": tight_task, "specimen": tight_tag},
+                }
             checks.append(
                 (
                     global_i,
@@ -1723,8 +1735,12 @@ def verify_query(
             coarse = tuple(c["coarse"])
             region = tuple(c["box_xywh"])
             box = unmap(answers[f"box{local_i}"]["box"], trans, region)
-            raw_tight_box = unmap(
-                answers[f"tight_box{local_i}"]["box"], tight_trans, tight_region
+            raw_tight_box = (
+                None
+                if context_review
+                else unmap(
+                    answers[f"tight_box{local_i}"]["box"], tight_trans, tight_region
+                )
             )
             tight_box = (
                 _expand_box(
@@ -1749,7 +1765,11 @@ def verify_query(
                 and drop >= STRONG_CAUSAL_MIN_DROP
                 and area_frac <= STRONG_CAUSAL_MAX_AREA_FRAC
             )
-            geom_ok = agreement >= 0.2 or strong_causal
+            geom_ok = (
+                _anchored_context_box(coarse, box, region)
+                if context_review
+                else agreement >= 0.2 or strong_causal
+            )
 
             fwd_probs = _choice_prob_map(answers[f"id_choice_fwd{local_i}"])
             rev_probs = _choice_prob_map(answers[f"id_choice_rev{local_i}"])
@@ -1765,12 +1785,16 @@ def verify_query(
             id_subject = round(float(answers[f"id_subject{local_i}"]["noul"]), 4)
             id_literal = round(float(answers[f"id_literal{local_i}"]["noul"]), 4)
             id_pattern = round(float(answers[f"id_pattern{local_i}"]["noul"]), 4)
-            identity_evidence_ok = (
-                id_choice == "exact_match"
-                and id_subject >= IDENTITY_MIN_SUBJECT_PROB
-                and id_literal >= IDENTITY_MIN_LITERAL_PROB
-                and id_pattern >= IDENTITY_MIN_PATTERN_PROB
-            )
+            reasons = []
+            if id_choice != "exact_match":
+                reasons.append("choice")
+            if not id_subject >= IDENTITY_MIN_SUBJECT_PROB:
+                reasons.append("subject")
+            if not id_literal >= IDENTITY_MIN_LITERAL_PROB:
+                reasons.append("attributes")
+            if not id_pattern >= IDENTITY_MIN_PATTERN_PROB:
+                reasons.append("pattern")
+            identity_evidence_ok = not reasons
             identity_ok = (
                 identity_evidence_ok
                 and exact_prob >= IDENTITY_MIN_EXACT_PROB
@@ -1778,33 +1802,40 @@ def verify_query(
             )
             # Only strong deletion and balanced choice can offset a lower rubric score.
             strong_identity_ok = (
-                identity_evidence_ok
-                and exact_prob >= STRONG_IDENTITY_MIN_EXACT_PROB
+                exact_prob >= STRONG_IDENTITY_MIN_EXACT_PROB
                 and id_score >= STRONG_IDENTITY_MIN_SCORE
                 and score >= STRONG_IDENTITY_MIN_SHOW
                 and hidden <= STRONG_IDENTITY_MAX_HIDE
                 and drop >= STRONG_IDENTITY_MIN_DROP
             )
-            effective_identity_ok = identity_ok or strong_identity_ok
+            effective_identity_ok = identity_ok or (
+                identity_evidence_ok and strong_identity_ok
+            )
+            if exact_prob < IDENTITY_MIN_EXACT_PROB:
+                reasons.append("exact probability")
+            if id_score < IDENTITY_MIN_SCORE and not strong_identity_ok:
+                reasons.append("identity score")
             corroborated_causal = (
                 identity_ok
                 and exact_prob >= 0.65
                 and agreement >= 0.25
-                and score >= 0.32
-                and hidden <= 0.08
-                and drop >= 0.28
-                and score >= 4.0 * max(hidden, 0.01)
+                and _has_mask_contrast(score, hidden, drop)
             )
             causal_ok = (
-                (
-                    score >= CAUSAL_MIN_SHOW
-                    and hidden <= CAUSAL_MAX_HIDE
-                    and drop >= CAUSAL_MIN_DROP
-                )
+                _paired_deletion(score, hidden)
                 or (score >= 0.45 and hidden <= 0.12 and drop >= 0.38)
                 or corroborated_causal
             )
 
+            if not causal_ok:
+                if score < CAUSAL_MIN_SHOW:
+                    reasons.append("visibility")
+                if hidden > CAUSAL_MAX_HIDE:
+                    reasons.append("mask")
+                if drop < CAUSAL_MIN_DROP:
+                    reasons.append("drop")
+            if not geom_ok:
+                reasons.append("location" if context_review else "geometry")
             accepted = causal_ok and geom_ok and effective_identity_ok
             c.update(
                 proposal=list(box) if box is not None else None,
@@ -1813,6 +1844,7 @@ def verify_query(
                 hidden=hidden,
                 causal_drop=drop,
                 overlap=agreement,
+                geometry_passed=geom_ok,
                 causal_passed=causal_ok,
                 identity_choice=id_choice,
                 identity_exact_prob=exact_prob,
@@ -1823,10 +1855,13 @@ def verify_query(
                 identity_literal=id_literal,
                 identity_pattern=id_pattern,
                 identity_passed=effective_identity_ok,
+                rejection_reasons=reasons,
                 accepted=accepted,
             )
             if accepted:
-                if agreement_box >= 0.2 and box is not None:
+                if context_review:
+                    base_est = _expand_box(box, board.shape)
+                elif agreement_box >= 0.2 and box is not None:
                     base_est = midpoint(coarse, box, board.shape)
                 elif center_focus and agreement_tight >= 0.2 and tight_box is not None:
                     base_est = midpoint(coarse, tight_box, board.shape)
@@ -1849,46 +1884,31 @@ def verify_query(
                         - max(tight_box[1], coarse[1]),
                     )
                     tight_ioa = (ix * iy) / max(1, t_area)
-                    t_aspect = max(tight_box[2], tight_box[3]) / max(
-                        1, min(tight_box[2], tight_box[3])
-                    )
-                    tight_size_ok = (
-                        t_aspect <= 5.5
-                        and (tight_box[3] / max(1, tight_box[2])) <= MAX_VERTICAL_ASPECT
-                        and (t_area >= 0.45 * c_area or max(coarse[2:]) >= 68)
+                    tight_size_ok = _consistent_aspect(coarse, tight_box) and (
+                        t_area >= 0.45 * c_area or max(coarse[2:]) >= 68
                     )
                     tight_ok = tight_size_ok and (
                         (
                             t_area >= 0.15 * c_area
-                            and max(iou(tight_box, base_est), iou(tight_box, coarse)) >= 0.25
+                            and max(iou(tight_box, base_est), iou(tight_box, coarse))
+                            >= 0.25
                         )
-                        or (center_focus and tight_ioa >= 0.65 and t_area >= 0.12 * c_area)
+                        or (
+                            center_focus
+                            and tight_ioa >= 0.65
+                            and t_area >= 0.12 * c_area
+                        )
                     )
                 else:
                     tight_ok = False
                 est = list(tight_box) if tight_ok else list(base_est)
-                if est[3] / max(1, est[2]) > MAX_VERTICAL_ASPECT:
+                if not _consistent_aspect(coarse, est):
                     c["accepted"] = False
+                    reasons.append("aspect")
                 else:
                     c["estimate"] = est
             out_checks.append(c)
-            if emit is not None:
-                emit(
-                    {
-                        "type": "causal_check",
-                        "wave": 3,
-                        "index": index_offset + global_i,
-                        "region_xywh": c["box_xywh"],
-                        "box_xywh": c.get("estimate") or c["coarse"],
-                        "score": c["score"],
-                        "hidden": c["hidden"],
-                        "causal_drop": c["causal_drop"],
-                        "identity_choice": id_choice,
-                        "identity_exact_prob": exact_prob,
-                        "identity_score": id_score,
-                        "accepted": c["accepted"],
-                    }
-                )
+            _emit_check(emit, index_offset + global_i, c)
         return out_checks
 
     if len(chunks) == 1:
@@ -1919,15 +1939,39 @@ def _select_dominant_hit(hits):
     leader = hits[0]
     leader_box = tuple(leader["estimate"])
     distinct = [
-        c for c in hits[1:] if iou(tuple(c["estimate"]), leader_box) <= 0.3
+        c for c in hits[1:] if not _same_hit_box(tuple(c["estimate"]), leader_box)
     ]
     if not distinct:
         return leader
-    if all(
-        round(leader["score"] - r["score"], 4) >= DOMINANCE_MIN_SHOW_GAP
-        and round(leader["causal_drop"] - r["causal_drop"], 4) >= DOMINANCE_MIN_DROP_GAP
-        for r in distinct
-    ):
+
+    def dominates(other):
+        if (
+            round(leader["causal_drop"] - other["causal_drop"], 4)
+            < DOMINANCE_MIN_DROP_GAP
+        ):
+            return False
+        if round(leader["score"] - other["score"], 4) >= DOMINANCE_MIN_SHOW_GAP:
+            return True
+        # Centered views can both score highly on clutter. Break a near tie
+        # only if the wider searches and source tiles independently favor
+        # the same leader by the normal margin.
+        if not all(
+            h.get("relocations") and h.get("source_scores") for h in (leader, other)
+        ):
+            return False
+        return (
+            leader["score"] > other["score"]
+            and round(leader["source_scores"][0] - other["source_scores"][0], 4)
+            >= DOMINANCE_MIN_SHOW_GAP
+            and round(
+                min(v["detail"] for v in leader["relocations"])
+                - min(v["detail"] for v in other["relocations"]),
+                4,
+            )
+            >= DOMINANCE_MIN_SHOW_GAP
+        )
+
+    if all(dominates(r) for r in distinct):
         return leader
     return None
 
@@ -1985,7 +2029,11 @@ def _format_match(hit, *, category=None, category_index=None, category_rank=None
         "identity_score",
         "identity_subject",
         "identity_literal",
+        "identity_pattern",
         "identity_passed",
+        "verification_method",
+        "source_scores",
+        "relocations",
         "tight_box",
         "global_pass",
     ):
@@ -2130,6 +2178,534 @@ def _subdivide_and_locate_tiles(
     return extra_regions, extra_levels, extra_waves
 
 
+def _relocate_query(client, board, query, anchor, siblings):
+    """Search off-center crops without telling the model where the proposal was."""
+    x, y, w, h = anchor
+    extent = max(w, h)
+    others = [b for b in siblings if _is_distinct_sibling(anchor, b, extent)]
+    questions, images, views = {}, {}, []
+    for scale, offset in ((4, -0.2), (6, 0.2)):
+        side = max(180, extent * scale)
+        shifted = (x + side * offset, y - side * offset, w, h)
+        region = zoom(shifted, board.shape, side / extent)
+        if any(r == region for r, _ in views):
+            continue
+        pixels = _mask_siblings(cut(board, region), region, anchor, others)
+        erased = pixels.copy()
+        left, top = x - region[0], y - region[1]
+        erased[top : top + h, left : left + w] = NEUTRAL_MASK_VALUE
+        k = len(views)
+        tag = f"img-view-{k}"
+        images[tag], trans = frame(pixels, 560, jpeg=True)
+        views.append((region, trans))
+        mask = f"img-mask-{k}"
+        images[mask], _ = frame(erased, 560, jpeg=True)
+        for kind, name in (("show", tag), ("hide", mask)):
+            questions[f"{kind}{k}"] = {
+                "type": "noul",
+                "instructions": {
+                    "view": name,
+                    "question": (
+                        "Is a recognizable instance of `target` visible anywhere in this view? "
+                        "Include depictions, printed graphics and miniatures when allowed by the description. "
+                        "Ignore gray masks."
+                    ),
+                },
+                "criteria": {
+                    "true": "An identifiable instance with the requested features or interaction is visible.",
+                    "false": "Only unrelated objects, a coincidental resemblance, or background.",
+                },
+            }
+        questions[f"detail{k}"] = {
+            "type": "noul",
+            "instructions": {
+                "view": tag,
+                "question": (
+                    "If you had to mark `target` in this image, could you point to distinctive "
+                    "connected parts with confidence? Check for accidental shapes in the background."
+                ),
+            },
+            "criteria": {
+                "true": "Specific coherent features identify the requested instance or depiction.",
+                "false": "The apparent resemblance is ambiguous, incidental texture or overlapping unrelated objects.",
+            },
+        }
+        questions[f"box{k}"] = {
+            "type": "box",
+            "instructions": {
+                "view": tag,
+                "task": (
+                    "Tightly locate one instance of `target`, including a depiction or miniature. "
+                    "Enclose the visible subject of the description. Ignore gray masks."
+                ),
+            },
+        }
+    if len(views) < 2:
+        return []
+    answers = client.ask({"target": query}, questions, images)["answers"]
+    result = []
+    for k, (region, trans) in enumerate(views):
+        box = unmap(answers[f"box{k}"]["box"], trans, region)
+        result.append(
+            dict(
+                region=region,
+                proposal=box,
+                overlap=iou(box, anchor) if box else 0,
+                **{
+                    key: answers[f"{key}{k}"]["noul"]
+                    for key in ("show", "hide", "detail")
+                },
+            )
+        )
+    return result
+
+
+def _source_scores(anchor, regions, refinements):
+    """One presence vote per source tile, even after repeated masked searches."""
+    origins = [anchor]
+    cx, cy = anchor[0] + anchor[2] / 2, anchor[1] + anchor[3] / 2
+    for entry in refinements:
+        # A large proposal may refine down to a tiny subject. Don't transfer
+        # votes from a rejected refinement or a neighbor touching one edge.
+        x, y, w, h = entry["coarse"]
+        if (
+            entry["score"] >= MIN_COARSE_SCORE
+            and entry["proposal"]
+            and iou(anchor, entry["proposal"]) >= 0.30
+            and x <= cx < x + w
+            and y <= cy < y + h
+        ):
+            origins.append(entry["coarse"])
+    tiles = {}
+    for r in regions:
+        if (
+            r["proposal"]
+            and r.get("box_xywh")
+            and any(iou(r["proposal"], b) >= 0.30 for b in origins)
+        ):
+            tile = tuple(r["box_xywh"])
+            tiles[tile] = max(tiles.get(tile, 0), r["score"])
+    return sorted(tiles.values(), reverse=True)
+
+
+def _paired_deletion(show, hide):
+    """The same view must supply presence and absence evidence."""
+    return (
+        show >= CAUSAL_MIN_SHOW
+        and hide <= CAUSAL_MAX_HIDE
+        and round(show - hide, 4) >= CAUSAL_MIN_DROP
+    )
+
+
+def _clear_identity(check):
+    return (
+        check["identity_exact_prob"] >= STRONG_IDENTITY_MIN_EXACT_PROB
+        and check["identity_subject"] >= IDENTITY_MIN_SUBJECT_PROB
+    )
+
+
+def _shifted_subject_agrees(check, other, views):
+    """Allow nested boxes only when shifted views locate the erased subject."""
+    anchor, box = check["coarse"], check["proposal"]
+    a, b = (v["proposal"] for v in views)
+    aligned = [
+        v
+        for v in views
+        if _aligned_subject(anchor, v["proposal"])
+        and _aligned_subject(box, v["proposal"])
+    ]
+    paired = [
+        v
+        for v in aligned
+        if _paired_deletion(v["show"], v["hide"]) and v["detail"] >= CAUSAL_MIN_SHOW
+    ]
+    # The shifted deletion must localize the subject or the erased area.
+    # In the latter case the other view still needs to find the subject.
+    if not any(max(v["overlap"], iou(box, v["proposal"])) >= 0.5 for v in paired):
+        return False
+    if not any(iou(box, v["proposal"]) >= 0.5 for v in aligned):
+        return False
+
+    both_strong = all(v["show"] >= STRONG_CAUSAL_MIN_SHOW for v in views)
+    if len(aligned) < 2:
+        # A neighbor may stay visible after erasure. Discard that view's
+        # box and require agreement between the three remaining locations.
+        return bool(
+            both_strong
+            and check["accepted"]
+            and other["proposal"]
+            and iou(box, other["proposal"]) >= 0.5
+            and any(v["hide"] >= CAUSAL_MIN_SHOW for v in views if v not in aligned)
+            and any(
+                v["detail"] >= STRONG_CAUSAL_MIN_SHOW and iou(box, v["proposal"]) >= 0.5
+                for v in paired
+            )
+        )
+
+    strong_detail = any(v["detail"] >= STRONG_CAUSAL_MIN_SHOW for v in paired)
+    if both_strong:
+        return _aligned_subject(a, b) and (
+            len(paired) == 2
+            or (check["identity_score"] >= IDENTITY_MIN_SCORE and strong_detail)
+        )
+    # With only one strong presence, require two clean erasures and
+    # agreement on the same subject's location and extent.
+    return (
+        len(paired) == 2
+        and _aligned_subject(a, b, same_extent=True)
+        and all(iou(box, v["proposal"]) >= 0.5 for v in paired)
+        and (strong_detail or all(v["overlap"] >= 0.5 for v in paired))
+    )
+
+
+def _subject_proof(first, wide, views):
+    """Find the same participant even when one crop contains the whole scene."""
+    x, y, w, h = first["coarse"]
+    if not (
+        first["source_scores"][0] >= CAUSAL_MIN_SHOW
+        and all(v["show"] >= CAUSAL_MIN_SHOW for v in views)
+        and any(v["show"] >= STRONG_CAUSAL_MIN_SHOW for v in views)
+        and all(
+            c["identity_pattern"] >= IDENTITY_MIN_PATTERN_PROB for c in (first, wide)
+        )
+    ):
+        return None
+    for check, other in ((wide, first), (first, wide)):
+        box = check["proposal"]
+        if (
+            box
+            and check["causal_passed"]
+            and _clear_identity(check)
+            and x <= box[0] + box[2] / 2 < x + w
+            and y <= box[1] + box[3] / 2 < y + h
+            and _shifted_subject_agrees(check, other, views)
+        ):
+            return check
+    return None
+
+
+def _relocation_proof(first, wide, views, pair_overlap):
+    """Find a real masking pair when the centered identity test was inconclusive."""
+    sources = first["source_scores"]
+    centered = (first, wide)
+    if not all(c["identity_pattern"] >= IDENTITY_MIN_PATTERN_PROB for c in centered):
+        return None
+    # At least one identity check must recognize the subject. A forced
+    # location alone cannot override two unrelated objects or wrong attributes.
+    if not any(c["identity_subject"] >= IDENTITY_MIN_SUBJECT_PROB for c in centered):
+        return None
+    strengths = [min(v["show"], v["detail"]) for v in views]
+    shifted_pairs = [v for v in views if _paired_deletion(v["show"], v["hide"])]
+    # When both centered views explicitly deny the requested attributes,
+    # a forced choice and a nearby instance cannot establish this match.
+    if not shifted_pairs and all(c["identity_literal"] < NOUL_NEGATIVE for c in centered):
+        return None
+    # A tight crop can lose the very feature that identifies the subject.
+    # Override an ambiguous attribute only with two strong source tiles,
+    # two clear shifted views and a deletion on one of those wider views.
+    full_context = (
+        len(sources) >= 2
+        and sources[1] >= STRONG_CAUSAL_MIN_SHOW
+        and min(strengths) >= STRONG_CAUSAL_MIN_SHOW
+        and all(c["identity_choice"] != "wrong_object" for c in centered)
+        and bool(shifted_pairs)
+    )
+    if not full_context and not any(
+        c["identity_choice"] == "exact_match"
+        or (
+            c["identity_choice"] != "wrong_object"
+            and c["identity_literal"] >= IDENTITY_MIN_LITERAL_PROB
+        )
+        for c in centered
+    ):
+        return None
+
+    # Strong independent recognition, or agreement on a tightly located
+    # subject across multiple distinct source tiles and both shifted views.
+    clear_identity = any(_clear_identity(c) for c in centered)
+    strong_source = sources[0] >= STRONG_CAUSAL_MIN_SHOW
+    recognized = (
+        sources[0] >= CAUSAL_MIN_SHOW
+        and min(strengths) >= STRONG_CAUSAL_MIN_SHOW
+        and (strong_source or clear_identity)
+    ) or (
+        strong_source
+        and clear_identity
+        and max(strengths) >= STRONG_CAUSAL_MIN_SHOW
+        and min(strengths) >= NOUL_NEGATIVE
+        and all(v["show"] >= CAUSAL_MIN_SHOW for v in views)
+        and bool(shifted_pairs)
+    )
+    corroborated = (
+        len(sources) >= 2
+        and sources[1] >= STRONG_CAUSAL_MIN_SHOW
+        and pair_overlap >= 0.50
+        and min(strengths) >= CAUSAL_MIN_SHOW
+        and sum(strengths) >= 2 * STRONG_CAUSAL_MIN_SHOW
+    )
+    # The screen also proposes boxes with a negative presence score. A
+    # third such box only helps with tight geometry or two agreeing choices.
+    repeated = (
+        len(sources) >= 3
+        and sources[2] >= MIN_COARSE_SCORE
+        and (
+            min(pair_overlap, *(v["overlap"] for v in views)) >= 0.75
+            or (
+                (
+                    sources[2] >= NOUL_NEGATIVE
+                    or all(c["identity_choice"] == "exact_match" for c in centered)
+                )
+                and max(sources[0], *strengths) >= STRONG_CAUSAL_MIN_SHOW
+                and _aligned_subject(views[0]["proposal"], views[1]["proposal"])
+                and all(_aligned_subject(first["coarse"], v["proposal"]) for v in views)
+            )
+        )
+        and min(v["detail"] for v in views) >= CAUSAL_MIN_SHOW
+        and all(
+            v["show"] >= CORROBORATED_MIN_SHOW and v["show"] > v["hide"] for v in views
+        )
+    )
+    if not (recognized or corroborated or repeated):
+        return None
+
+    evidence = [c for c in centered if c["causal_passed"] and c["overlap"] >= 0.25]
+    for v in shifted_pairs:
+        evidence.append(
+            {
+                "score": v["show"],
+                "hidden": v["hide"],
+                "causal_drop": round(v["show"] - v["hide"], 4),
+                "box_xywh": v["region"],
+            }
+        )
+    return max(evidence, key=lambda c: c["causal_drop"], default=None)
+
+
+def _resolve_relocation(first, wide, result, views, shape):
+    """Require the shifted searches to find the same subject in board space."""
+    if len(views) != 2:
+        return result
+    sources = first["source_scores"]
+    result = dict(result, relocations=views, source_scores=sources)
+    a, b = (v["proposal"] for v in views)
+    pair_overlap = iou(a, b) if a and b else 0
+    stable = pair_overlap >= 0.25 and all(v["overlap"] >= 0.25 for v in views)
+    # Box is forced, even for an absent target. A negative companion pair
+    # must be checked before *any* centered or source-based shortcut.
+    contradicted = any(max(v["show"], v["detail"]) < NOUL_NEGATIVE for v in views)
+    proof = None
+    # A visible neighbor can keep both shifted scores high after erasure.
+    # In that case weak source tiles cannot identify the erased object.
+    persistent = all(v["hide"] >= CAUSAL_MIN_SHOW for v in views)
+    if (
+        stable
+        and not contradicted
+        and (not persistent or sources[0] >= STRONG_CAUSAL_MIN_SHOW)
+    ):
+        if result["accepted"]:
+            # A small subject can lose detail off center. Two clear centered
+            # views still need a shifted mask response and a box that agrees
+            # with both of them, even when the second view is inconclusive.
+            centered = all(
+                c["accepted"] and min(c["score"], c["identity_exact_prob"]) >= 0.80
+                for c in (first, wide)
+            )
+            positive = [
+                v for v in views if min(v["show"], v["detail"]) >= CAUSAL_MIN_SHOW
+            ]
+            if (
+                centered
+                and any(_paired_deletion(v["show"], v["hide"]) for v in views)
+                and any(
+                    all(
+                        c["proposal"] and iou(c["proposal"], v["proposal"]) >= 0.5
+                        for c in (first, wide)
+                    )
+                    for v in views
+                )
+            ):
+                return result
+            if sources[0] >= STRONG_CAUSAL_MIN_SHOW and any(
+                _paired_deletion(v["show"], v["hide"]) for v in positive
+            ):
+                return result
+
+        # Apply the same alternate proof to disputed positives and rejections.
+        proof = _relocation_proof(first, wide, views, pair_overlap)
+    target = first["coarse"]
+    if proof is None and not contradicted:
+        proof = _subject_proof(first, wide, views)
+        if proof is not None:
+            # Report and deduplicate the corroborated subject. Retain the
+            # original mask in coarse so the evidence remains reproducible.
+            target = proof["proposal"]
+    if proof is not None:
+        if result["accepted"]:
+            return result
+        return dict(
+            result,
+            verification_method="relocated",
+            first_check=first,
+            context_check=wide,
+            accepted=True,
+            rejection_reasons=[],
+            causal_passed=True,
+            geometry_passed=True,
+            identity_passed=True,
+            score=proof["score"],
+            hidden=proof["hidden"],
+            causal_drop=proof["causal_drop"],
+            box_xywh=proof["box_xywh"],
+            proposal=target,
+            overlap=min(
+                iou(target, v["proposal"]) if v["proposal"] else 0 for v in views
+            ),
+            estimate=list(_expand_box(target, shape)),
+        )
+    if result["accepted"]:
+        result.update(accepted=False, first_check=first, context_check=wide)
+        result.pop("estimate")
+        result["rejection_reasons"] = [
+            "weak corroboration" if stable else "unstable location"
+        ]
+        if contradicted:
+            result["rejection_reasons"].append("negative shifted view")
+        result["identity_passed" if stable else "geometry_passed"] = False
+    return result
+
+
+def _combine_context_check(first, wide, shape):
+    """Use new evidence to resolve a conflict without counting either view twice."""
+    # A partial mask can leave much of a larger object visible. If both
+    # views agree on identity and location, keep the original masking evidence.
+    if (
+        first["accepted"]
+        and first["identity_score"] >= IDENTITY_MIN_SCORE
+        and wide["geometry_passed"]
+        and wide["identity_passed"]
+        and (wide["score"] >= CAUSAL_MIN_SHOW or wide["causal_passed"])
+    ):
+        result = dict(
+            first, verification_method="context_confirmed", context_check=wide
+        )
+        expanded = _expand_box(wide["proposal"], shape)
+        if expanded[2] * expanded[3] > first["estimate"][2] * first["estimate"][3]:
+            result["estimate"] = list(expanded)
+        return result
+    # Two sub-standard grades cannot validate each other. In particular,
+    # a strong deletion of a lookalike is insufficient to rescue a reject.
+    wide = dict(wide, rejection_reasons=list(wide["rejection_reasons"]))
+    if wide["accepted"] and wide["identity_score"] < IDENTITY_MIN_SCORE:
+        wide.update(accepted=False, identity_passed=False)
+        wide.pop("estimate")
+        wide["rejection_reasons"].append("identity score")
+    if not wide["accepted"]:
+        wide["rejection_reasons"].append("context")
+    wide.update(verification_method="context_retry", first_check=first)
+    return wide
+
+
+def _review_in_context(
+    client, board, query, checks, *, find_all, sibling_boxes, ref_assets
+):
+    """Revisit conflicts in one parallel wave, preserving the original mask and peers."""
+    # A text-only search cannot verify correspondence to a reference.
+    allow_relocation = not _resolve_ref_assets(ref_assets)[2]
+    # The score is an expectation on 0..3. A score closer to "ambiguous" (2)
+    # than "clear" (3) needs another view before we count it in a crowd.
+    confirmations = [
+        i
+        for i, c in enumerate(checks)
+        if c["accepted"]
+        and (
+            c["identity_score"] < 2.5
+            or c["identity_exact_prob"] < STRONG_IDENTITY_MIN_EXACT_PROB
+        )
+    ]
+    conflicts = [
+        i
+        for i, c in enumerate(checks)
+        if not c["accepted"]
+        and not (c["identity_passed"] and c["causal_passed"])
+        and (
+            c["causal_passed"]
+            or _has_mask_contrast(c["score"], c["hidden"], c["causal_drop"])
+            or (
+                allow_relocation
+                and c["source_scores"]
+                and c["source_scores"][0] >= CAUSAL_MIN_SHOW
+                and c["hidden"] <= CAUSAL_MAX_HIDE
+                and c["overlap"] >= 0.25
+            )
+        )
+    ]
+    conflicts.sort(key=lambda i: checks[i]["causal_drop"], reverse=True)
+    selected = confirmations + conflicts[: 16 if find_all else 4]
+    if not selected:
+        return 0
+
+    peers = [tuple(c["coarse"]) for c in checks]
+    selected_set = set(selected)
+    other_peers = [box for i, box in enumerate(peers) if i not in selected_set]
+    probes = [i for i in selected if allow_relocation and checks[i]["source_scores"]]
+    siblings = peers + list(sibling_boxes or ())
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS_PARALLEL) as pool:
+        tasks = {
+            i: pool.submit(_relocate_query, client, board, query, peers[i], siblings)
+            for i in probes[: 16 if find_all else 4]
+        }
+        reviewed = verify_query(
+            client,
+            board,
+            query,
+            [(peers[i], checks[i]["support"]) for i in selected],
+            center_focus=find_all,
+            context_review=True,
+            sibling_boxes=other_peers + list(sibling_boxes or ()),
+            ref_assets=ref_assets,
+        )
+        for i, wide in zip(selected, reviewed, strict=True):
+            first = checks[i]
+            result = _combine_context_check(first, wide, board.shape)
+            if i in tasks:
+                result = _resolve_relocation(
+                    first, wide, result, tasks[i].result(), board.shape
+                )
+            checks[i] = result
+    return 1
+
+
+def _detail_retry(check, refinements):
+    """Propose a tighter mask only when another view locates the same detail."""
+    first = check.get("first_check", check)
+    detail = first["proposal"]
+    anchor = first["coarse"]
+    # The recorded overlap can be from tight_box. Compare the actual
+    # contextual proposal to the original mask before scheduling a retry.
+    if (
+        check["accepted"]
+        or not detail
+        or detail[2] * detail[3] >= anchor[2] * anchor[3]
+        or not 0 < iou(detail, anchor) < 0.25
+    ):
+        return None
+
+    def agrees(view):
+        return view["proposal"] and iou(view["proposal"], detail) >= 0.30
+
+    if first["causal_passed"] and any(map(agrees, check.get("relocations", ()))):
+        return tuple(detail)
+    if (
+        first["source_scores"]
+        and first["source_scores"][0] >= CAUSAL_MIN_SHOW
+        and max(first["identity_exact_prob"], first["identity_subject"])
+        >= STRONG_IDENTITY_MIN_EXACT_PROB
+        and any(e["score"] >= MIN_COARSE_SCORE and agrees(e) for e in refinements)
+    ):
+        return tuple(detail)
+    return None
+
+
 def _run_refine_and_verify_wave(
     client,
     board,
@@ -2194,61 +2770,88 @@ def _run_refine_and_verify_wave(
             if not any(iou(box, sb) > 0.35 for sb in sib_tuples)
         ]
 
-    checks = (
-        verify_query(
+    def verify_candidates(candidates, peers, offset, parent_scores=None):
+        """Apply the same review policy to initial and recentered proposals."""
+        if not candidates:
+            return [], 0
+        checked = verify_query(
             client,
             board,
             query,
-            verify_pool,
+            candidates,
             center_focus=find_all,
-            sibling_boxes=sibling_boxes,
-            emit=emit,
-            index_offset=check_index_offset,
+            sibling_boxes=peers,
             ref_assets=resolved_refs,
         )
-        if verify_pool
-        else []
-    )
-    if checks:
-        waves_spent += 1
+        for check in checked:
+            check["source_scores"] = _source_scores(
+                check["coarse"], hot_regions, refinements
+            )
+            # A smaller retry can no longer overlap the original tile's
+            # proposal enough to inherit its votes. Keep at most one lead
+            # from the parent scene, never a new set of independent votes.
+            if parent_scores and not check["source_scores"]:
+                check["source_scores"] = parent_scores.get(tuple(check["coarse"]), [])
+        reviews = _review_in_context(
+            client,
+            board,
+            query,
+            checked,
+            find_all=find_all,
+            sibling_boxes=peers,
+            ref_assets=resolved_refs,
+        )
+        # One final event per proposal, including the evidence behind a retry.
+        for index, check in enumerate(checked, offset):
+            _emit_check(emit, index, check)
+        return checked, 1 + reviews
 
+    checks, spent = verify_candidates(verify_pool, sibling_boxes, check_index_offset)
+    waves_spent += spent
     hits = [c for c in checks if c["accepted"]]
     need_retry = (not hits) or find_all
     if need_retry:
+        retry_limit = 16 if find_all else 4
         retry = [
             (fuse([tuple(c["coarse"]), tuple(c["proposal"])]), c["support"])
             for c in checks
             if not c["accepted"]
+            and "first_check" not in c
+            and "relocations" not in c
             and c.get("causal_passed")
             and c.get("identity_passed")
             and c["proposal"] is not None
             and c["overlap"] > 0
-        ][: (16 if find_all else 4)]
+        ][:retry_limit]
+        parent_scores = {}
+        # If independent views put the same detail inside an oversized
+        # proposal, run a fresh mask there. The scene mask can fail even
+        # when the refinement and verification agree on the subject.
+        for c in checks:
+            if resolved_refs[2] or len(retry) >= retry_limit:
+                break
+            detail = _detail_retry(c, refinements)
+            if not detail or any(_same_hit_box(detail, h["estimate"]) for h in hits):
+                continue
+            if any(_same_hit_box(detail, box) for box, _ in retry):
+                continue
+            first = c.get("first_check", c)
+            parent_scores[detail] = first["source_scores"][:1]
+            retry.append((detail, first["support"]))
         if retry:
             peer_boxes = None
             if find_all:
                 peer_boxes = [tuple(c["estimate"]) for c in hits]
                 if sibling_boxes:
                     peer_boxes.extend(tuple(b) for b in sibling_boxes)
-            again = verify_query(
-                client,
-                board,
-                query,
-                retry,
-                center_focus=find_all,
-                sibling_boxes=peer_boxes,
-                emit=emit,
-                index_offset=check_index_offset + len(checks),
-                ref_assets=resolved_refs,
+            again, spent = verify_candidates(
+                retry, peer_boxes, check_index_offset + len(checks), parent_scores
             )
             for c in again:
                 c["recentered"] = True
             checks.extend(again)
-            if find_all:
-                hits.extend(c for c in again if c["accepted"])
-            else:
-                hits = [c for c in again if c["accepted"]]
-            waves_spent += 1
+            hits.extend(c for c in again if c["accepted"])
+            waves_spent += spent
     return refinements, checks, hits, waves_spent
 
 
@@ -2317,6 +2920,11 @@ def _search_single_query(
                     "identity_choice": result.get("identity_choice"),
                     "identity_exact_prob": result.get("identity_exact_prob"),
                     "identity_score": result.get("identity_score"),
+                    **{
+                        k: result[k]
+                        for k in ("verification_method", "relocations")
+                        if k in result
+                    },
                 }
             ]
         else:
@@ -2578,7 +3186,15 @@ def _search_single_query(
             hits.extend(new_hits)
 
     hits.sort(key=lambda c: (c["score"] - c["hidden"], c["score"]), reverse=True)
-    peak_visible = max((c["score"] for c in checks), default=peak_coarse)
+    peak_visible = max(
+        (
+            view["score"]
+            for c in checks
+            for view in (c, c.get("first_check"), c.get("context_check"))
+            if view
+        ),
+        default=peak_coarse,
+    )
 
     if find_all:
         unique_hits = _dedupe_hits(hits, max_matches)
@@ -2655,6 +3271,11 @@ def _search_single_query(
             "decision": decision,
             "box_xywh": box,
             "presence": winner["score"] if winner is not None else None,
+            **{
+                k: winner[k]
+                for k in ("verification_method", "relocations")
+                if winner and k in winner
+            },
             "hidden": winner["hidden"] if winner is not None else None,
             "causal_drop": winner["causal_drop"] if winner is not None else None,
             "identity_choice": (

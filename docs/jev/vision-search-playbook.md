@@ -28,6 +28,22 @@ In grid mode, always choosing the same quadrant in both heads gives every candid
 
 In the verification request each close-up gets a Box, a visible Noul, and a second Noul after masking the proposed region. A candidate must score above 0.5 when visible, at most 0.5 when hidden, and overlap the original proposal by at least 0.25 IoU. Multiple spatially distinct accepted proposals lead to abstention. The mask can also erase surrounding cues. A drop in score is a diagnostic, not proof of identity.
 
+## Verify a description with Find One or Find All
+
+Both modes use [the same verification policy](../../jev_finder/pyramid.py). A tight crop helps identify local structure. The surrounding view lets Jev evaluate the whole description, including actions and relationships. Masking measures how much the proposed location matters. A lookalike can also produce a large drop.
+
+The finder batches borderline matches and promising rejections into an extra round of wider views. It keeps the original mask, neighboring masks and reference images fixed. A wider view can expand an already verified box when it confirms the same subject even if the original mask covers only part of it.
+
+For text searches the finder also moves the candidate off center in two crops and asks Jev to locate the subject again. A source tile contributes at most one presence score, even when searched repeatedly. Each shifted view gets a presence question, a detail question and a masked presence question alongside the Box. If presence and detail both fall below 0.30 in either shifted view, the forced box cannot confirm the candidate. Uncertain answers can still support a match when the centered views agree and a shift confirms the location and masking effect.
+
+The verifier compares the shifted boxes with the original mask and each other. A smaller subject can lie inside a larger object, especially in a description involving a relationship. In that case the verifier checks coverage of the smaller box, limits the scale and aspect change, and requires both centered evidence and a shifted deletion at the same location. If the original mask is too large to verify the subject but refinement and verification locate the same detail, the finder can try a fresh mask around that detail. A retry inherits at most one lead from the larger region. Reference searches keep the reference-based identity check.
+
+Each verification pass can add up to four shifted searches in Find One or sixteen in Find All, each batching both views. Inspect `source_scores`, `relocations`, `first_check` and `context_check` on disputed candidates. For `verification_method="relocated"`, the two detail scores describe the shifted searches. The centered choice and grade remain available for diagnosis.
+
+This review can increase latency and request count. Check `metrics.waves` and `metrics.requests`. The final event for each candidate records the failed checks and retains both views' evidence when reviewed. Find One reports `ambiguous_match` when several distinct locations pass without a clear winner. Studio shows those alternatives separately and leaves the confirmed count at zero.
+
+When validating a change, check the individual boxes on fresh runs as well as recorded answers. A different accepted box changes which pixels are hidden in the next Find All pass. An old replay can explain the earlier decision but cannot predict Jev's answer on the changed image.
+
 ## Change one thing and measure it
 
 1. Start with [the image contract](images-and-box.md) and [the question schemas](primitives-and-confidence.md). Use [the multipart client](../../jev_finder/jev.py) to inspect the actual encoding and retry policy.

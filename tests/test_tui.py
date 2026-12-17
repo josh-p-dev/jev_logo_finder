@@ -981,6 +981,147 @@ class TestLauncherTui(unittest.TestCase):
         assert.ok(!labels.some(s => s.startsWith("SHOW 18% -> HIDE")));
         """)
 
+    def test_hunt_ambiguous_candidates_stay_inspectable_without_becoming_matches(self) -> None:
+        self._run_hunt_canvas(r"""
+        for (const isReplay of [false, true]) {
+          resetHuntState({mode: "find", isReplay});
+          emit({type: "init", size_wh: [1000, 560], query: "animal"});
+          frame();
+          assert.ok(!labels.some(s => /NO (VERIFIED )?MATCH/.test(s)));
+          // Old replays have only the streamed checks to reconstruct both candidates.
+          emit({...match, type: "causal_check", accepted: true, score: 0.96, hidden: 0.04});
+          // Half-width overlap has IoU 1/3. The live and replay filters should
+          // deduplicate it even though the veto overlay threshold is higher.
+          emit({...match, type: "causal_check", accepted: true, box_xywh: [605, 240, 30, 30]});
+          emit({...match, type: "causal_check", accepted: true, box_xywh: [608, 240, 30, 30]});
+          emit({...match, type: "causal_check", accepted: true, score: 0.90, hidden: 0.05,
+            box_xywh: [235, 420, 30, 20]});
+          emit({type: "complete", status: "uncertain", decision: "ambiguous_match", match_count: 0, matches: []});
+          frame();
+          assert.equal(state().matches, 0);
+          assert.equal(state().alternatives, 2);
+          assert.ok(labels.some(s => s.includes("AMBIGUOUS")));
+          assert.ok(labels.some(s => s.includes("POSSIBLE MATCHES")));
+          assert.ok(!labels.some(s => /Every candidate failed|NO (VERIFIED )?MATCH|\bLOCK(ED)?\b|VERIFIED MATCHES/.test(s)));
+          const first = state().selectedMatchIdx;
+          handlers.keydown({key: "ArrowRight", preventDefault: noop});
+          frame(300);
+          assert.notEqual(state().selectedMatchIdx, first);
+          handlers.keydown({key: "g", preventDefault: noop});
+          frame(300);
+          assert.equal(state().cardRects.length, 2);
+          assert.ok(labels.some(s => s.includes("2 CANDIDATES")));
+          assert.ok(!labels.some(s => /\bHITS?\b/.test(s)));
+          assert.notEqual(state().cardRects[0].origIdx, first); // Leftmost candidate is weaker.
+          for (let i = 0; i < 2; i++) handlers.keydown({key: "o", preventDefault: noop});
+          frame();
+          assert.equal(state().sortMode, "score");
+          assert.equal(state().cardRects[0].origIdx, first);
+          click(state().cardRects.find(card => card.origIdx === first));
+          frame(300);
+          assert.equal(state().viewMode, "inspect");
+          assert.equal(state().selectedMatchIdx, first);
+          assert.equal(state().matches, 0);
+        }
+        start();
+        assert.equal(state().alternatives, 0);
+        """)
+
+    def test_hunt_relocation_evidence_survives_normalization(self) -> None:
+        from jev_finder.tui.web_preview import _normalize_matches
+
+        box = [57, 84, 24, 33]
+        evidence = {"verification_method": "relocated", "relocations": [{"detail": 0.85}, {"detail": 0.79}]}
+        accepted = {"accepted": True, "score": 0.8, "hidden": 0.04, "estimate": box, **evidence}
+        other = {"accepted": True, "estimate": [80, 20, 30, 23], "verification_method": "context_retry"}
+        for result in (
+            {"matches": [accepted]},
+            {"box_xywh": box, "checks": [other, accepted]},
+            {"box_xywh": box, **evidence},
+        ):
+            with self.subTest(result=result):
+                item, = _normalize_matches(result)
+                for key, value in evidence.items():
+                    self.assertEqual(item[key], value)
+
+    def test_hunt_relocated_match_displays_shifted_details_in_loupe_and_grid(self) -> None:
+        self._run_hunt_canvas(r"""
+        const recovered = {...match, identity_exact_prob: 0.12, identity_score: 1.4,
+          verification_method: "relocated", relocations: [{detail: 0.85}, {detail: 0.79}]};
+        const verifyLabels = () => {
+          frame(300);
+          assert.ok(labels.some(s => s.includes("RELOCATED · DETAIL 85% / 79%")));
+          assert.ok(!labels.some(s => /EXACT|1[.]4\/3/.test(s)));
+        };
+        emit({...recovered, type: "causal_check", accepted: true});
+        verifyLabels();
+        emit({type: "complete", status: "found", matches: [recovered]});
+        verifyLabels();
+        handlers.keydown({key: "g", preventDefault: noop});
+        verifyLabels();
+        assert.equal(state().cardRects.length, 1);
+        start();
+        emit({type: "complete", status: "found", ...recovered, presence: recovered.score});
+        verifyLabels();
+        """)
+
+    def test_hunt_veto_explains_failed_identity_checks(self) -> None:
+        self._run_hunt_canvas("""
+        emit({...match, type: "causal_check", accepted: false, verification_method: "context_retry",
+          rejection_reasons: ["subject", "attributes"], identity_subject: 0.33, identity_literal: 0.4,
+          identity_passed: false, causal_passed: true, identity_choice: "exact_match",
+          identity_exact_prob: 0.79, identity_score: 1.86});
+        emit({type: "complete", status: "uncertain", decision: "decoy_veto", match_count: 0, matches: []});
+        frame();
+        assert.ok(!labels.some(s => /Every candidate failed|ZERO HALLUCINATIONS/.test(s)));
+        click(state().vetoRects[0]);
+        frame(300);
+        for (const detail of ["SUBJECT 33%", "ATTRIBUTES 40%", "CONTEXT RETRY"]) {
+          assert.ok(labels.some(s => s.includes(detail)), detail);
+        }
+        """)
+
+    def test_hunt_recovered_match_suppresses_only_its_own_veto(self) -> None:
+        self._run_hunt_canvas("""
+        const reject = {...match, type: "causal_check", accepted: false, box_xywh: [592, 240, 30, 30]};
+        emit({...reject, category_index: 0});
+        frame();
+        click(state().vetoRects[0]);
+        assert.equal(state().selectedVetoIdx, 0);
+        emit({...reject, category_index: 1});
+        emit({...match, type: "causal_check", accepted: true, category_index: 0, verification_method: "context_retry"});
+        emit({type: "complete", status: "found", matches: [{...match, category_index: 0}]});
+        frame(300);
+        assert.equal(state().selectedVetoIdx, -1);
+        assert.deepEqual(state().vetoRects.map(r => r.idx), [1]);
+        assert.equal(state().matches, 1);
+        """)
+
+    def test_hunt_nested_vetoes_follow_the_final_subject_not_the_search_window(self) -> None:
+        self._run_hunt_canvas("""
+        const hit = {...match, box_xywh: [300, 180, 90, 70]};
+        const reject = {type: "causal_check", accepted: false, score: 0.46, hidden: 0.03};
+        const part = [320, 191, 30, 37];
+        emit({...reject, box_xywh: part});
+        emit({...reject, box_xywh: [324, 130, 50, 270], geometry_passed: false,
+          first_check: {proposal: [319, 180, 26, 41]}});
+        // Large failed search windows can straddle multiple subjects.
+        emit({...reject, box_xywh: [240, 120, 240, 200], geometry_passed: false,
+          first_check: {proposal: [428, 183, 35, 39]}});
+        emit({...reject, box_xywh: [384, 191, 30, 37]});
+        emit({...reject, box_xywh: part, category_index: 1});
+        // A first-pass failure has no nested first_check. Its own proposal
+        // identifies the subject, even if the original mask covered a row.
+        emit({...reject, box_xywh: [165, 176, 330, 84], geometry_passed: false,
+          proposal: [298, 183, 87, 64]});
+        emit({type: "complete", status: "found", matches: [hit]});
+        frame(300);
+        assert.equal(hunt.checks.length, 6);
+        assert.deepEqual(hunt.rankedVetoes, [2, 3, 4]);
+        assert.deepEqual(state().vetoRects.map(r => r.idx), [2, 3, 4]);
+        assert.equal(state().matches, 1);
+        """)
+
     def test_hunt_live_scan_and_loupe_hold(self) -> None:
         self._run_hunt_canvas("""
         const tile = (x, score) => emit({type: "locate_tile", box_xywh: [x, 80, 40, 40], score, done: 2, total: 4});
@@ -1117,8 +1258,8 @@ class TestLauncherTui(unittest.TestCase):
         ):
             self.assertIn(token, js_code, f"Missing SfxEngine/UI polish token: {token}")
 
-        # Verify silky warm SfxEngine invariants: ZERO sawtooth oscillators, masterGain <= 0.15,
-        # NO MATCH strictly gated on hunt.done && !hunt.running, and category-0 primary logo-first focus!
+        # Check the SFX oscillators, gain and primary category focus.
+        # The canvas tests cover completion and ambiguity.
         sfx_match = re.search(r"function createSfxEngine\b.*?\n  const sfx = createSfxEngine\(\);", js_code, re.DOTALL)
         self.assertIsNotNone(sfx_match)
         assert sfx_match is not None
@@ -1133,7 +1274,6 @@ class TestLauncherTui(unittest.TestCase):
         self.assertIn("audioMuteRect", js_code)
         self.assertIn("toggleSfx", js_code)
         self.assertIn("panDrag", js_code)
-        self.assertIn("const isVeto = hunt.done && !hunt.running && hunt.status !== \"error\" && hunt.matches.length === 0;", js_code)
         self.assertIn("cIdx < bestCat || (cIdx === bestCat && sc > bestScore)", js_code)
 
         node_exe = shutil.which("node")
