@@ -317,6 +317,7 @@ def validate_options(
     find_all=False,
     max_matches=64,
     has_reference=True,
+    has_find_refs=False,
     any_angle=False,
     compress="none",
 ):
@@ -329,11 +330,18 @@ def validate_options(
     if find_all and find_query is None:
         raise ValueError("--all requires --find '<target description>'")
     if find_query is not None:
+        if not isinstance(find_query, str):
+            raise ValueError(
+                "--find requires 1 to 12 comma-separated target descriptions of 1 to 256 characters each"
+            )
         parsed_queries = parse_find_queries(find_query)
-        if (
-            not isinstance(find_query, str)
-            or not parsed_queries
-            or len(parsed_queries) > pyramid.MAX_BATCH_CATEGORIES
+        if not parsed_queries:
+            if not has_find_refs:
+                raise ValueError(
+                    "--find requires 1 to 12 comma-separated target descriptions of 1 to 256 characters each"
+                )
+        elif (
+            len(parsed_queries) > pyramid.MAX_BATCH_CATEGORIES
             or any(len(q) > 256 for q in parsed_queries)
         ):
             raise ValueError(
@@ -358,6 +366,10 @@ def validate_options(
         if compress not in COMPRESS_MODES:
             raise ValueError(f"Choose compress from {COMPRESS_MODES}")
         return 4
+    if has_find_refs:
+        raise ValueError(
+            "--ref requires --find '<target description>' (use --find '' for image-only search)"
+        )
     if mode == "find":
         raise ValueError("--mode find requires --find '<target description>'")
     if not has_reference:
@@ -397,10 +409,13 @@ def find(
     find_all=False,
     max_matches=64,
     on_event=None,
+    reference_images=None,
     quarter_turns=False,
     any_angle=False,
     compress="none",
 ):
+    # Keep the validated list for search, including when the caller passed a generator.
+    reference_images = pyramid._extract_valid_reference_arrays(reference_images)
     screen = validate_options(
         mode,
         screen,
@@ -411,6 +426,7 @@ def find(
         find_all=find_all,
         max_matches=max_matches,
         has_reference=reference is not None,
+        has_find_refs=bool(reference_images),
         any_angle=any_angle,
         compress=compress,
     )
@@ -426,6 +442,7 @@ def find(
                 find_all=find_all,
                 max_matches=max_matches,
                 on_event=on_event,
+                reference_images=reference_images,
             )
         elif effective_mode == "pure":
             result = pyramid.search(client, board, reference)
@@ -478,17 +495,19 @@ def find_anything(
     find_all=False,
     max_matches=64,
     on_event=None,
+    reference_images=None,
 ):
-    """Reference-free plain-English visual search (no target image required)."""
+    """Plain-English and/or reference-image visual search via Jev 1.16."""
     return find(
         board,
         None,
         key,
         mode="find",
-        find_query=query,
+        find_query="" if query is None else query,
         find_all=find_all,
         max_matches=max_matches,
         on_event=on_event,
+        reference_images=reference_images,
         compress=compress,
     )
 
@@ -645,8 +664,19 @@ def build_parser():
         "--find",
         dest="find_query",
         help=(
-            "Reference-free plain-English target description (or comma-separated categories "
-            "for batched multi-category search), e.g. 'octopus, people wearing red and white stripes'"
+            "Plain-English target description (or comma-separated categories "
+            "for batched multi-category search; pass '' with --ref for image-only search), "
+            "e.g. 'octopus, people wearing red and white stripes'"
+        ),
+    )
+    parser.add_argument(
+        "--ref",
+        action="append",
+        type=Path,
+        default=None,
+        help=(
+            "Optional reference image path to guide --find (repeatable, up to 6; "
+            "pass --find '' for image-only search)"
         ),
     )
     parser.add_argument(
@@ -731,12 +761,18 @@ def main(argv=None):
             find_all=args.find_all,
             max_matches=args.max_matches,
             has_reference=args.reference is not None,
+            has_find_refs=bool(args.ref),
             any_angle=args.any_angle,
             compress=args.compress,
         )
         key = None if args.offline else read_key(args.key_file)
         board = read_image(args.board)
         ref_image = read_image(args.reference) if args.reference is not None else None
+        find_refs = (
+            [read_image(p) for p in args.ref[: pyramid.MAX_REFERENCE_IMAGES]]
+            if args.ref
+            else None
+        )
         result = find(
             board,
             ref_image,
@@ -749,6 +785,7 @@ def main(argv=None):
             find_query=args.find_query,
             find_all=args.find_all,
             max_matches=args.max_matches,
+            reference_images=find_refs,
             compress=args.compress,
         )
         html = None

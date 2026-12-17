@@ -15,8 +15,13 @@ def read_image(path):
         if image is None:
             raise ValueError(f"Can't read {path}")
         return image
+    return read_pil_bgr(path)
+
+
+def read_pil_bgr(path_or_stream):
+    """Decode upright BGR pixels, compositing transparency on a contrasting matte."""
     # OpenCV's unchanged mode preserves alpha but skips EXIF orientation.
-    with Image.open(path) as source:
+    with Image.open(path_or_stream) as source:
         upright = ImageOps.exif_transpose(source)
         if upright.mode.startswith("I;16"):
             gray = (np.asarray(upright) >> 8).astype(np.uint8)

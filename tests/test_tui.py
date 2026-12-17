@@ -60,7 +60,7 @@ from jev_finder.tui.shaders import (
     render_glitch_wipe_transition,
     spring_step,
 )
-from jev_finder.tui.web_preview import WebPreviewServer
+from jev_finder.tui.web_preview import WebPreviewServer, _decode_image_bgr
 
 
 def _make_sample_wav_bytes(*, sample_rate: int = 16000, duration_s: float = 0.25) -> bytes:
@@ -1375,6 +1375,324 @@ class TestLauncherTui(unittest.TestCase):
                 restored = _post_json(url2, "/api/library/restore-defaults", {"kind": "all"})
                 self.assertIn("default:toys", [b["id"] for b in restored["library"]["boards"]])
                 self.assertFalse(restored["library"]["has_hidden_defaults"])
+            finally:
+                srv2.stop()
+
+    def test_uploaded_png_preserves_silhouettes_encoded_in_alpha(self) -> None:
+        for mode, edge, fill in (
+            ("RGBA", (0, 0, 0, 128), (0, 0, 0, 255)),
+            ("LA", (0, 128), (0, 255)),
+            ("P", 1, 2),
+        ):
+            with self.subTest(mode=mode):
+                image = Image.new(mode, (16, 12), 0)
+                if mode == "P":
+                    image.putpalette([0, 0, 0] * 3)
+                    image.info["transparency"] = bytes([0, 128, 255])
+                image.paste(fill, (4, 3, 12, 9))
+                image.putpixel((4, 2), edge)
+                buf = io.BytesIO()
+                image.save(buf, format="PNG")
+                decoded = _decode_image_bgr(buf.getvalue())
+                self.assertEqual(decoded.shape, (12, 16, 3))
+                self.assertEqual(decoded[0, 0].tolist(), [255] * 3)
+                self.assertEqual(decoded[2, 4].tolist(), [127] * 3)
+                self.assertEqual(decoded[5, 6].tolist(), [0] * 3)
+
+    def test_multimodal_target_image_ui_persistence_and_stream_wiring(self) -> None:
+        """Issue #103: Target Image (optional) / Target Image/s (optional) UI, persistence, and reference_images wiring."""
+        import urllib.error
+
+        from jev_finder import finder
+
+        with tempfile.TemporaryDirectory(prefix="jev_mm_ui_") as td:
+            data_dir = Path(td)
+
+            def _post_json(base_url: str, path: str, body: dict[str, object]) -> dict[str, object]:
+                req = urllib.request.Request(
+                    base_url + path.lstrip("/"),
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    return json.loads(resp.read().decode("utf-8"))
+
+            def _png_data_url(w: int, h: int, color: tuple[int, int, int]) -> str:
+                buf = io.BytesIO()
+                Image.new("RGB", (w, h), color).save(buf, format="PNG")
+                return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+            ref1_du = _png_data_url(48, 36, (40, 210, 90))
+            ref2_du = _png_data_url(60, 44, (220, 60, 140))
+
+            srv1 = WebPreviewServer(data_dir=data_dir, port=0)
+            url1 = srv1.start(open_browser=False)
+            try:
+                # 1. Verify HTML/JS mode-aware copy, state hooks, and valid JS syntax via node --check
+                with urllib.request.urlopen(url1, timeout=3) as resp:
+                    self.assertEqual(resp.status, 200)
+                    html = resp.read().decode("utf-8")
+
+                for token in (
+                    "Target Logo",
+                    "Target Image (optional)",
+                    "Target Image/s (optional)",
+                    "Describe a target in plain English, select a Target Image, or combine both.",
+                    "Enter comma-separated targets in plain English, select Target Image/s, or combine both.",
+                    "+ Add Target Logo",
+                    "+ Add Target Image",
+                    "Optional reference image to guide Jev alongside your text (or search by image alone).",
+                    "Optional reference image(s) to guide Jev alongside your text (or search by images alone).",
+                    "clearTargetRefs",
+                    "selectedFindRefId",
+                    "selectedFindAllRefIds",
+                    "/api/library/find-ref/select",
+                    "/api/library/find-all-refs/set",
+                ):
+                    self.assertIn(token, html, f"Missing Issue #103 UI token: {token}")
+
+                script_match = re.search(r"<script>\s*(.*?)\s*</script>", html, re.DOTALL)
+                self.assertIsNotNone(script_match)
+                assert script_match is not None
+                js_code = script_match.group(1)
+                self.assertNotIn("{{", js_code)
+                self.assertNotIn("}}", js_code)
+                node_exe = shutil.which("node")
+                if node_exe:
+                    js_path = data_dir / "check_issue103.js"
+                    js_path.write_text(js_code, encoding="utf-8")
+                    proc = subprocess.run(
+                        [node_exe, "--check", str(js_path)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, 0, f"node --check failed:\n{proc.stderr}")
+
+                # 2. Add target images in find & find_all modes without clobbering Logo Match selection
+                added1 = _post_json(url1, "/api/library/logos", {"name": "octopus_ref.png", "data_url": ref1_du, "mode": "find"})
+                ref1_id = str(added1["item"]["id"])
+                self.assertEqual(added1["library"]["selected_logo_id"], "default:typesafe_logo")
+                self.assertEqual(added1["library"]["selected_find_ref_id"], ref1_id)
+
+                # Toggle off by selecting the same ID again, then toggle back on
+                toggled_off = _post_json(url1, "/api/library/find-ref/select", {"id": ref1_id})
+                self.assertEqual(toggled_off["library"]["selected_find_ref_id"], "")
+                toggled_on = _post_json(url1, "/api/library/find-ref/select", {"id": ref1_id})
+                self.assertEqual(toggled_on["library"]["selected_find_ref_id"], ref1_id)
+
+                # Add second target image in find_all mode and multi-select both custom images + default
+                added2 = _post_json(url1, "/api/library/logos", {"name": "star_ref.png", "data_url": ref2_du, "mode": "find_all"})
+                ref2_id = str(added2["item"]["id"])
+                self.assertEqual(added2["library"]["selected_find_all_ref_ids"], [ref2_id])
+                self.assertEqual(added2["library"]["selected_find_ref_id"], ref1_id)
+
+                multi_set = _post_json(
+                    url1,
+                    "/api/library/find-all-refs/set",
+                    {"ids": [ref1_id, ref2_id, "default:typesafe_logo", ref1_id]},
+                )
+                self.assertEqual(
+                    multi_set["library"]["selected_find_all_ref_ids"],
+                    [ref1_id, ref2_id, "default:typesafe_logo"],
+                )
+            finally:
+                srv1.stop()
+
+            # 3. Simulated restart: selections must persist intact, and deletion must prune all modes!
+            srv2 = WebPreviewServer(data_dir=data_dir, port=0)
+            url2 = srv2.start(open_browser=False)
+            try:
+                with urllib.request.urlopen(url2 + "api/library", timeout=3) as r:
+                    snap2 = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(snap2["selected_logo_id"], "default:typesafe_logo")
+                self.assertEqual(snap2["selected_find_ref_id"], ref1_id)
+                self.assertEqual(
+                    snap2["selected_find_all_ref_ids"],
+                    [ref1_id, ref2_id, "default:typesafe_logo"],
+                )
+
+                # 4. POST /api/search/stream in find (image-only query="") and find_all (image+text) passes decoded reference_images
+                calls: list[dict[str, object]] = []
+
+                def _fake_find_anything_mm(
+                    board_bgr,
+                    query,
+                    api_key,
+                    *,
+                    find_all=False,
+                    max_matches=48,
+                    on_event=None,
+                    reference_images=None,
+                ):
+                    calls.append(
+                        {
+                            "query": query,
+                            "find_all": find_all,
+                            "ref_shapes": [img.shape for img in (reference_images or [])],
+                        }
+                    )
+                    if on_event is not None:
+                        on_event({"type": "init", "mode": "find_all" if find_all else "find", "query": query, "size_wh": [1671, 941]})
+                    return {
+                        "status": "found",
+                        "decision": "causal_verified",
+                        "box_xywh": [120, 90, 42, 38],
+                        "matches": [
+                            {"box_xywh": [120, 90, 42, 38], "score": 0.93, "hidden": 0.04, "causal_drop": 0.89},
+                        ],
+                        "metrics": {"requests": 2, "input_tokens": 3100},
+                        "search_ms": 240.0,
+                    }
+
+                with mock.patch.object(finder, "find_anything", new=_fake_find_anything_mm):
+                    # 4a. Find One with EMPTY query="" and 1 target image (image-only search!)
+                    req_find_img_only = urllib.request.Request(
+                        url2 + "api/search/stream",
+                        data=json.dumps(
+                            {
+                                "demo": False,
+                                "mode": "find",
+                                "query": "",
+                                "ref_ids": [ref1_id],
+                                "board_id": "default:typesafe",
+                                "api_key": "placeholder-mm-key-1",
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_find_img_only, timeout=5) as resp:
+                        raw_one = resp.read().decode("utf-8")
+                    evs_one = [json.loads(ln[6:]) for ln in raw_one.splitlines() if ln.startswith("data: ")]
+                    done_one = [e for e in evs_one if e["type"] == "complete"][-1]
+                    self.assertEqual(done_one["status"], "found")
+                    self.assertEqual(done_one["ref_count"], 1)
+                    self.assertEqual(done_one["match_count"], 1)
+                    self.assertTrue(done_one.get("saved_run_id"))
+
+                    # Check ref_count persisted on saved run meta
+                    with urllib.request.urlopen(url2 + f"api/runs/{done_one['saved_run_id']}", timeout=3) as r_run:
+                        run_rec = json.loads(r_run.read().decode("utf-8"))
+                    self.assertEqual(run_rec["meta"]["ref_count"], 1)
+
+                    # 4b. Find All with query + 2 target images
+                    req_all_mm = urllib.request.Request(
+                        url2 + "api/search/stream",
+                        data=json.dumps(
+                            {
+                                "demo": False,
+                                "mode": "find_all",
+                                "query": "green toys",
+                                "ref_ids": [ref1_id, ref2_id],
+                                "board_id": "default:typesafe",
+                                "api_key": "placeholder-mm-key-2",
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_all_mm, timeout=5) as resp:
+                        raw_all = resp.read().decode("utf-8")
+                    evs_all = [json.loads(ln[6:]) for ln in raw_all.splitlines() if ln.startswith("data: ")]
+                    done_all = [e for e in evs_all if e["type"] == "complete"][-1]
+                    self.assertEqual(done_all["status"], "found")
+                    self.assertEqual(done_all["ref_count"], 2)
+
+                    # 4c. Empty query AND empty ref_ids emits an SSE error cleanly
+                    req_empty = urllib.request.Request(
+                        url2 + "api/search/stream",
+                        data=json.dumps(
+                            {
+                                "demo": False,
+                                "mode": "find",
+                                "query": "",
+                                "ref_ids": [],
+                                "board_id": "default:typesafe",
+                                "api_key": "placeholder-mm-key-3",
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_empty, timeout=5) as resp:
+                        raw_empty = resp.read().decode("utf-8")
+                    evs_empty = [json.loads(ln[6:]) for ln in raw_empty.splitlines() if ln.startswith("data: ")]
+                    self.assertEqual(evs_empty[-1]["type"], "error")
+
+                    # 4d. Nonexistent ref_id fails fast with HTTP 400
+                    req_missing_ref = urllib.request.Request(
+                        url2 + "api/search/start",
+                        data=json.dumps(
+                            {
+                                "demo": False,
+                                "mode": "find",
+                                "query": "",
+                                "ref_ids": ["l_doesnotexist"],
+                                "board_id": "default:typesafe",
+                                "api_key": "placeholder-mm-key-4",
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as http_err:
+                        urllib.request.urlopen(req_missing_ref, timeout=5)
+                    self.assertEqual(http_err.exception.code, 400)
+
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0]["query"], "")
+                self.assertFalse(calls[0]["find_all"])
+                self.assertEqual(calls[0]["ref_shapes"], [(36, 48, 3)])
+                self.assertEqual(calls[1]["query"], "green toys")
+                self.assertTrue(calls[1]["find_all"])
+                self.assertEqual(calls[1]["ref_shapes"], [(36, 48, 3), (44, 60, 3)])
+
+                # 5. Backwards compatibility when finder.find_anything does NOT declare reference_images
+                legacy_calls: list[str] = []
+
+                def _fake_find_anything_legacy(board_bgr, query, api_key, *, find_all=False, max_matches=48, on_event=None):
+                    legacy_calls.append(query)
+                    return {
+                        "status": "found",
+                        "decision": "causal_verified",
+                        "box_xywh": [10, 10, 20, 20],
+                        "matches": [{"box_xywh": [10, 10, 20, 20], "score": 0.9, "hidden": 0.05, "causal_drop": 0.85}],
+                        "metrics": {"requests": 1, "input_tokens": 900},
+                        "search_ms": 110.0,
+                    }
+
+                with mock.patch.object(finder, "find_anything", new=_fake_find_anything_legacy):
+                    req_legacy = urllib.request.Request(
+                        url2 + "api/search/stream",
+                        data=json.dumps(
+                            {
+                                "demo": False,
+                                "mode": "find",
+                                "query": "",
+                                "ref_ids": [ref1_id],
+                                "board_id": "default:typesafe",
+                                "api_key": "placeholder-mm-key-legacy",
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req_legacy, timeout=5) as resp:
+                        raw_leg = resp.read().decode("utf-8")
+                    evs_leg = [json.loads(ln[6:]) for ln in raw_leg.splitlines() if ln.startswith("data: ")]
+                    self.assertEqual(evs_leg[-1]["type"], "complete")
+                    self.assertEqual(legacy_calls, [""])
+
+                # 6. Deleting ref1_id prunes it from BOTH selected_find_ref_id and selected_find_all_ref_ids
+                after_del = _post_json(url2, "/api/library/logos/delete", {"id": ref1_id})
+                self.assertEqual(after_del["library"]["selected_find_ref_id"], "")
+                self.assertEqual(
+                    after_del["library"]["selected_find_all_ref_ids"],
+                    [ref2_id, "default:typesafe_logo"],
+                )
             finally:
                 srv2.stop()
 

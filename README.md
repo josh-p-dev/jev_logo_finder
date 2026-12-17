@@ -72,7 +72,7 @@ Send the reference logo once in Jev's shared `state` and evaluate every candidat
 
 - **Comma-separated queries with counts:** Run `"octopus, people wearing red and white stripes, bright yellow school bus"` on the [2560×1595 toy spread](assets/toys_spread.jpg) → **1 octopus, 8 striped people (including Waldo), and 0 school buses** (zero false alarms).
 - **Scales to 4K crowds:** Same code, no tweaks on an 8-megapixel Where's Waldo page (`4/4`, including a half-hidden 36×49 Odlaw). *(Specific descriptions keep false alarms at zero; vague one-word queries like `"robots"` pull in lookalikes.)*
-- **Interactive viewer (`launch.py`):** Drop in any image (saved in your local library across launches with one-click `×` removal), save your `TYPESAFE_API_KEY` locally, scroll to zoom locked to your cursor, click-and-drag to pan, auto-record every run for instant replay, press `[G]` for the match grid, `[I]` for tight crops vs context, and step with `[←]` / `[→]` (`RiveR - Solo` + independent tactile UI SFX).
+- **Interactive viewer (`launch.py`):** Drop in any image or target reference (persisted locally across launches and mode swaps with top-right `×` removal), combine optional **Target Image** (*Find One*) or **Target Image/s** (*Find All*) with plain-English text (or search by image alone), save your `TYPESAFE_API_KEY` locally, scroll to zoom locked to your cursor, click-and-drag to pan, auto-record every run for instant replay, press `[G]` for the match grid, `[I]` for tight crops vs context, and step with `[←]` / `[→]` (`RiveR - Solo` + independent tactile UI SFX).
 
 ## Math, Benchmarks & Source
 
@@ -90,7 +90,7 @@ Send the reference logo once in Jev's shared `state` and evaluate every candidat
 ### Live `jev-1.16.0` Spot Verification (`$0.021 / 1M` promo through 2026-12-31 UTC · `$0.042 / 1M` std)
 
 - **Auto logo lock (`--mode auto`):** `148.9 ms`, `1 req`, `955 tok` (`$0.000020`), exact `[1176, 599, 21, 30]`, presence **`0.89`** (up from `0.81` on `jev-1.14.0`).
-- **Plain-English search (`--find`):** Toys green cartoon octopus **`0.96`** (`[232, 904, 94, 133]`), cat **`0.85 → 0.05`**, absent school bus **`0` false alarms**.
+- **Plain-English & multimodal search (`--find` / `--ref`):** Toys green cartoon octopus **`0.96`** (`[232, 904, 94, 133]`), multimodal image+text octopus **`0.96 → 0.05`** (`0.945 exact_match`), image-only octopus **`0.95`** (`[237, 904, 89, 134]`), cat **`0.85 → 0.05`**, absent controls **`0` false alarms**.
 
 ### Archived `jev-1.14.0` Full Benchmark Receipts (`$0.042 / 1M` input tokens · `$0` output)
 
@@ -154,7 +154,7 @@ python scripts/bench_rust.py
 ### Full Repo Map
 
 #### Core Solver & Native Rust
-- **[`finder.py`](finder.py)** · **[`jev_finder/finder.py`](jev_finder/finder.py)** — Main CLI & search router (`--mode`, `--where`, `--find`, `--all`, `--any-angle`, `--offline`, `--replay`).
+- **[`finder.py`](finder.py)** · **[`jev_finder/finder.py`](jev_finder/finder.py)** — Main CLI & search router (`--mode`, `--where`, `--find`, `--ref`, `--all`, `--any-angle`, `--offline`, `--replay`).
 - **[`jev_finder/jev.py`](jev_finder/jev.py)** — Pooled multipart `jev-1.16.0` client, image bounds & `<= 32 MiB` validator, `zstd`/`gzip` compression, telemetry.
 - **[`jev_finder/fast_cv.py`](jev_finder/fast_cv.py)** · **[`jev_finder/imaging.py`](jev_finder/imaging.py)** — Fast CV shortlisting, Strategy A-72 rotation matching, EXIF & alpha matte loader.
 - **[`jev_finder/ranking.py`](jev_finder/ranking.py)** · **[`jev_finder/pyramid.py`](jev_finder/pyramid.py)** · **[`jev_finder/windows.py`](jev_finder/windows.py)** — 1-call ranking + `--where` context crops, 4K/8K tile search + Masked IOR + 4-primitive close-up audit.
