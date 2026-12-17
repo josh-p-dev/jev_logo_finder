@@ -16,7 +16,7 @@ import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from jev_finder import finder
+from jev_finder import finder, jev_fast
 
 SOURCES = (
     "finder.py",
@@ -24,9 +24,11 @@ SOURCES = (
     "jev_finder/fast_cv.py",
     "jev_finder/imaging.py",
     "jev_finder/jev.py",
+    "jev_finder/jev_fast.py",
     "jev_finder/pyramid.py",
-    "jev_finder/windows.py",
     "jev_finder/ranking.py",
+    "rust/jev_fast/src/cv.rs",
+    "rust/jev_fast/src/lib.rs",
     "scripts/blind_predict.py",
 )
 # Frozen in the blind-exam-v1 control on the 28 development cases.
@@ -115,6 +117,40 @@ def rank(board, ref, key):
     return {"status": status, "prediction": box, "trace": trace}
 
 
+def _native_backend_meta():
+    info_fn = getattr(jev_fast, "info", None)
+    if callable(info_fn):
+        info = info_fn()
+        backend = str(info.get("backend") or jev_fast.backend_name())
+        raw_path = info.get("library_path")
+        lib_path = Path(raw_path) if raw_path else jev_fast.library_path()
+        nms_f64 = info.get("nms_f64")
+    else:
+        backend = jev_fast.backend_name()
+        lib_path = jev_fast.library_path()
+        nms_f64 = None
+    if lib_path is None and backend == "rust":
+        raw_fallback = getattr(jev_fast, "_LIB_PATH", None)
+        lib_path = Path(raw_fallback) if raw_fallback else None
+    lib_sha256 = (
+        sha256(lib_path.read_bytes()).hexdigest()
+        if lib_path is not None and lib_path.is_file()
+        else None
+    )
+    if nms_f64 is None:
+        if backend == "rust":
+            loader = getattr(jev_fast, "_ensure_loaded", None)
+            lib = loader() if callable(loader) else None
+            nms_f64 = bool(lib is not None and hasattr(lib, "jev_nms_xywh_f64"))
+        else:
+            nms_f64 = False
+    return {
+        "backend": backend,
+        "native_lib_sha256": lib_sha256,
+        "nms_f64": bool(nms_f64),
+    }
+
+
 def run(inputs, output, method, *, live=False, key_file=None):
     if (method, live) not in (("wide", False), ("jev-rank", True)):
         raise ValueError("Only jev-rank requires and accepts --live")
@@ -124,6 +160,7 @@ def run(inputs, output, method, *, live=False, key_file=None):
         "threshold": None if live else WIDE_THRESHOLD,
         "manifest": manifest,
         "solver": source_hashes(),
+        **_native_backend_meta(),
         "python": platform.python_version(),
         "opencv": cv.__version__,
         "numpy": np.__version__,

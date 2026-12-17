@@ -7,8 +7,9 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
+from jev_finder.fast_cv import ink_layers
 from jev_finder.finder import foreground, grid_of, make_tiles, read_image
-from jev_finder.windows import ink_layers
+from jev_finder.windows import ink_layers as legacy_ink_layers
 
 WHITE, MINT, MUTED = (248, 248, 248), (184, 255, 105), (186, 171, 166)
 
@@ -70,7 +71,10 @@ def render(board, reference, result):
     label(976, 148, "PARALLEL REQUESTS", 15, MUTED)
     label(1552, 148, result["model"], 15, MUTED, True)
     ink, _ = foreground(board)
-    tiles = make_tiles([ink, *ink_layers(board)], result["candidates"])
+    layers = [ink, *ink_layers(board)]
+    if any(c.get("layer", 0) >= len(layers) for c in result["candidates"]):
+        layers = [ink, *legacy_ink_layers(board)]
+    tiles = make_tiles(layers, result["candidates"])
     tiles.extend(np.zeros_like(tiles[0]) for _ in range(4 - len(tiles)))
     for i, call in enumerate(result["calls"]):
         x, y = 976 + 304 * (i % 2), 170 + 336 * (i // 2)

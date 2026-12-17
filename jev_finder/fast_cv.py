@@ -28,7 +28,11 @@ _ARANGE256 = np.arange(256, dtype=np.int16)
 _BINS256 = np.arange(256, dtype=np.float64)
 _LARGE_PIXELS = 600_000
 _PARALLEL_FG_PIXELS = 200_000
-_PRESCREEN_GRID = 6
+_INTEGRAL_MAX_PIXELS = 45_000_000
+_PRESCREEN_GRID = 8
+_ECC_MAX_CORNER_SHIFT = 4.0
+_CROWDED_TIE_BAND = 2.0 / 36.0
+_STAGE2_CROWDED_BAND = 0.12
 
 # Shared worker pool for GIL-free OpenCV C++ ops (split/LUT/max/threshold,
 # integral || CCL overlap, multi-scale matchTemplate).
@@ -467,7 +471,11 @@ def _fit_blur_norm_rows(
     n = len(patches)
     if n == 0:
         return np.empty((0, side * side), dtype=np.float32)
-    buf = np.zeros((n, side, side), dtype=np.uint8)
+    # Extra zero separator row per tile + BORDER_CONSTANT isolates every candidate's
+    # 3x3 GaussianBlur completely (zero neighbor bleed and identical edge handling
+    # across slot positions and chunk boundaries).
+    stride = side + 1
+    buf = np.zeros((n, stride, side), dtype=np.uint8)
     inner = float(side - 2 * margin)
     resize = cv.resize
     inter_area = cv.INTER_AREA
@@ -486,16 +494,20 @@ def _fit_blur_norm_rows(
             dst=buf[i, y : y + nh, x : x + nw],
             interpolation=inter_area if scale < 1.0 else inter_linear,
         )
-    # Chunked 2D GaussianBlur keeps height < SHRT_MAX (32767) while exploiting
-    # margin=1 zero borders between stacked tiles.
-    blurred = np.empty_like(buf)
-    chunk = max(1, 30000 // side)
+    blurred = np.empty((n, side, side), dtype=np.uint8)
+    chunk = max(1, 30000 // stride)
     for s0 in range(0, n, chunk):
         s1 = min(n, s0 + chunk)
         k = s1 - s0
-        blurred[s0:s1] = cv.GaussianBlur(
-            buf[s0:s1].reshape(k * side, side), (3, 3), 0
-        ).reshape(k, side, side)
+        blurred[s0:s1] = (
+            cv.GaussianBlur(
+                buf[s0:s1].reshape(k * stride, side),
+                (3, 3),
+                0,
+                borderType=cv.BORDER_CONSTANT,
+            )
+            .reshape(k, stride, side)[:, :side, :]
+        )
     rows = blurred.reshape(n, side * side).astype(np.float32)
     rows -= rows.mean(axis=1, keepdims=True)
     norms = np.sqrt(np.einsum("ij,ij->i", rows, rows))
@@ -514,7 +526,8 @@ def _fit_blur_norm_rows_subpixel(
     n = len(patches)
     if n == 0:
         return np.empty((0, side * side), dtype=np.float32)
-    buf = np.empty((n, side, side), dtype=np.uint8)
+    stride = side + 1
+    buf = np.zeros((n, stride, side), dtype=np.uint8)
     inner = float(side - 2 * margin)
     dst_c = (side - 1) * 0.5
     warp = cv.warpAffine
@@ -542,19 +555,25 @@ def _fit_blur_norm_rows_subpixel(
             p,
             mat,
             (side, side),
-            dst=buf[i],
+            dst=buf[i, :side],
             flags=inter_linear,
             borderMode=cv.BORDER_CONSTANT,
             borderValue=0,
         )
-    blurred = np.empty_like(buf)
-    chunk = max(1, 30000 // side)
+    blurred = np.empty((n, side, side), dtype=np.uint8)
+    chunk = max(1, 30000 // stride)
     for s0 in range(0, n, chunk):
         s1 = min(n, s0 + chunk)
         k = s1 - s0
-        blurred[s0:s1] = cv.GaussianBlur(
-            buf[s0:s1].reshape(k * side, side), (3, 3), 0
-        ).reshape(k, side, side)
+        blurred[s0:s1] = (
+            cv.GaussianBlur(
+                buf[s0:s1].reshape(k * stride, side),
+                (3, 3),
+                0,
+                borderType=cv.BORDER_CONSTANT,
+            )
+            .reshape(k, stride, side)[:, :side, :]
+        )
     rows = blurred.reshape(n, side * side).astype(np.float32)
     rows -= rows.mean(axis=1, keepdims=True)
     norms = np.sqrt(np.einsum("ij,ij->i", rows, rows))
@@ -798,79 +817,222 @@ def match_any_angle_polar_fft(
     return final_sc, final_ang
 
 
-def _score_integral_prescreen(
+def _integral_area_rows(
     integral_img: np.ndarray,
     boxes: np.ndarray,
-    templates: list[np.ndarray],
+    grid: int,
     *,
-    grid: int = _PRESCREEN_GRID,
+    edges: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Exact INTER_AREA-equivalent vectorized coarse NCC pre-screen via summed-area table."""
-    w1 = integral_img.shape[1]
+    """Compute exact continuous bilinear true-area normalized descriptors from a summed-area table."""
+    h1, w1 = integral_img.shape
     s_flat = integral_img.ravel()
-    n = len(boxes)
+    if edges is None:
+        edges = np.arange(grid + 1, dtype=np.float64)[None, :]
 
-    bx = boxes[:, 0].astype(np.float32)
-    by = boxes[:, 1].astype(np.float32)
-    bw = boxes[:, 2].astype(np.float32)
-    bh = boxes[:, 3].astype(np.float32)
-
-    inner = float(grid)
+    bx = boxes[:, 0].astype(np.float64)
+    by = boxes[:, 1].astype(np.float64)
+    bw = boxes[:, 2].astype(np.float64)
+    bh = boxes[:, 3].astype(np.float64)
     m = np.maximum(bw, bh)
-    nw = np.maximum(1, np.rint(bw * (inner / m)).astype(np.int32))
-    nh = np.maximum(1, np.rint(bh * (inner / m)).astype(np.int32))
+    nw = np.maximum(1, np.rint(bw * (grid / m)).astype(np.int32))
+    nh = np.maximum(1, np.rint(bh * (grid / m)).astype(np.int32))
     ox = (grid - nw) >> 1
     oy = (grid - nh) >> 1
 
-    edges = np.arange(grid + 1, dtype=np.float32)[None, :]
-    fx = (edges - ox[:, None]) / nw[:, None]
-    fy = (edges - oy[:, None]) / nh[:, None]
-    ix = (
-        bx[:, None] + np.clip(np.rint(fx * bw[:, None]), 0.0, bw[:, None])
-    ).astype(np.int32)
-    iy = (
-        by[:, None] + np.clip(np.rint(fy * bh[:, None]), 0.0, bh[:, None])
-    ).astype(np.int32)
+    fx = np.clip((edges - ox[:, None]) / nw[:, None], 0.0, 1.0)
+    fy = np.clip((edges - oy[:, None]) / nh[:, None], 0.0, 1.0)
+    ux = bx[:, None] + fx * bw[:, None]
+    uy = by[:, None] + fy * bh[:, None]
+    x0 = np.floor(ux).astype(np.int32)
+    y0 = np.floor(uy).astype(np.int32)
+    ax_e = (ux - x0)[:, None, :]
+    ay_e = (uy - y0)[:, :, None]
+    x1 = np.minimum(x0 + 1, w1 - 1)
+    y1 = np.minimum(y0 + 1, h1 - 1)
 
-    idx = iy[:, :, None] * w1 + ix[:, None, :]
-    vals = np.take(s_flat, idx)
-    sums = (
-        vals[:, 1:, 1:] - vals[:, :-1, 1:] - vals[:, 1:, :-1] + vals[:, :-1, :-1]
-    ).astype(np.float32)
+    y0w = y0[:, :, None] * w1
+    y1w = y1[:, :, None] * w1
+    x0e = x0[:, None, :]
+    x1e = x1[:, None, :]
 
-    inv_dx = 1.0 / np.maximum((ix[:, 1:] - ix[:, :-1]).astype(np.float32), 1.0)
-    inv_dy = 1.0 / np.maximum((iy[:, 1:] - iy[:, :-1]).astype(np.float32), 1.0)
-    sums *= inv_dy[:, :, None]
-    sums *= inv_dx[:, None, :]
+    t0 = s_flat[y0w + x0e].astype(np.float64, copy=True)
+    t0 += ax_e * (s_flat[y0w + x1e] - t0)
+    t1 = s_flat[y1w + x0e].astype(np.float64, copy=True)
+    t1 += ax_e * (s_flat[y1w + x1e] - t1)
+    t0 += ay_e * (t1 - t0)
 
-    rows = sums.reshape(n, grid * grid)
+    dy_f = t0[:, 1:, :] - t0[:, :-1, :]
+    sums = dy_f[:, :, 1:] - dy_f[:, :, :-1]
+    area = (uy[:, 1:] - uy[:, :-1])[:, :, None] * (ux[:, 1:] - ux[:, :-1])[:, None, :]
+    valid = area > 1e-9
+    means = np.where(valid, sums / np.where(valid, area, 1.0), 0.0).astype(np.float32)
+
+    rows = means.reshape(len(boxes), grid * grid)
     rows -= rows.mean(axis=1, keepdims=True)
     norms = np.sqrt(np.einsum("ij,ij->i", rows, rows))
     rows /= np.maximum(norms, 1.0)[:, None]
+    return rows
 
+
+def _normalized_area_templates(
+    templates: list[np.ndarray], grid: int
+) -> np.ndarray:
     tpl_mat = np.empty((len(templates), grid * grid), dtype=np.float32)
     for k, tp in enumerate(templates):
         tpl_mat[k] = fit(tp, grid, 0).ravel()
     tpl_mat -= tpl_mat.mean(axis=1, keepdims=True)
     tpl_norms = np.sqrt(np.einsum("ij,ij->i", tpl_mat, tpl_mat))
     tpl_mat /= np.maximum(tpl_norms, 1.0)[:, None]
-    return (rows @ tpl_mat.T).max(axis=1)
+    return np.ascontiguousarray(tpl_mat.T)
+
+
+def _normalized_area_templates_integral(
+    templates: list[np.ndarray], grid: int, edges: np.ndarray
+) -> np.ndarray:
+    """Build exact continuous-area template vectors using the same integral operator as candidates."""
+    tpl_mat = np.empty((len(templates), grid * grid), dtype=np.float32)
+    for k, tp in enumerate(templates):
+        th, tw = tp.shape[:2]
+        sdepth = cv.CV_32S if (tp.size * 255) < 2_000_000_000 else cv.CV_64F
+        t_int = cv.integral(tp, sdepth=sdepth)
+        tpl_mat[k] = _integral_area_rows(
+            t_int, np.array([[0, 0, tw, th]], dtype=np.int32), grid, edges=edges
+        )[0]
+    return np.ascontiguousarray(tpl_mat.T)
+
+
+def _score_area_prescreen_integral(
+    integral_img: np.ndarray,
+    boxes: np.ndarray,
+    templates: list[np.ndarray],
+    *,
+    grid: int = _PRESCREEN_GRID,
+    chunk_size: int = 4096,
+) -> np.ndarray:
+    """Exact continuous bilinear true-area coarse NCC prescreen over a full-res integral image.
+
+    Because the indefinite integral of a piecewise-constant pixel grid is piecewise-bilinear,
+    evaluating ``integral_img`` bilinearly at exact fractional cell boundaries produces the
+    exact continuous area average (100% phase-invariant across 1-px shifts) in vectorized
+    NumPy chunks, symmetrically applied to both candidates and templates.
+    """
+    n = len(boxes)
+    if n == 0 or not templates:
+        return np.empty(0, dtype=np.float32)
+
+    edges = np.arange(grid + 1, dtype=np.float64)[None, :]
+    tpl_t = _normalized_area_templates_integral(templates, grid, edges)
+    out = np.empty(n, dtype=np.float32)
+
+    def _run_chunk(bounds: tuple[int, int]) -> None:
+        a, b = bounds
+        rows = _integral_area_rows(integral_img, boxes[a:b], grid, edges=edges)
+        out[a:b] = (rows @ tpl_t).max(axis=1)
+
+    chunks = [(i, min(n, i + chunk_size)) for i in range(0, n, chunk_size)]
+    if len(chunks) > 1:
+        list(_get_pool().map(_run_chunk, chunks))
+    else:
+        _run_chunk(chunks[0])
+    return out
+
+
+def _score_area_prescreen(
+    ink: np.ndarray,
+    boxes: np.ndarray,
+    templates: list[np.ndarray],
+    *,
+    grid: int = _PRESCREEN_GRID,
+) -> np.ndarray:
+    """Phase-invariant symmetric true-area coarse NCC prescreen on full-res boxes."""
+    n = len(boxes)
+    if n == 0 or not templates:
+        return np.empty(0, dtype=np.float32)
+
+    if ink.size <= _INTEGRAL_MAX_PIXELS:
+        sdepth = cv.CV_32S if (ink.size * 255) < 2_000_000_000 else cv.CV_64F
+        integral_img = cv.integral(ink, sdepth=sdepth)
+        return _score_area_prescreen_integral(
+            integral_img, boxes, templates, grid=grid
+        )
+
+    buf = np.zeros((n, grid, grid), dtype=np.uint8)
+    bw = boxes[:, 2]
+    bh = boxes[:, 3]
+    m = np.maximum(bw, bh).astype(np.float64)
+    scale = grid / m
+    nws = np.maximum(1, np.rint(bw * scale).astype(np.int32)).tolist()
+    nhs = np.maximum(1, np.rint(bh * scale).astype(np.int32)).tolist()
+    oxs = ((grid - np.array(nws, dtype=np.int32)) >> 1).tolist()
+    oys = ((grid - np.array(nhs, dtype=np.int32)) >> 1).tolist()
+    xs = boxes[:, 0].tolist()
+    ys = boxes[:, 1].tolist()
+    ws = bw.tolist()
+    hs = bh.tolist()
+
+    def _fill_chunk(bounds: tuple[int, int]) -> None:
+        a, b = bounds
+        resize = cv.resize
+        inter_area = cv.INTER_AREA
+        inter_linear = cv.INTER_LINEAR
+        for i in range(a, b):
+            x, y, w, h = xs[i], ys[i], ws[i], hs[i]
+            nw, nh = nws[i], nhs[i]
+            ox, oy = oxs[i], oys[i]
+            buf[i, oy : oy + nh, ox : ox + nw] = resize(
+                ink[y : y + h, x : x + w],
+                (nw, nh),
+                interpolation=inter_area if (w > grid or h > grid) else inter_linear,
+            )
+
+    if n >= 1024:
+        chunks = [(n * k // 4, n * (k + 1) // 4) for k in range(4)]
+        list(_get_pool().map(_fill_chunk, chunks))
+    else:
+        _fill_chunk((0, n))
+
+    rows = buf.reshape(n, grid * grid).astype(np.float32)
+    rows -= rows.mean(axis=1, keepdims=True)
+    norms = np.sqrt(np.einsum("ij,ij->i", rows, rows))
+    rows /= np.maximum(norms, 1.0)[:, None]
+
+    tpl_t = _normalized_area_templates(templates, grid)
+    return (rows @ tpl_t).max(axis=1)
 
 
 def _aligned_correlations(
-    ref: np.ndarray, patches: list[np.ndarray], scores: np.ndarray
+    ref: np.ndarray,
+    patches: list[np.ndarray],
+    scores: np.ndarray,
+    *,
+    templates: list[np.ndarray] | None = None,
+    best_k: np.ndarray | None = None,
+    max_candidates: int | None = None,
 ) -> np.ndarray:
-    """Resolve close upright matches by allowing small registration errors."""
+    """Resolve close matches by allowing small bounded registration errors."""
+    n = len(patches)
+    if n == 0:
+        return scores.copy()
+    if max_candidates is not None and n > max_candidates:
+        indices = [int(i) for i in np.argpartition(-scores, max_candidates - 1)[:max_candidates]]
+    else:
+        indices = list(range(n))
+
     side = 24
-    target = fit(ref, side, 1)
+    if templates is not None and best_k is not None:
+        targets = [fit(tp, side, 1) for tp in templates]
+    else:
+        targets = [fit(ref, side, 1)]
     corners = np.float32([[0, 0], [0, side - 1], [side - 1, 0], [side - 1, side - 1]])
     criteria = (cv.TERM_CRITERIA_COUNT | cv.TERM_CRITERIA_EPS, 10, 1e-4)
     result = scores.copy()
 
     def align(i: int) -> None:
+        tgt = targets[int(best_k[i])] if (best_k is not None and len(targets) > 1) else targets[0]
         try:
             score, warp = cv.findTransformECC(
-                target,
+                tgt,
                 fit(patches[i], side, 1),
                 np.eye(2, 3, dtype=np.float32),
                 cv.MOTION_AFFINE,
@@ -882,49 +1044,87 @@ def _aligned_correlations(
             if exc.code != cv.Error.StsNoConv:
                 raise
             return
-        # Limit each corner's motion to one coarse cell per axis. The source
+        # Limit each corner's motion independently of the prescreen grid. The source
         # box and the pixels Jev sees always stay in the original coordinates.
         shifted = cv.transform(corners[None], warp)[0]
         if (
-            np.max(np.abs(shifted - corners)) <= side / _PRESCREEN_GRID
+            np.max(np.abs(shifted - corners)) <= _ECC_MAX_CORNER_SHIFT
             and np.isfinite(score)
             and score > scores[i]
         ):
             result[i] = min(score, 1.0)
 
     # Each ECC fit operates on its own warp and writes a distinct score.
-    if len(patches) >= 32:
-        list(_get_pool().map(align, range(len(patches))))
+    if len(indices) >= 32:
+        list(_get_pool().map(align, indices))
     else:
-        for i in range(len(patches)):
+        for i in indices:
             align(i)
     return result
 
 
-def _snap_box_from_ink(
-    ink: np.ndarray, thresh: int, box: tuple[int, int, int, int]
-) -> tuple[int, int, int, int]:
-    """Snap a 2x-quantized candidate box back to exact 1-pixel full-resolution contour bounds."""
-    h_img, w_img = ink.shape[:2]
-    x, y, w, h = box
-    x0 = max(0, x - 2)
-    y0 = max(0, y - 2)
-    x1 = min(w_img, x + w + 3)
-    y1 = min(h_img, y + h + 3)
-    local_mask = (ink[y0:y1, x0:x1] > thresh).astype(np.uint8)
-    cnts, _ = cv.findContours(local_mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
-    if not cnts:
-        return box
-    best_b = None
-    best_ov = -1.0
-    for c in cnts:
-        cx, cy, cw, ch = cv.boundingRect(c)
-        gb = (x0 + cx, y0 + cy, cw, ch)
-        ov = _iou(gb, box)
-        if ov > best_ov:
-            best_ov = ov
-            best_b = gb
-    return best_b if (best_b is not None and best_ov > 0.3) else box
+def _aligned_correlations_angles(
+    ref: np.ndarray,
+    patches: list[np.ndarray],
+    scores: np.ndarray,
+    angles: np.ndarray,
+    *,
+    max_candidates: int | None = None,
+) -> np.ndarray:
+    """Resolve close arbitrary-angle matches by aligning each candidate to its estimated angle."""
+    n = len(patches)
+    if n == 0:
+        return scores.copy()
+    if max_candidates is not None and n > max_candidates:
+        indices = [int(i) for i in np.argpartition(-scores, max_candidates - 1)[:max_candidates]]
+    else:
+        indices = list(range(n))
+
+    side = 24
+    ref_s = _prep_ref_for_rotation(ref, max_side=48)
+    corners = np.float32([[0, 0], [0, side - 1], [side - 1, 0], [side - 1, side - 1]])
+    criteria = (cv.TERM_CRITERIA_COUNT | cv.TERM_CRITERIA_EPS, 10, 1e-4)
+    result = scores.copy()
+    rot_cache: dict[int, np.ndarray] = {}
+    targets: dict[int, np.ndarray] = {}
+    for i in indices:
+        # Quantize template cache to 0.5 deg to share rotated targets across near-ties.
+        key = round(float(angles[i]) * 2.0) % 720
+        tgt = rot_cache.get(key)
+        if tgt is None:
+            tgt = fit(rotate_tight(ref_s, key * 0.5), side, 1)
+            rot_cache[key] = tgt
+        targets[i] = tgt
+
+    def align(i: int) -> None:
+        try:
+            score, warp = cv.findTransformECC(
+                targets[i],
+                fit(patches[i], side, 1),
+                np.eye(2, 3, dtype=np.float32),
+                cv.MOTION_AFFINE,
+                criteria,
+                None,
+                3,
+            )
+        except cv.error as exc:
+            if exc.code != cv.Error.StsNoConv:
+                raise
+            return
+        shifted = cv.transform(corners[None], warp)[0]
+        if (
+            np.max(np.abs(shifted - corners)) <= _ECC_MAX_CORNER_SHIFT
+            and np.isfinite(score)
+            and score > scores[i]
+        ):
+            result[i] = min(score, 1.0)
+
+    if len(indices) >= 32:
+        list(_get_pool().map(align, indices))
+    else:
+        for i in indices:
+            align(i)
+    return result
 
 
 def _component_stats(mask: np.ndarray) -> np.ndarray:
@@ -938,6 +1138,8 @@ def _component_stats(mask: np.ndarray) -> np.ndarray:
 
 def _may_have_frames(shape: tuple[int, int], stats: np.ndarray) -> bool:
     """Conservatively detect possible foreground islands inside enclosing frames."""
+    if len(stats) == 0:
+        return False
     x, y, w, h = stats[:, :4].T
     large = (w >= 5) & (h >= 5)
     if not large.any():
@@ -945,25 +1147,62 @@ def _may_have_frames(shape: tuple[int, int], stats: np.ndarray) -> bool:
     # An enclosed component needs both a frame pixel and a separating
     # background pixel on each side. Its box center must therefore lie in
     # the frame box inset by two pixels. Include even single-pixel islands.
+    cx = x + (w >> 1)
+    cy = y + (h >> 1)
+    left, top = x[large] + 2, y[large] + 2
+    right, bottom = (x + w)[large] - 2, (y + h)[large] - 2
+    if shape[0] * shape[1] >= 4_000_000:
+        sh = (shape[0] >> 2) + 1
+        sw = (shape[1] >> 2) + 1
+        coarse = np.zeros(sh * sw, np.uint8)
+        flat = (cy >> 2) * sw + (cx >> 2)
+        uniq, cnts = np.unique(flat, return_counts=True)
+        coarse[uniq] = np.minimum(cnts, 255).astype(np.uint8)
+        counts = cv.integral(coarse.reshape(sh, sw))
+        cl = left >> 2
+        ct = top >> 2
+        cr = ((right - 1) >> 2) + 1
+        cb = ((bottom - 1) >> 2) + 1
+        inside = counts[cb, cr] - counts[ct, cr] - counts[cb, cl] + counts[ct, cl]
+        flagged = np.flatnonzero(inside > 1)
+        if flagged.size == 0:
+            return False
+        if flagged.size > 256:
+            return True
+        for k in flagged:
+            hit = np.count_nonzero(
+                (cx >= left[k]) & (cx < right[k]) & (cy >= top[k]) & (cy < bottom[k])
+            )
+            if hit > 1:
+                return True
+        return False
     centers = np.zeros(shape, np.uint8)
-    centers[y + h // 2, x + w // 2] = 1
+    centers[cy, cx] = 1
     counts = cv.integral(centers)
     if counts[-1, -1] != len(stats):  # coincident centers
         return True
-    left, top = x[large] + 2, y[large] + 2
-    right, bottom = (x + w)[large] - 2, (y + h)[large] - 2
     inside = counts[bottom, right] - counts[top, right] - counts[bottom, left] + counts[top, left]
     return bool((inside > 1).any())
+
+
+def _glyph_sizes_from_stats(
+    mask: np.ndarray, stats: np.ndarray, *, min_side: int = 3, scale: int = 1
+) -> list[int] | None:
+    """Fast frame-free glyph size extraction from already-computed CCL stats."""
+    if not _may_have_frames(mask.shape, stats):
+        w, h = stats[:, 2:4].T
+        keep = (w >= min_side) & (h >= min_side)
+        return (np.maximum(w[keep], h[keep]) * scale).tolist()
+    return None
 
 
 def _glyph_sizes(mask: np.ndarray, *, min_side: int = 3, scale: int = 1) -> list[int]:
     """Measure foreground components, skipping holes and enclosing frames."""
     if mask.size >= _LARGE_PIXELS:
         stats = _component_stats(mask)
-        if not _may_have_frames(mask.shape, stats):
-            w, h = stats[:, 2:4].T
-            keep = (w >= min_side) & (h >= min_side)
-            return (np.maximum(w[keep], h[keep]) * scale).tolist()
+        fast_sizes = _glyph_sizes_from_stats(mask, stats, min_side=min_side, scale=scale)
+        if fast_sizes is not None:
+            return fast_sizes
 
     contours, tree = cv.findContours(mask, cv.RETR_TREE, cv.CHAIN_APPROX_SIMPLE)
     if tree is None:
@@ -999,7 +1238,34 @@ def _resolve_rotation_mode(
     raise ValueError(f"Unsupported rotation_mode: {rotation_mode!r}")
 
 
-def shortlist(
+def _is_stage2_crowded(scores: np.ndarray, limit: int) -> bool:
+    """Detect a crowded near-tie cluster directly in Stage-2 descriptor scores."""
+    if len(scores) <= limit:
+        return False
+    cutoff = max(0.5, float(scores.max()) - _STAGE2_CROWDED_BAND)
+    return int(np.count_nonzero(scores >= cutoff)) > limit
+
+
+def _otsu_equivalent_sizes(
+    ink: np.ndarray,
+    mask: np.ndarray,
+    stats: np.ndarray,
+    *,
+    eager_fallback: bool,
+) -> list[int] | None:
+    """Return exact Otsu-equivalent glyph sizes, reusing ``stats`` iff Otsu matches ``mask``."""
+    if min(ink.shape[:2]) < 3:
+        return []
+    _, otsu_mask = cv.threshold(ink, 0, 255, cv.THRESH_OTSU)
+    if np.array_equal(mask, otsu_mask):
+        sizes = _glyph_sizes_from_stats(mask, stats, min_side=3, scale=1)
+        return sizes if sizes is not None else _glyph_sizes(mask, min_side=3, scale=1)
+    if not eager_fallback:
+        return None
+    return _glyph_sizes(otsu_mask, min_side=3, scale=1)
+
+
+def _shortlist_with_sizes(
     board: np.ndarray,
     reference: np.ndarray,
     limit: int = 4,
@@ -1010,16 +1276,15 @@ def shortlist(
     return_angles: bool = False,
     n_angles: int = 72,
     allow_local_bg: bool = True,
+    compute_sizes: bool = True,
+    eager_sizes_fallback: bool = True,
 ):
-    """Rank segmented foreground glyphs on ``board`` against ``reference``.
-
-    100% API-compatible with ``finder.shortlist`` when ``return_angles=False``
-    (returns ``(ink, ref, [(score, box), ...], count)``). When
-    ``return_angles=True``, candidate tuples are ``(score, box, angle_deg)``.
-    """
+    """Internal shortlist returning ``(ink, ref_c, out, total_boxes, sizes)``."""
     qt, aa = _resolve_rotation_mode(quarter_turns, any_angle, rotation_mode)
     h, w = board.shape[:2]
     large = (h * w) >= _LARGE_PIXELS
+    ecc_cap = max(512, limit * 16)
+    sizes: list[int] | None = None
 
     if large:
         pool = _get_pool()
@@ -1027,21 +1292,34 @@ def shortlist(
         fut_ref = pool.submit(
             _foreground_internal, reference, allow_local_bg=False, use_pool=False
         )
-        ink, _, ink2x, mask2x, thresh = _foreground_internal(
+        ink, mask, _, _, _ = _foreground_internal(
             board,
             allow_local_bg=allow_local_bg,
-            want_half=True,
-            skip_full_mask=True,
+            want_half=False,
+            skip_full_mask=False,
         )
-        if ink2x is None or mask2x is None:
-            raise RuntimeError("Half-resolution foreground view missing")
-        # Build the half-resolution integral image while labeling components.
-        sdepth = cv.CV_32S if (ink2x.size * 255) < 2_000_000_000 else cv.CV_64F
-        fut_integral = pool.submit(cv.integral, ink2x, sdepth=sdepth)
+        if mask is None:
+            raise RuntimeError("Full-resolution foreground mask missing")
 
-        st = _component_stats(mask2x)
-        keep = (st[:, cv.CC_STAT_WIDTH] >= 2) & (st[:, cv.CC_STAT_HEIGHT] >= 2)
-        boxes2x = st[keep, :4]
+        # Overlap full-res integral construction with full-res 32-bit CCL for <= 8K boards
+        # so continuous bilinear area prescreening runs in vectorized NumPy without stalling.
+        fut_integral = None
+        if ink.size <= _INTEGRAL_MAX_PIXELS:
+            sdepth = cv.CV_32S if (ink.size * 255) < 2_000_000_000 else cv.CV_64F
+            fut_integral = pool.submit(cv.integral, ink, sdepth=sdepth)
+
+        # Full-resolution 32-bit CCL preserves thin strokes, 1-px/2-px gaps, and enclosed
+        # interior targets without ever discarding non-external components.
+        st = _component_stats(mask)
+        keep = (st[:, cv.CC_STAT_WIDTH] >= 3) & (st[:, cv.CC_STAT_HEIGHT] >= 3)
+        boxes = st[keep, :4]
+
+        # Extract Otsu-equivalent frame-free glyph sizes only when requested, reusing
+        # ``st`` iff the Otsu mask is pixel-identical to ``mask``.
+        if compute_sizes:
+            sizes = _otsu_equivalent_sizes(
+                ink, mask, st, eager_fallback=eager_sizes_fallback
+            )
 
         ref_ink, ref_mask, _, _, _ = fut_ref.result()
         if ref_mask is None:
@@ -1049,77 +1327,52 @@ def shortlist(
         ref_c = crop(ref_ink, cv.boundingRect(ref_mask))
         if not ref_c.size:
             raise ValueError("Blank reference")
-        integral2x = fut_integral.result()
 
-        total_boxes = len(boxes2x)
+        integral_img = fut_integral.result() if fut_integral is not None else None
+
+        total_boxes = len(boxes)
         if total_boxes == 0:
-            return ink, ref_c, [], 0
+            return ink, ref_c, [], 0, sizes
 
         # Build rotated reference templates ONCE for both Stage 1 and Stage 2.
         templates, _ = _rotated_templates(
             ref_c, quarter_turns=qt, any_angle=aa, n_angles=n_angles
         )
-        rerank_k = max(32 if not aa else 64, limit * 4)
+        rerank_k = max(64, limit * 4)
         crowded = False
         if total_boxes > rerank_k:
-            # Stage 1 integral pre-screen uses at most 36 angles (every 10 deg) for speed.
+            # Stage 1 symmetric true-area prescreen uses at most 36 angles (every 10 deg) for speed.
             stage1_tpls = (
                 templates[::2] if (aa and len(templates) >= 72) else templates
             )
-            coarse = _score_integral_prescreen(integral2x, boxes2x, stage1_tpls)
-            # A displaced stroke can lose ink in one cell and add it in another.
-            # Use two cells' share of the grid as a near-tie heuristic, and cap
-            # extra local work even if the entire board repeats one glyph.
-            if not (qt or aa):
-                cutoff = max(0.5, float(coarse.max()) - 2 / _PRESCREEN_GRID**2)
-                close = np.count_nonzero(coarse >= cutoff)
-                if close > rerank_k:
-                    crowded = True
-                    rerank_k = min(close, rerank_k * 4)
-            top_idx = np.argpartition(-coarse, rerank_k - 1)[:rerank_k]
-            raw_boxes = [
-                (
-                    int(boxes2x[i, 0]) * 2,
-                    int(boxes2x[i, 1]) * 2,
-                    min(int(boxes2x[i, 2]) * 2, w - int(boxes2x[i, 0]) * 2),
-                    min(int(boxes2x[i, 3]) * 2, h - int(boxes2x[i, 1]) * 2),
+            if integral_img is not None:
+                coarse = _score_area_prescreen_integral(
+                    integral_img, boxes, stage1_tpls, grid=_PRESCREEN_GRID
                 )
-                for i in top_idx
-            ]
+            else:
+                coarse = _score_area_prescreen(
+                    ink, boxes, stage1_tpls, grid=_PRESCREEN_GRID
+                )
+            # Expand shortlist and enable bounded alignment on crowded dense boards
+            # across all rotation modes (upright, quarter-turns, and any-angle).
+            cutoff = max(0.5, float(coarse.max()) - _CROWDED_TIE_BAND)
+            close = int(np.count_nonzero(coarse >= cutoff))
+            if close >= rerank_k:
+                crowded = True
+                rerank_k = min(total_boxes, max(rerank_k * 4, min(close, 512)))
+            if total_boxes > rerank_k:
+                top_idx = np.argpartition(-coarse, rerank_k - 1)[:rerank_k]
+                uniq_boxes = [tuple(int(v) for v in boxes[i]) for i in top_idx]
+            else:
+                uniq_boxes = [tuple(int(v) for v in b) for b in boxes]
         else:
-            raw_boxes = [
-                (
-                    int(b[0]) * 2,
-                    int(b[1]) * 2,
-                    min(int(b[2]) * 2, w - int(b[0]) * 2),
-                    min(int(b[3]) * 2, h - int(b[1]) * 2),
-                )
-                for b in boxes2x
-            ]
+            uniq_boxes = [tuple(int(v) for v in b) for b in boxes]
 
-        # Stage 2a: fast 24x24 full-res rerank on coarse boxes (precomputing tpl rows once).
+        if not uniq_boxes:
+            return ink, ref_c, [], total_boxes, sizes
+
         row_fn = _fit_blur_norm_rows_subpixel if aa else _fit_blur_norm_rows
         tpl_rows = row_fn(templates, side=24, margin=1)
-        snap_k = max(limit * 2, 12 if aa else 8)
-        if not crowded and len(raw_boxes) > snap_k:
-            mid_patches = [crop(ink, b) for b in raw_boxes]
-            mid_rows = row_fn(mid_patches, side=24, margin=1)
-            mid_scores = (mid_rows @ tpl_rows.T).max(axis=1)
-            snap_idx = np.argpartition(-mid_scores, snap_k - 1)[:snap_k]
-        else:
-            snap_idx = np.arange(len(raw_boxes))
-
-        # Stage 2b: snap finalists to exact full-resolution contour bounds.
-        seen: set[tuple[int, int, int, int]] = set()
-        uniq_boxes: list[tuple[int, int, int, int]] = []
-        for j in snap_idx:
-            sb = _snap_box_from_ink(ink, thresh, raw_boxes[int(j)])
-            if sb not in seen and min(sb[2:]) >= 3:
-                seen.add(sb)
-                uniq_boxes.append(sb)
-        if not uniq_boxes:
-            return ink, ref_c, [], total_boxes
-
         patches = [crop(ink, b) for b in uniq_boxes]
         if aa:
             scores, angles = match_any_angle(
@@ -1129,13 +1382,24 @@ def shortlist(
                 refine_top=min(len(patches), max(limit, 8)),
                 precomputed_tpl_rows=tpl_rows,
             )
+            if crowded or _is_stage2_crowded(scores, limit):
+                scores = _aligned_correlations_angles(
+                    ref_c, patches, scores, angles, max_candidates=ecc_cap
+                )
         else:
             cand_rows = _fit_blur_norm_rows(patches, side=24, margin=1)
             sim = cand_rows @ tpl_rows.T
             best_k = sim.argmax(axis=1)
             scores = sim[np.arange(len(patches)), best_k]
-            if crowded:
-                scores = _aligned_correlations(ref_c, patches, scores)
+            if crowded or _is_stage2_crowded(scores, limit):
+                scores = _aligned_correlations(
+                    ref_c,
+                    patches,
+                    scores,
+                    templates=templates if qt else None,
+                    best_k=best_k if qt else None,
+                    max_candidates=ecc_cap,
+                )
             angles = (
                 best_k.astype(np.float32) * 90.0
                 if qt
@@ -1153,11 +1417,17 @@ def shortlist(
         ref_c = crop(ref_ink, cv.boundingRect(ref_mask))
         if not ref_c.size:
             raise ValueError("Blank reference")
-        contours, _ = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
-        uniq_boxes = [b for b in map(cv.boundingRect, contours) if min(b[2:]) >= 3]
+        st = _component_stats(mask)
+        keep = (st[:, cv.CC_STAT_WIDTH] >= 3) & (st[:, cv.CC_STAT_HEIGHT] >= 3)
+        boxes = st[keep, :4]
+        uniq_boxes = [tuple(int(v) for v in b) for b in boxes]
+        if compute_sizes:
+            sizes = _otsu_equivalent_sizes(
+                ink, mask, st, eager_fallback=eager_sizes_fallback
+            )
         total_boxes = len(uniq_boxes)
         if total_boxes == 0:
-            return ink, ref_c, [], 0
+            return ink, ref_c, [], 0, sizes
 
         patches = [crop(ink, b) for b in uniq_boxes]
         if aa:
@@ -1167,10 +1437,28 @@ def shortlist(
                 n_angles=n_angles,
                 refine_top=min(len(patches), max(limit, 12)),
             )
+            if _is_stage2_crowded(scores, limit):
+                scores = _aligned_correlations_angles(
+                    ref_c, patches, scores, angles, max_candidates=ecc_cap
+                )
         else:
-            sim = correlations(patches, ref_c, quarter_turns=qt)
+            templates, _ = _rotated_templates(
+                ref_c, quarter_turns=qt, any_angle=False, n_angles=n_angles
+            )
+            sim = correlations(
+                patches, ref_c, quarter_turns=qt, precomputed_templates=templates
+            )
             best_k = sim.argmax(axis=1)
             scores = sim[np.arange(len(patches)), best_k]
+            if _is_stage2_crowded(scores, limit):
+                scores = _aligned_correlations(
+                    ref_c,
+                    patches,
+                    scores,
+                    templates=templates if qt else None,
+                    best_k=best_k if qt else None,
+                    max_candidates=ecc_cap,
+                )
             angles = (
                 best_k.astype(np.float32) * 90.0
                 if qt
@@ -1182,6 +1470,44 @@ def shortlist(
         out = [(float(scores[i]), uniq_boxes[i], float(angles[i])) for i in best]
     else:
         out = [(float(scores[i]), uniq_boxes[i]) for i in best]
+    return ink, ref_c, out, total_boxes, sizes
+
+
+def shortlist(
+    board: np.ndarray,
+    reference: np.ndarray,
+    limit: int = 4,
+    *,
+    quarter_turns: bool = False,
+    any_angle: bool = False,
+    rotation_mode: str | None = None,
+    return_angles: bool = False,
+    n_angles: int = 72,
+    allow_local_bg: bool = True,
+    _sizes_out: list[int] | None = None,
+):
+    """Rank segmented foreground glyphs on ``board`` against ``reference``.
+
+    100% API-compatible with ``finder.shortlist`` when ``return_angles=False``
+    (returns ``(ink, ref, [(score, box), ...], count)``). When
+    ``return_angles=True``, candidate tuples are ``(score, box, angle_deg)``.
+    """
+    want_sizes = _sizes_out is not None
+    ink, ref_c, out, total_boxes, sizes = _shortlist_with_sizes(
+        board,
+        reference,
+        limit=limit,
+        quarter_turns=quarter_turns,
+        any_angle=any_angle,
+        rotation_mode=rotation_mode,
+        return_angles=return_angles,
+        n_angles=n_angles,
+        allow_local_bg=allow_local_bg,
+        compute_sizes=want_sizes,
+        eager_sizes_fallback=False,
+    )
+    if _sizes_out is not None and sizes is not None:
+        _sizes_out[:] = sizes
     return ink, ref_c, out, total_boxes
 
 
@@ -1207,24 +1533,152 @@ def make_tiles(layers: list[np.ndarray], items: list[dict]) -> list[np.ndarray]:
     return [tile(patch) for patch in patches_for(layers, items)]
 
 
+def _sym_block_starts(dim: int, bsize: int, count: int) -> list[int]:
+    """Return flip-symmetric block start offsets covering ``[0, dim - bsize]``."""
+    if dim <= bsize:
+        return [0]
+    span = dim - bsize
+    if count <= 1:
+        return [span // 2]
+    half = count // 2
+    left = [math.floor(span * i / (count - 1)) for i in range(half)]
+    right = [span - v for v in reversed(left)]
+    if count & 1:
+        return left + [span // 2] + right
+    return left + right
+
+
+def _pair_corr(a: np.ndarray, b: np.ndarray) -> float:
+    da = a - a.mean()
+    db = b - b.mean()
+    den = math.sqrt(float(np.dot(da, da)) * float(np.dot(db, db)))
+    return float(np.dot(da, db) / den) if den > 1e-9 else 0.0
+
+
+def _axis_spatial_coherence(
+    bgr: np.ndarray,
+    axis: np.ndarray,
+    lag: int,
+    *,
+    peak_yx: tuple[int, int] | None = None,
+) -> float:
+    """Measure max 8-connected directional spatial autocorrelation at pixel offset ``lag``.
+
+    Evaluates all pixels densely for ``h * w <= 500_000``, and evaluates a symmetric grid
+    of contiguous ``48x48`` blocks plus a peak-centered ``64x64`` block for larger images
+    so thin 1-px diagonal strokes are never skipped by strided sampling.
+    """
+    h, w = bgr.shape[:2]
+    if max(h, w) <= lag:
+        return 1.0
+
+    if h * w <= 500_000:
+        p = (bgr.reshape(-1, 3).astype(np.float32) @ axis).reshape(h, w)
+        best = -1.0
+        if w > lag:
+            best = max(best, _pair_corr(p[:, :-lag].ravel(), p[:, lag:].ravel()))
+        if h > lag:
+            best = max(best, _pair_corr(p[:-lag, :].ravel(), p[lag:, :].ravel()))
+        if h > lag and w > lag:
+            best = max(best, _pair_corr(p[:-lag, :-lag].ravel(), p[lag:, lag:].ravel()))
+            best = max(best, _pair_corr(p[:-lag, lag:].ravel(), p[lag:, :-lag].ravel()))
+        return best
+
+    bh = min(h, 48)
+    bw = min(w, 48)
+    blocks = [
+        bgr[y : y + bh, x : x + bw]
+        for y in _sym_block_starts(h, bh, 4)
+        for x in _sym_block_starts(w, bw, 4)
+    ]
+    if peak_yx is not None:
+        py, px = peak_yx
+        pbh = min(h, 64)
+        pbw = min(w, 64)
+        y0 = max(0, min(h - pbh, py - pbh // 2))
+        x0 = max(0, min(w - pbw, px - pbw // 2))
+        blocks.append(bgr[y0 : y0 + pbh, x0 : x0 + pbw])
+
+    ha: list[np.ndarray] = []
+    hb: list[np.ndarray] = []
+    va: list[np.ndarray] = []
+    vb: list[np.ndarray] = []
+    d1a: list[np.ndarray] = []
+    d1b: list[np.ndarray] = []
+    d2a: list[np.ndarray] = []
+    d2b: list[np.ndarray] = []
+    for blk in blocks:
+        kh, kw = blk.shape[:2]
+        p = (blk.reshape(-1, 3).astype(np.float32) @ axis).reshape(kh, kw)
+        if kw > lag:
+            ha.append(p[:, :-lag].ravel())
+            hb.append(p[:, lag:].ravel())
+        if kh > lag:
+            va.append(p[:-lag, :].ravel())
+            vb.append(p[lag:, :].ravel())
+        if kh > lag and kw > lag:
+            d1a.append(p[:-lag, :-lag].ravel())
+            d1b.append(p[lag:, lag:].ravel())
+            d2a.append(p[:-lag, lag:].ravel())
+            d2b.append(p[lag:, :-lag].ravel())
+
+    best = -1.0
+    if ha:
+        best = max(best, _pair_corr(np.concatenate(ha), np.concatenate(hb)))
+    if va:
+        best = max(best, _pair_corr(np.concatenate(va), np.concatenate(vb)))
+    if d1a:
+        best = max(best, _pair_corr(np.concatenate(d1a), np.concatenate(d1b)))
+        best = max(best, _pair_corr(np.concatenate(d2a), np.concatenate(d2b)))
+    return best
+
+
 def ink_layers(image: np.ndarray):
     """Separate mixed inks by whitening color differences; skip single-color boards."""
-    if image.ndim == 2:
+    if image.ndim != 3 or image.shape[2] < 3:
+        return
+    bgr = image[:, :, :3] if image.shape[2] > 3 else image
+    h, w = bgr.shape[:2]
+    if h <= 0 or w <= 0:
         return
     sample = (
-        cv.resize(image, (72, 72), interpolation=cv.INTER_NEAREST)
+        cv.resize(bgr, (72, 72), interpolation=cv.INTER_NEAREST)
         .reshape(-1, 3)
         .astype(np.float32)
     )
     background = np.median(sample, axis=0)
     sample -= background
     values, vectors = np.linalg.eigh(sample.T @ sample)
-    keep = values > 0.01 * values[-1]
+    vmax = float(values[-1])
+    if vmax <= 1e-12:
+        return
+    keep = values > 0.01 * vmax
+    if keep.sum() < 2:
+        return
+    # Gate out spatially incoherent noise and JPEG 4:2:0 2x2 chroma-edge ringing
+    # on monochrome/single-ink boards while preserving genuine multi-color inks.
+    for j in range(len(values) - 1):
+        if not keep[j]:
+            continue
+        axis = vectors[:, j]
+        peak_yx = None
+        if h * w > 500_000:
+            peak_idx = int(np.argmax(np.abs(sample @ axis)))
+            peak_yx = (
+                int(((peak_idx // 72) + 0.5) * h / 72.0),
+                int(((peak_idx % 72) + 0.5) * w / 72.0),
+            )
+        c1 = _axis_spatial_coherence(bgr, axis, 1, peak_yx=peak_yx)
+        if c1 < 0.35:
+            keep[j] = False
+            continue
+        c2 = _axis_spatial_coherence(bgr, axis, 2, peak_yx=peak_yx)
+        if c2 < 0.40 and float(values[j]) <= 0.15 * vmax:
+            keep[j] = False
     if keep.sum() < 2:
         return
     whiten = vectors[:, keep] / np.sqrt(values[keep])
     residual = sample @ whiten
-    h, w = image.shape[:2]
     use_strips = h >= 8 and (h * w) >= _PARALLEL_FG_PIXELS
     cuts = np.linspace(0, h, 5, dtype=int) if use_strips else None
 
@@ -1243,8 +1697,9 @@ def ink_layers(image: np.ndarray):
     if not transforms:
         return
 
-    if jev_fast.available() and image.shape[2] == 3:
-        planes = jev_fast.project_bgr_planes(image, np.stack(transforms, axis=0))
+    if jev_fast.available():
+        bgr_c = np.ascontiguousarray(bgr) if not bgr.flags.c_contiguous else bgr
+        planes = jev_fast.project_bgr_planes(bgr_c, np.stack(transforms, axis=0))
         if planes is not None:
             yield from planes
             return
@@ -1258,12 +1713,21 @@ def ink_layers(image: np.ndarray):
                 y0, y1 = int(cuts[idx]), int(cuts[idx + 1])
                 if y1 <= y0:
                     return
-                out[y0:y1] = cv.transform(image[y0:y1], mat)
+                out[y0:y1] = cv.transform(bgr[y0:y1], mat)
 
             list(_get_pool().map(_proj, range(4)))
             yield plane
         else:
-            yield cv.transform(image, transform)
+            yield cv.transform(bgr, transform)
+
+
+def _compute_plane_sizes(plane: np.ndarray) -> list[int]:
+    """Compute consistent full-resolution foreground glyph sizes for a single ink plane."""
+    h_img, w_img = plane.shape[:2]
+    if min(h_img, w_img) < 3:
+        return []
+    _, mask = cv.threshold(plane, 0, 255, cv.THRESH_OTSU)
+    return _glyph_sizes(mask, min_side=3, scale=1)
 
 
 def windows(
@@ -1278,15 +1742,7 @@ def windows(
     if min(h_img, w_img, *ref.shape[:2]) < 3 or not np.ptp(ref) or limit < 1:
         return []
     if sizes is None:
-        if h_img * w_img >= 400_000:
-            sub = cv.resize(
-                ink, (w_img >> 1, h_img >> 1), interpolation=cv.INTER_NEAREST
-            )
-            _, mask = cv.threshold(sub, 0, 255, cv.THRESH_OTSU)
-            sizes = _glyph_sizes(mask, min_side=2, scale=2)
-        else:
-            _, mask = cv.threshold(ink, 0, 255, cv.THRESH_OTSU)
-            sizes = _glyph_sizes(mask, min_side=3, scale=1)
+        sizes = _compute_plane_sizes(ink)
 
     typical = float(np.median(sizes)) if len(sizes) else min(h_img, w_img) ** 0.5
     step = max(1, min(math.ceil(typical / 10.0), min(h_img, w_img) // 4))
@@ -1406,6 +1862,7 @@ def proposals(
     rotation_mode: str | None = None,
     n_angles: int = 72,
     primary_windows=None,
+    sizes=None,
 ):
     """Merge contour proposals with spatially distinct dense window matches."""
     qt, aa = _resolve_rotation_mode(quarter_turns, any_angle, rotation_mode)
@@ -1416,6 +1873,13 @@ def proposals(
         else:
             norm_cands.append((float(entry[0]), entry[1], None))
 
+    def _run_windows(
+        plane: np.ndarray, tpl: np.ndarray, *, plane_sizes, win_limit: int
+    ) -> list[tuple[float, tuple[int, int, int, int]]]:
+        if plane_sizes is not None:
+            return windows(plane, tpl, sizes=plane_sizes, limit=win_limit)
+        return windows(plane, tpl, limit=win_limit)
+
     items: list[dict] = []
     if limit > 4:
         dense = []
@@ -1424,18 +1888,42 @@ def proposals(
             ref_s = _prep_ref_for_rotation(ref, max_side=64)
             win_angles = [30.0 * k for k in range(12)]
             for channel, plane in enumerate(layers):
+                if min(plane.shape[:2]) < 3:
+                    continue
+                plane_sizes = (
+                    sizes
+                    if (channel == 0 and sizes is not None)
+                    else (_compute_plane_sizes(plane) if plane.size >= 400_000 else None)
+                )
                 for ang in win_angles:
                     tpl_rot = rotate_tight(ref_s, ang)
-                    for sc, box in windows(plane, tpl_rot, limit=max(2, limit // 3)):
+                    for sc, box in _run_windows(
+                        plane,
+                        tpl_rot,
+                        plane_sizes=plane_sizes,
+                        win_limit=max(2, limit // 3),
+                    ):
                         dense.append(
                             (sc, box, round(ang / 90.0) % 4, ang, channel)
                         )
         else:
             for channel, plane in enumerate(layers):
+                if min(plane.shape[:2]) < 3:
+                    continue
+                plane_sizes = (
+                    sizes
+                    if (channel == 0 and sizes is not None)
+                    else (_compute_plane_sizes(plane) if (qt and plane.size >= 400_000) else None)
+                )
                 for k in range(4 if qt else 1):
                     hits = primary_windows if channel == 0 and k == 0 else None
                     if hits is None:
-                        hits = windows(plane, np.rot90(ref, k), limit=limit // 2)
+                        hits = _run_windows(
+                            plane,
+                            np.rot90(ref, k),
+                            plane_sizes=plane_sizes,
+                            win_limit=limit // 2,
+                        )
                     for sc, box in hits:
                         dense.append((sc, box, k, float(k * 90), channel))
         dense.sort(reverse=True)
@@ -1464,20 +1952,47 @@ def proposals(
 
     if norm_cands and items and _iou(norm_cands[0][1], items[0]["box_xywh"]) > 0.5:
         sc0, box0, ang0 = norm_cands[0]
-        updated = {
-            "source": "contour",
-            "correlation": sc0,
-            "box_xywh": box0,
-            "also_top_contour": True,
-            "window_xywh": items[0]["box_xywh"],
-            "turns_ccw": items[0]["turns_ccw"],
-            "layer": 0,
-        }
-        if aa:
-            eff_ang = ang0 if ang0 is not None else items[0].get("angle_deg", 0.0)
-            updated["angle_deg"] = eff_ang
-            updated["turns_ccw"] = round(eff_ang / 90.0) % 4
-        items[0] = updated
+        win0 = items[0]
+        win_box = win0["box_xywh"]
+        win_layer = int(win0.get("layer", 0))
+        # Promote an overlapping contour onto items[0] only when the winning dense
+        # window came from the same primary ink layer (never clobbering a clean
+        # color-separated layer) and either matches the exact window box or equals/beats
+        # the window apples-to-apples without tolerance-slack degradation.
+        promote = False
+        if win_layer == 0:
+            if box0 == win_box:
+                promote = True
+            else:
+                cnt_patch = crop(ink, box0)
+                win_patch = crop(layers[0], win_box)
+                if aa:
+                    pair_sc, _ = match_any_angle(
+                        [cnt_patch, win_patch], ref, n_angles=n_angles, refine_top=2
+                    )
+                else:
+                    pair_sc = correlations(
+                        [cnt_patch, win_patch], ref, quarter_turns=qt
+                    ).max(axis=1)
+                cnt_eval, win_eval = float(pair_sc[0]), float(pair_sc[1])
+                promote = (cnt_eval >= win_eval - 1e-4) and (
+                    max(sc0, cnt_eval) >= float(win0["correlation"]) - 1e-4
+                )
+        if promote:
+            updated = {
+                "source": "contour",
+                "correlation": sc0,
+                "box_xywh": box0,
+                "also_top_contour": True,
+                "window_xywh": win_box,
+                "turns_ccw": win0["turns_ccw"],
+                "layer": 0,
+            }
+            if aa:
+                eff_ang = ang0 if ang0 is not None else win0.get("angle_deg", 0.0)
+                updated["angle_deg"] = eff_ang
+                updated["turns_ccw"] = round(eff_ang / 90.0) % 4
+            items[0] = updated
 
     cand_angles: list[float] = [0.0] * len(norm_cands)
     cand_turns: list[int] = [0] * len(norm_cands)

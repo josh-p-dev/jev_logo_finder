@@ -1,6 +1,7 @@
 """Find a reference symbol on a board of separate icons, then let Jev localize it."""
 
 import argparse
+import atexit
 import json
 import os
 import threading
@@ -156,11 +157,60 @@ def separated(scores, index):
     return scores[index] > 0.5 and second <= 0.5 and scores[index] - second >= 0.25
 
 
+_HASH_POOL = None
+_HASH_POOL_LOCK = threading.Lock()
+
+
+def _get_hash_pool():
+    global _HASH_POOL
+    pool = _HASH_POOL
+    if pool is None:
+        with _HASH_POOL_LOCK:
+            if _HASH_POOL is None:
+                _HASH_POOL = ThreadPoolExecutor(max_workers=4)
+                atexit.register(_HASH_POOL.shutdown, wait=False)
+            pool = _HASH_POOL
+    return pool
+
+
+def _content_digest(image):
+    """Fast deterministic SHA-256 content digest, parallelized over 4 strips for large arrays."""
+    buf = np.ascontiguousarray(image)
+    view = memoryview(buf).cast("B")
+    n = len(view)
+    if n < 1_048_576:
+        return sha256(view).digest()
+    chunks = [view[n * i // 4 : n * (i + 1) // 4] for i in range(4)]
+    parts = list(_get_hash_pool().map(lambda c: sha256(c).digest(), chunks))
+    return sha256(b"".join(parts)).digest()
+
+
+class _InFlightScan:
+    """Per-key single-flight coordination handle for concurrent AutoProposalCache lookups."""
+
+    __slots__ = ("done", "error", "scan", "seq")
+
+    def __init__(self, seq):
+        self.done = threading.Event()
+        self.scan = None
+        self.error = None
+        self.seq = seq
+
+
 class _AutoScan:
     """Only local, upright retrieval. Keep window search lazy for the clear-pair path."""
 
     def __init__(self, board, reference):
-        self.contours = shortlist(board, reference, limit=ranking.POOL)
+        sizes_out = []
+        try:
+            self.contours = shortlist(
+                board, reference, limit=ranking.POOL, _sizes_out=sizes_out
+            )
+            # Only reuse sizes when shortlist proved its mask is pixel-identical to Otsu.
+            self._sizes = sizes_out if sizes_out else None
+        except TypeError:
+            self.contours = shortlist(board, reference, limit=ranking.POOL)
+            self._sizes = None
         self._windows = None
         self._lock = threading.Lock()
 
@@ -171,7 +221,11 @@ class _AutoScan:
             if self._windows is not None:
                 return self._windows, True
             ink, ref, _, _ = self.contours
-            self._windows = tuple(windows(ink, ref, limit=ranking.POOL // 2))
+            if self._sizes is not None:
+                hits = windows(ink, ref, sizes=self._sizes, limit=ranking.POOL // 2)
+            else:
+                hits = windows(ink, ref, limit=ranking.POOL // 2)
+            self._windows = tuple(hits)
             return self._windows, False
 
 
@@ -180,6 +234,9 @@ class AutoProposalCache:
 
     def __init__(self):
         self._entry = None
+        self._entry_seq = 0
+        self._seq = 0
+        self._inflight = {}
         self._lock = threading.Lock()
 
     def prepare(self, board, reference):
@@ -187,14 +244,53 @@ class AutoProposalCache:
         self.get(board, reference).primary_windows()
 
     def get(self, board, reference):
-        def fingerprint(image):
-            return image.shape, image.dtype, sha256(np.ascontiguousarray(image)).digest()
-
-        key = (fingerprint(board), fingerprint(reference))
+        # Assign monotonic request sequence BEFORE hashing so an older request
+        # stalled during fingerprinting can never evict a newer completed entry.
         with self._lock:
-            if self._entry is None or self._entry[0] != key:
-                self._entry = (key, _AutoScan(board, reference))
-            return self._entry[1]
+            self._seq += 1
+            my_seq = self._seq
+
+        key = (
+            (board.shape, board.dtype, _content_digest(board)),
+            (reference.shape, reference.dtype, _content_digest(reference)),
+        )
+
+        with self._lock:
+            if self._entry is not None and self._entry[0] == key:
+                self._entry_seq = max(self._entry_seq, my_seq)
+                return self._entry[1]
+            flight = self._inflight.get(key)
+            if flight is None:
+                flight = _InFlightScan(seq=my_seq)
+                self._inflight[key] = flight
+                is_owner = True
+            else:
+                flight.seq = max(flight.seq, my_seq)
+                is_owner = False
+
+        if not is_owner:
+            flight.done.wait()
+            if flight.error is not None:
+                raise flight.error
+            return flight.scan
+
+        try:
+            scan = _AutoScan(board, reference)
+        except BaseException as exc:
+            with self._lock:
+                self._inflight.pop(key, None)
+            flight.error = exc
+            flight.done.set()
+            raise
+
+        with self._lock:
+            self._inflight.pop(key, None)
+            if flight.seq >= self._entry_seq:
+                self._entry = (key, scan)
+                self._entry_seq = flight.seq
+        flight.scan = scan
+        flight.done.set()
+        return scan
 
 
 def hybrid(
@@ -812,8 +908,9 @@ def build_parser():
 
 
 def main(argv=None):
-    # Tiny thumbnail filters cost more to schedule across a CPU pool than to run.
-    cv.setNumThreads(1)
+    # Cap OpenCV thread pool at 8 to avoid 32-thread oversubscription on small
+    # masks while keeping full 8K CV_32S CCL and template matching fast.
+    cv.setNumThreads(min(8, os.cpu_count() or 4))
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

@@ -584,6 +584,11 @@ class LiveGlitchBackdrop:
     ) -> None:
         self.width = width
         self.height = height
+        glitch_strength = (
+            max(0.0, min(4.0, float(glitch_strength)))
+            if math.isfinite(glitch_strength)
+            else 0.0
+        )
         self.glitch_strength = glitch_strength
         self.seed = seed
 
@@ -665,6 +670,13 @@ class LiveGlitchBackdrop:
 
     def render(self, phase: float) -> Image.Image:
         """Render one living procedural glitch frame at continuous time `phase` (seconds)."""
+        if not math.isfinite(phase):
+            phase = 0.0
+        strength = (
+            max(0.0, min(4.0, float(self.glitch_strength)))
+            if math.isfinite(self.glitch_strength)
+            else 0.0
+        )
         sw, sh = self._sw, self._sh
         if jev_fast.available():
             if self._rgba_buf is None:
@@ -677,7 +689,7 @@ class LiveGlitchBackdrop:
                 out_width=self.width,
                 out_height=self.height,
                 phase=phase,
-                glitch_strength=self.glitch_strength,
+                glitch_strength=strength,
                 out_buf=self._rgba_buf,
             )
             if rgba is not None:
@@ -704,20 +716,21 @@ class LiveGlitchBackdrop:
             arr[y_roll:][m_bot] = self.sorted_rgb[: sh - y_roll][m_bot]
 
         # 2. Continuous live rolling horizontal RGB glitch tear pulses!
-        for idx in range(6):
-            burst = abs(math.sin(phase * (2.6 + idx * 0.57) + idx * 1.9))
-            if burst < 0.35:
-                continue
-            ty = int(((idx * 53 + phase * (24.0 + idx * 7.0)) % max(1, sh - 8)) + 2)
-            th = 1 + (idx % 3)
-            shift = round((burst - 0.35) * 16.0 * (1 if idx % 2 == 0 else -1) * self.glitch_strength)
-            if shift != 0:
-                band = arr[ty : ty + th]
-                arr[ty : ty + th, :, 0] = np.roll(band[:, :, 0], -shift, axis=1)
-                arr[ty : ty + th, :, 2] = np.roll(band[:, :, 2], shift, axis=1)
-            if burst > 0.78:
-                half_col = self._cyan_half if (idx % 2 == 0) else self._pink_half
-                arr[ty, :, :] = (arr[ty, :, :] >> 1) + half_col
+        if sw >= 2 and sh >= 4:
+            for idx in range(6):
+                burst = abs(math.sin(phase * (2.6 + idx * 0.57) + idx * 1.9))
+                if burst < 0.35:
+                    continue
+                ty = min(sh - 1, int(((idx * 53 + phase * (24.0 + idx * 7.0)) % max(1, sh - 8)) + 2))
+                th = min(sh - ty, 1 + (idx % 3))
+                shift = round((burst - 0.35) * 16.0 * (1 if idx % 2 == 0 else -1) * strength)
+                if shift != 0:
+                    band = arr[ty : ty + th]
+                    arr[ty : ty + th, :, 0] = np.roll(band[:, :, 0], -shift, axis=1)
+                    arr[ty : ty + th, :, 2] = np.roll(band[:, :, 2], shift, axis=1)
+                if burst > 0.78:
+                    half_col = self._cyan_half if (idx % 2 == 0) else self._pink_half
+                    arr[ty, :, :] = (arr[ty, :, :] >> 1) + half_col
 
         small = Image.fromarray(arr, mode="RGB")
         if (sw, sh) != (self.width, self.height):

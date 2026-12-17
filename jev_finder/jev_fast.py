@@ -22,6 +22,7 @@ EXPECTED_ABI_VERSION = 1
 _U8_PTR = ctypes.POINTER(ctypes.c_uint8)
 _U32_PTR = ctypes.POINTER(ctypes.c_uint32)
 _F32_PTR = ctypes.POINTER(ctypes.c_float)
+_F64_PTR = ctypes.POINTER(ctypes.c_double)
 
 _LOAD_LOCK = threading.Lock()
 _LOADED = False
@@ -156,6 +157,18 @@ def _configure_signatures(lib: ctypes.CDLL) -> None:
     ]
     lib.jev_nms_xywh.restype = ctypes.c_int32
 
+    if hasattr(lib, "jev_nms_xywh_f64"):
+        lib.jev_nms_xywh_f64.argtypes = [
+            _F64_PTR,
+            _F64_PTR,
+            ctypes.c_size_t,
+            ctypes.c_double,
+            ctypes.c_size_t,
+            _U32_PTR,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        lib.jev_nms_xywh_f64.restype = ctypes.c_int32
+
     lib.jev_hausdorff_l2_masks.argtypes = [
         _U8_PTR,
         _U8_PTR,
@@ -228,15 +241,21 @@ def abi_version() -> int | None:
 
 
 def _as_u8_contig(arr: np.ndarray) -> np.ndarray:
-    if arr.dtype == np.uint8 and arr.flags.c_contiguous:
+    if arr.dtype == np.uint8 and arr.flags.c_contiguous and arr.flags.aligned:
         return arr
-    return np.ascontiguousarray(arr, dtype=np.uint8)
+    return np.require(arr, dtype=np.uint8, requirements=["C", "A"])
 
 
 def _as_f32_contig(arr: np.ndarray) -> np.ndarray:
-    if arr.dtype == np.float32 and arr.flags.c_contiguous:
+    if arr.dtype == np.float32 and arr.flags.c_contiguous and arr.flags.aligned:
         return arr
-    return np.ascontiguousarray(arr, dtype=np.float32)
+    return np.require(arr, dtype=np.float32, requirements=["C", "A"])
+
+
+def _as_f64_contig(arr: np.ndarray) -> np.ndarray:
+    if arr.dtype == np.float64 and arr.flags.c_contiguous and arr.flags.aligned:
+        return arr
+    return np.require(arr, dtype=np.float64, requirements=["C", "A"])
 
 
 def encode_sixel_rgb(
@@ -377,6 +396,7 @@ def live_glitch_frame_rgba(
         and out_buf.shape == (oh, ow, 4)
         and out_buf.dtype == np.uint8
         and out_buf.flags.c_contiguous
+        and out_buf.flags.aligned
     ):
         dst = out_buf
     else:
@@ -474,8 +494,13 @@ def nms_xywh(
     lib = _ensure_loaded()
     if lib is None:
         return None
-    boxes_arr = _as_f32_contig(np.asarray(boxes_xywh, dtype=np.float32))
-    scores_arr = _as_f32_contig(np.asarray(scores, dtype=np.float32))
+    use_f64 = hasattr(lib, "jev_nms_xywh_f64")
+    if use_f64:
+        boxes_arr = _as_f64_contig(np.asarray(boxes_xywh, dtype=np.float64))
+        scores_arr = _as_f64_contig(np.asarray(scores, dtype=np.float64))
+    else:
+        boxes_arr = _as_f32_contig(np.asarray(boxes_xywh, dtype=np.float32))
+        scores_arr = _as_f32_contig(np.asarray(scores, dtype=np.float32))
     if scores_arr.ndim != 1:
         raise ValueError(f"Expected 1D scores array, got shape {scores_arr.shape}")
     n = int(scores_arr.shape[0])
@@ -488,19 +513,34 @@ def nms_xywh(
     cap = n if mk == 0 else min(n, mk)
     out = np.empty(cap, dtype=np.uint32)
     out_count = ctypes.c_size_t(0)
-    rc = int(
-        lib.jev_nms_xywh(
-            boxes_arr.ctypes.data_as(_F32_PTR),
-            scores_arr.ctypes.data_as(_F32_PTR),
-            n,
-            float(iou_threshold),
-            mk,
-            out.ctypes.data_as(_U32_PTR),
-            ctypes.byref(out_count),
+    if use_f64:
+        rc = int(
+            lib.jev_nms_xywh_f64(
+                boxes_arr.ctypes.data_as(_F64_PTR),
+                scores_arr.ctypes.data_as(_F64_PTR),
+                n,
+                float(iou_threshold),
+                mk,
+                out.ctypes.data_as(_U32_PTR),
+                ctypes.byref(out_count),
+            )
         )
-    )
-    if rc != 0:
-        raise RuntimeError(f"jev_nms_xywh failed with status {rc}")
+        if rc != 0:
+            raise RuntimeError(f"jev_nms_xywh_f64 failed with status {rc}")
+    else:
+        rc = int(
+            lib.jev_nms_xywh(
+                boxes_arr.ctypes.data_as(_F32_PTR),
+                scores_arr.ctypes.data_as(_F32_PTR),
+                n,
+                float(iou_threshold),
+                mk,
+                out.ctypes.data_as(_U32_PTR),
+                ctypes.byref(out_count),
+            )
+        )
+        if rc != 0:
+            raise RuntimeError(f"jev_nms_xywh failed with status {rc}")
     return out[: out_count.value].copy()
 
 

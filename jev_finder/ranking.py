@@ -16,15 +16,71 @@ CONTEXT_MAX_ASPECT = 1.5
 ELIGIBLE_THRESHOLD = 0.5
 
 
+_MIN_REF_CC_AREA = 9
+_MIN_PRIMARY_CC_AREA = 16
+_MAX_SPECK_AREA = 2
+
+
 def _mask(ink, fit):
     canvas = fit(ink, CANVAS, 4)
     return np.uint8(canvas > 0.5 * canvas.max())
 
 
+def _mask_convex_hull(mask):
+    ys, xs = np.nonzero(mask)
+    if xs.size == 0:
+        return None
+    pts = np.column_stack((xs, ys)).astype(np.float32)
+    return cv.convexHull(pts)
+
+
+def _denoise_candidate_mask(cand_mask, ref_dt, ref_hull, min_ref_cc_area):
+    """Drop a lone 1-2 px exterior candidate noise speck only when ref has no tiny features."""
+    if (
+        min_ref_cc_area < _MIN_REF_CC_AREA
+        or ref_dt is None
+        or ref_hull is None
+        or not cand_mask.any()
+    ):
+        return cand_mask
+    num_labels, labels, stats, _ = cv.connectedComponentsWithStats(
+        cand_mask, connectivity=8
+    )
+    if num_labels <= 2:
+        return cand_mask
+    areas = stats[1:, cv.CC_STAT_AREA]
+    if int(areas.max()) < _MIN_PRIMARY_CC_AREA:
+        return cand_mask
+    small_labels = [
+        label_idx
+        for label_idx, area in enumerate(areas, start=1)
+        if int(area) <= _MAX_SPECK_AREA
+    ]
+    if len(small_labels) != 1:
+        return cand_mask
+    speck_label = small_labels[0]
+    speck_ys, speck_xs = np.nonzero(labels == speck_label)
+    if float(ref_dt[speck_ys, speck_xs].min()) <= MAX_DISTANCE:
+        return cand_mask
+    cand_main_hull = _mask_convex_hull((labels != 0) & (labels != speck_label))
+    if cand_main_hull is None:
+        return cand_mask
+    for sx, sy in zip(speck_xs, speck_ys, strict=True):
+        pt = (float(sx), float(sy))
+        if (
+            cv.pointPolygonTest(ref_hull, pt, False) >= 0.0
+            or cv.pointPolygonTest(cand_main_hull, pt, False) >= 0.0
+        ):
+            return cand_mask
+    out = cand_mask.copy()
+    out[speck_ys, speck_xs] = 0
+    return out
+
+
 def _shape(ink, fit):
     mask = _mask(ink, fit)
     # OpenCV measures distances to zeros. Invert to measure distance to ink.
-    return mask, cv.distanceTransform(1 - mask, cv.DIST_L2, 5)
+    return mask, cv.distanceTransform(1 - mask, cv.DIST_L2, cv.DIST_MASK_PRECISE)
 
 
 def _distance(a, b):
@@ -38,14 +94,45 @@ def _distance(a, b):
 
 def _stroke_distances(ref, patches, fit):
     """Compute symmetric Hausdorff stroke distances using Rust FH EDT when available."""
-    if patches and jev_fast.available():
-        ref_mask = _mask(ref, fit)
-        cand_masks = np.stack([_mask(p, fit) for p in patches], axis=0)
-        dists = jev_fast.hausdorff_l2_masks(ref_mask, cand_masks)
+    if not patches:
+        return []
+    ref_mask = _mask(ref, fit)
+    ref_has_fg = bool(ref_mask.any())
+    if ref_has_fg:
+        n_ref, _, ref_stats, _ = cv.connectedComponentsWithStats(
+            ref_mask, connectivity=8
+        )
+        min_ref_cc_area = (
+            int(ref_stats[1:, cv.CC_STAT_AREA].min()) if n_ref > 1 else 0
+        )
+    else:
+        min_ref_cc_area = 0
+    use_rust = jev_fast.available()
+    can_denoise = ref_has_fg and min_ref_cc_area >= _MIN_REF_CC_AREA
+    ref_dt = (
+        cv.distanceTransform(1 - ref_mask, cv.DIST_L2, cv.DIST_MASK_PRECISE)
+        if ref_has_fg and (can_denoise or not use_rust)
+        else None
+    )
+    ref_hull = _mask_convex_hull(ref_mask) if can_denoise else None
+    cand_masks = [
+        _denoise_candidate_mask(_mask(p, fit), ref_dt, ref_hull, min_ref_cc_area)
+        for p in patches
+    ]
+    if use_rust:
+        dists = jev_fast.hausdorff_l2_masks(ref_mask, np.stack(cand_masks, axis=0))
         if dists is not None:
             return [float(d) for d in dists]
-    target = _shape(ref, fit)
-    return [_distance(target, _shape(patch, fit)) for patch in patches]
+    if ref_has_fg and ref_dt is None:
+        ref_dt = cv.distanceTransform(1 - ref_mask, cv.DIST_L2, cv.DIST_MASK_PRECISE)
+    target = (ref_mask, ref_dt)
+    return [
+        _distance(
+            target,
+            (cm, cv.distanceTransform(1 - cm, cv.DIST_L2, cv.DIST_MASK_PRECISE)),
+        )
+        for cm in cand_masks
+    ]
 
 
 def board_position(box, shape):

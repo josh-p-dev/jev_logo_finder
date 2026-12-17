@@ -155,6 +155,28 @@ class TestRustAccelFallback(unittest.TestCase):
             self.assertEqual((int(ch[0, 0]), int(dk[0, 0]), int(br[0, 0])), (225, 167, 88))
             self.assertEqual(fast_cv.nms_xywh([], []), [])
 
+    def test_live_glitch_backdrop_2x2_and_nonfinite_phase_python_fallback(self) -> None:
+        tiny = Image.fromarray(np.full((2, 2, 3), 128, dtype=np.uint8), mode="RGB")
+        shader = LiveGlitchBackdrop(tiny, 2, 2, seed=2007)
+        with mock.patch.dict(os.environ, {"JEV_DISABLE_RUST": "1"}):
+            ref_zero = np.asarray(shader.render(0.0))
+            self.assertEqual(ref_zero.shape, (2, 2, 4))
+            for phase in (0.5, float("nan"), float("inf"), float("-inf")):
+                with self.subTest(phase=phase):
+                    out = np.asarray(shader.render(phase))
+                    self.assertEqual(out.shape, (2, 2, 4))
+                    if not np.isfinite(phase):
+                        np.testing.assert_array_equal(out, ref_zero)
+
+            # Non-finite glitch_strength in __init__ must normalize to 0.0 and keep edge_1d finite.
+            src32 = Image.fromarray(np.full((32, 32, 3), 120, dtype=np.uint8), mode="RGB")
+            s_nan = LiveGlitchBackdrop(src32, 32, 32, seed=2007, glitch_strength=float("nan"))
+            s_zero = LiveGlitchBackdrop(src32, 32, 32, seed=2007, glitch_strength=0.0)
+            self.assertEqual(s_nan.glitch_strength, 0.0)
+            self.assertTrue(np.all(np.isfinite(s_nan.edge_1d)))
+            np.testing.assert_array_equal(s_nan.edge_1d, s_zero.edge_1d)
+            np.testing.assert_array_equal(np.asarray(s_nan.render(0.5)), np.asarray(s_zero.render(0.5)))
+
     def test_require_rust_gate_when_env_set(self) -> None:
         if os.environ.get("JEV_REQUIRE_RUST", "").strip() == "1":
             self.assertTrue(
@@ -265,6 +287,24 @@ class TestRustAccelParity(unittest.TestCase):
                 mae = float(np.abs(r_arr - p_arr).mean())
                 self.assertLess(mae, 1.5, f"LiveGlitchBackdrop Rust vs Python MAE too high: {mae:.3f}")
 
+        # 2x2 tiny canvas & non-finite phases must match between Rust and Python without errors.
+        tiny = Image.fromarray(np.full((2, 2, 3), 128, dtype=np.uint8), mode="RGB")
+        tiny_shader = LiveGlitchBackdrop(tiny, 2, 2, seed=2007)
+        for phase in (0.0, 0.75, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(tiny_phase=phase):
+                r_tiny = np.asarray(tiny_shader.render(phase))
+                with mock.patch.dict(os.environ, {"JEV_DISABLE_RUST": "1"}):
+                    p_tiny = np.asarray(tiny_shader.render(phase))
+                self.assertEqual(r_tiny.shape, (2, 2, 4))
+                np.testing.assert_array_equal(r_tiny, p_tiny)
+
+        # Non-finite glitch_strength in __init__ normalizes to 0.0 identically across Rust and Python.
+        s_nan = LiveGlitchBackdrop(src_img, 32, 32, seed=2007, glitch_strength=float("nan"))
+        s_zero = LiveGlitchBackdrop(src_img, 32, 32, seed=2007, glitch_strength=0.0)
+        self.assertEqual(s_nan.glitch_strength, 0.0)
+        self.assertTrue(np.all(np.isfinite(s_nan.edge_1d)))
+        np.testing.assert_array_equal(np.asarray(s_nan.render(0.5)), np.asarray(s_zero.render(0.5)))
+
     def test_ink_layers_bgr_and_whitened_ink_layers_parity(self) -> None:
         rng = np.random.default_rng(99)
         for shape in ((1, 1, 3), (79, 113, 3)):
@@ -293,6 +333,73 @@ class TestRustAccelParity(unittest.TestCase):
         flat = np.full((48, 48, 3), (30, 30, 30), dtype=np.uint8)
         self.assertEqual(list(fast_cv.ink_layers(flat)), [])
 
+    def test_project_bgr_planes_high_gain_cancelling_and_pastel_parity(self) -> None:
+        # (a) Large opposite-signed weights that previously clamped at +/-8192 in i32 Q16.
+        rng = np.random.default_rng(123)
+        img_a = rng.integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+        w_a = np.array([[100.0, -100.0, 0.0, 0.0]], dtype=np.float32)
+        r_planes = jev_fast.project_bgr_planes(img_a, w_a)
+        self.assertIsNotNone(r_planes)
+        assert r_planes is not None
+        p_a = cv.transform(img_a, w_a)
+        self.assertEqual(int(np.max(np.abs(r_planes[0].astype(np.int16) - p_a.astype(np.int16)))), 0)
+
+        # (b) 72x72 low-contrast (64,64,64) board with +1 G (64 px) and +1 R (81 px) blocks.
+        img_b = np.full((72, 72, 3), (64, 64, 64), dtype=np.uint8)
+        img_b[10:18, 10:18] = (64, 65, 64)  # 8x8 = 64 px
+        img_b[40:49, 40:49] = (64, 64, 65)  # 9x9 = 81 px
+        r_b = list(fast_cv.ink_layers(img_b))
+        with mock.patch.dict(os.environ, {"JEV_DISABLE_RUST": "1"}):
+            p_b = list(fast_cv.ink_layers(img_b))
+        self.assertEqual(len(r_b), len(p_b))
+        self.assertEqual(sorted(int((x > 0).sum()) for x in r_b), [64, 81])
+        self.assertEqual(sorted(int((x > 0).sum()) for x in p_b), [64, 81])
+        for rp, pp in zip(r_b, p_b, strict=True):
+            self.assertLessEqual(int(np.max(np.abs(rp.astype(np.int16) - pp.astype(np.int16)))), 1)
+
+        # (c) 256x256 +/-2 pastel board: zero Q16 corruption vs OpenCV cv.transform.
+        pastel = np.full((256, 256, 3), (235, 240, 245), dtype=np.uint8)
+        pastel[20:100, 20:100] = (237, 238, 245)
+        pastel[130:210, 130:210] = (235, 242, 243)
+        pastel[40:90, 150:200] = (233, 240, 247)
+        r_c = list(fast_cv.ink_layers(pastel))
+        with mock.patch.dict(os.environ, {"JEV_DISABLE_RUST": "1"}):
+            p_c = list(fast_cv.ink_layers(pastel))
+        self.assertEqual(len(r_c), len(p_c))
+        for rp, pp in zip(r_c, p_c, strict=True):
+            self.assertLessEqual(int(np.max(np.abs(rp.astype(np.int16) - pp.astype(np.int16)))), 1)
+
+        # (d) No Q16 half-tie quantization vs OpenCV cv.transform on [1,0,0] * 2.5000002 & random weights.
+        px_tie = np.array([[[1, 0, 0]]], dtype=np.uint8)
+        w_tie = np.array([[2.5000002, 0.0, 0.0, 0.0]], dtype=np.float32)
+        r_tie = jev_fast.project_bgr_planes(px_tie, w_tie)
+        self.assertIsNotNone(r_tie)
+        assert r_tie is not None
+        p_tie = cv.transform(px_tie, w_tie)
+        self.assertEqual(int(r_tie[0][0, 0]), 3)
+        self.assertEqual(int(r_tie[0][0, 0]), int(p_tie[0, 0]))
+
+        w_rand = np.vstack(
+            [
+                np.array([[100.0, -100.0, 2.5000002, 0.0]], dtype=np.float32),
+                rng.uniform(-50.0, 50.0, size=(2, 4)).astype(np.float32),
+            ]
+        )
+        r_rand = jev_fast.project_bgr_planes(img_a, w_rand)
+        self.assertIsNotNone(r_rand)
+        assert r_rand is not None
+        for row, rp in zip(w_rand, r_rand, strict=True):
+            cp = cv.transform(img_a, row[None, :])
+            self.assertEqual(int(np.max(np.abs(rp.astype(np.int16) - cp.astype(np.int16)))), 0)
+
+        # (e) Extreme/non-finite transform fallback path remains safe and finite.
+        extreme = np.array([[1e12, -1e12, 0.0, 128.0]], dtype=np.float32)
+        px = np.array([[[10, 10, 5], [11, 10, 5], [10, 11, 5]]], dtype=np.uint8)
+        ext_out = jev_fast.project_bgr_planes(px, extreme)
+        self.assertIsNotNone(ext_out)
+        assert ext_out is not None
+        np.testing.assert_array_equal(ext_out[0], np.array([[128, 255, 0]], dtype=np.uint8))
+
     def test_nms_xywh_exact_parity_and_edge_cases(self) -> None:
         rng = np.random.default_rng(2026)
         n = 500
@@ -316,6 +423,66 @@ class TestRustAccelParity(unittest.TestCase):
 
         self.assertEqual(fast_cv.nms_xywh([], []), [])
         self.assertEqual(fast_cv.nms_xywh([[5, 5, 10, 10]], [0.8]), [0])
+
+    def test_nms_xywh_f64_exact_precision_parity(self) -> None:
+        # Nested boxes where area + karea = 18,033,009 loses 1 bit in float32, falsely suppressing box 1.
+        nested_boxes = [[0, 0, 6002, 2003], [0, 0, 3001, 2003]]
+        nested_scores = [0.9, 0.8]
+        r_nested = fast_cv.nms_xywh(nested_boxes, nested_scores, iou_threshold=0.5)
+        with mock.patch.dict(os.environ, {"JEV_DISABLE_RUST": "1"}):
+            p_nested = fast_cv.nms_xywh(nested_boxes, nested_scores, iou_threshold=0.5)
+        self.assertEqual(r_nested, [0, 1])
+        self.assertEqual(r_nested, p_nested)
+
+        # Float64 scores that collide when truncated to float32 must preserve exact ordering.
+        dup_boxes = [[0, 0, 10, 10], [0, 0, 10, 10]]
+        tight_scores = [0.50000001, 0.50000002]
+        r_tight = fast_cv.nms_xywh(dup_boxes, tight_scores, iou_threshold=0.5)
+        with mock.patch.dict(os.environ, {"JEV_DISABLE_RUST": "1"}):
+            p_tight = fast_cv.nms_xywh(dup_boxes, tight_scores, iou_threshold=0.5)
+        self.assertEqual(r_tight, [1])
+        self.assertEqual(r_tight, p_tight)
+
+        # Signed zero tie-breaking matches Python sorted() index stability.
+        r_zero = fast_cv.nms_xywh(dup_boxes, [-0.0, 0.0], iou_threshold=0.5)
+        with mock.patch.dict(os.environ, {"JEV_DISABLE_RUST": "1"}):
+            p_zero = fast_cv.nms_xywh(dup_boxes, [-0.0, 0.0], iou_threshold=0.5)
+        self.assertEqual(r_zero, [0])
+        self.assertEqual(r_zero, p_zero)
+
+        # Unaligned float64/float32 numpy buffers are transparently aligned before crossing FFI.
+        unaligned_boxes = np.frombuffer(bytearray(33), np.float64, offset=1).reshape(1, 4)
+        unaligned_boxes[:] = [[10.0, 20.0, 30.0, 40.0]]
+        unaligned_scores = np.frombuffer(bytearray(9), np.float64, offset=1)
+        unaligned_scores[:] = [0.9]
+        self.assertFalse(unaligned_boxes.flags.aligned)
+        self.assertFalse(unaligned_scores.flags.aligned)
+        u_kept = jev_fast.nms_xywh(unaligned_boxes, unaligned_scores, iou_threshold=0.5)
+        self.assertIsNotNone(u_kept)
+        assert u_kept is not None
+        self.assertEqual(u_kept.tolist(), [0])
+
+        unaligned_w = np.frombuffer(bytearray(17), np.float32, offset=1).reshape(1, 4)
+        unaligned_w[:] = [[1.0, 0.0, 0.0, 0.0]]
+        self.assertFalse(unaligned_w.flags.aligned)
+        u_proj = jev_fast.project_bgr_planes(np.array([[[42, 0, 0]]], dtype=np.uint8), unaligned_w)
+        self.assertIsNotNone(u_proj)
+        assert u_proj is not None
+        self.assertEqual(int(u_proj[0][0, 0]), 42)
+
+        # Legacy ABI-1 DLL lacking jev_nms_xywh_f64 cleanly falls back to jev_nms_xywh.
+        real_lib = jev_fast._ensure_loaded()
+        self.assertIsNotNone(real_lib)
+        assert real_lib is not None
+
+        class _LegacyLibProxy:
+            jev_nms_xywh = real_lib.jev_nms_xywh
+
+        with mock.patch.object(jev_fast, "_ensure_loaded", return_value=_LegacyLibProxy()):
+            kept = jev_fast.nms_xywh([[0, 0, 10, 10], [1, 1, 10, 10]], [0.9, 0.8], iou_threshold=0.5)
+            self.assertIsNotNone(kept)
+            assert kept is not None
+            self.assertEqual(kept.tolist(), [0])
 
     def test_hausdorff_l2_masks_exact_parity(self) -> None:
         rng = np.random.default_rng(314)
@@ -389,10 +556,10 @@ class TestRustAccelParity(unittest.TestCase):
         self.assertEqual([it["box_xywh"] for it in items_r], [it["box_xywh"] for it in items_p])
         self.assertEqual(items_r[0]["box_xywh"], (1176, 599, 21, 30))
 
-        # Exact boolean stroke verification parity (<= MAX_DISTANCE) & tight distance match.
+        # Exact boolean stroke verification parity (<= MAX_DISTANCE) & exact L2 EDT match.
         for dr, dp in zip(dists_r, dists_p, strict=True):
             self.assertEqual(dr <= ranking.MAX_DISTANCE, dp <= ranking.MAX_DISTANCE)
-            self.assertLess(abs(dr - dp), 0.35)
+            self.assertLess(abs(dr - dp), 1e-4)
         self.assertLessEqual(dists_r[0], ranking.MAX_DISTANCE)
 
     def test_ffi_wrapper_validation_rejects_bad_shapes(self) -> None:
