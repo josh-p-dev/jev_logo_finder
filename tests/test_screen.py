@@ -48,6 +48,68 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(hit["box_xywh"], self.target)
         self.assertEqual(hit["metrics"]["waves"], 1)
 
+    def test_auto_reuses_local_proposals_and_always_rechecks_with_jev(self):
+        cache = finder.AutoProposalCache()
+        self.ask.side_effect = [
+            {"answers": {str(i): {"noul": p} for i, p in enumerate(scores)}}
+            for scores in ([0.9] + [0.1] * 11, [0.1] * 12)
+        ]
+        with patch.object(finder, "windows", wraps=finder.windows) as scan:
+            first, second = [
+                finder.find(self.board.copy(), self.ref.copy(), "mock", mode="auto", proposal_cache=cache)
+                for _ in range(2)
+            ]
+            scan.assert_called_once()
+        self.assertFalse(first["window_cache_hit"])
+        self.assertTrue(second["window_cache_hit"])
+        self.assertEqual(first["box_xywh"], self.target)
+        self.assertEqual(first["candidates"], second["candidates"])
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertEqual(self.ask.call_args_list[0], self.ask.call_args_list[1])
+        self.assertIsNone(second["box_xywh"])
+        self.assertEqual(second["decision"], "no_screen_support")
+
+    def test_local_proposal_cache_requires_the_same_board_and_reference(self):
+        cache = finder.AutoProposalCache()
+        board, ref = self.board, self.ref
+        first = cache.get(board, ref)
+        self.assertIs(first, cache.get(board.copy(), ref.copy()))
+        board[0, 0, 0] ^= 1
+        second = cache.get(board, ref)
+        self.assertIsNot(first, second)
+        ref[0, 0, 0] ^= 1
+        third = cache.get(board, ref)
+        self.assertIsNot(second, third)
+        self.assertIsNot(third, cache.get(board.reshape(64, -1, 3), ref))
+
+    def test_explicit_screen_does_not_reuse_default_auto_pool(self):
+        cache = finder.AutoProposalCache()
+        self.ask.return_value = {
+            "answers": {str(i): {"noul": p} for i, p in enumerate([0.9] + [0.1] * 7)}
+        }
+        with patch.object(cache, "get", side_effect=AssertionError("unexpected cache lookup")):
+            hit = finder.find(self.board, self.ref, "mock", mode="auto", screen=8, proposal_cache=cache)
+        self.assertEqual(len(hit["candidates"]), 8)
+
+    def test_first_auto_click_uses_local_preview_and_fresh_rank(self):
+        cache = finder.AutoProposalCache()
+        self.ask.return_value = {
+            "answers": {str(i): {"noul": p} for i, p in enumerate([0.9] + [0.1] * 11)}
+        }
+        with (
+            patch.object(finder, "windows", wraps=finder.windows) as scan,
+            patch.object(finder, "shortlist", wraps=finder.shortlist) as contours,
+        ):
+            cache.prepare(self.board, self.ref)
+            self.ask.assert_not_called()
+            hit = finder.find(self.board, self.ref, "mock", mode="auto", proposal_cache=cache)
+            scan.assert_called_once()
+            contours.assert_called_once()
+        self.ask.assert_called_once()
+        self.assertTrue(hit["window_cache_hit"])
+        self.assertEqual(hit["decision"], "verified_rank")
+        self.assertEqual(hit["box_xywh"], self.target)
+
     def test_consensus_accepts_moderate_positive(self):
         # Connect the three strokes so both retrieval methods can find the mark.
         cv.line(self.ref, (10, 18), (28, 18), (255, 255, 255), 2)

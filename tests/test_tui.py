@@ -895,6 +895,29 @@ class TestLauncherTui(unittest.TestCase):
         }
         """)
 
+    def test_live_logo_timing_and_selection_survive_replay_export(self) -> None:
+        self._run_hunt_canvas("""
+        resetHuntState({mode: "logo", startedAt: ms - 140});
+        let closed = false;
+        activeEventSource = {close: () => {closed = true;}};
+        const outcome = {status: "found", decision: "verified_rank", matches: [match], search_ms: 650};
+        ms += 710;
+        emit({...outcome, type: "result"});
+        assert.equal(state().clickToResultMs, 850);
+        assert.equal(state().searchMs, 650);
+        assert.equal(state().matches, 1);
+        assert.equal(closed, false);
+        enterArrangeMode();
+        ms += 1300;
+        emit({...outcome, type: "complete", saved_dir: "saved"});
+        assert.equal(state().clickToResultMs, 850);
+        assert.equal(state().viewMode, "arrange");
+        assert.equal(hunt.savedDir, "saved");
+        assert.equal(closed, true);
+        start();
+        assert.equal(state().clickToResultMs, null);
+        """)
+
     def test_hunt_veto_labels_targets_and_inspection(self) -> None:
         self._run_hunt_canvas("""
         const reject = {type: "causal_check", accepted: false, box_xywh: [450, 220, 28, 30],
@@ -1691,6 +1714,99 @@ class TestLauncherTui(unittest.TestCase):
             self.assertFalse(checks[1]["accepted"])
         finally:
             srv.stop()
+
+    def test_same_second_logo_exports_do_not_overwrite_each_other(self) -> None:
+        from jev_finder.tui import engine
+
+        board = Image.new("RGB", (100, 100))
+        source = Path(self._data_tmp.name) / "board.png"
+        board.save(source)
+        with mock.patch.object(engine, "REPO_ROOT", source.parent), mock.patch.object(engine, "datetime") as clock:
+            clock.now.return_value.strftime.return_value = "20260101_000000"
+            dirs = [
+                engine.save_live_run_artifacts(
+                    source, board, {"size_wh": [100, 100], "status": "found", "box_xywh": [x, 25, 20, 20]}
+                )
+                for x in (10, 70)
+            ]
+        self.assertNotEqual(*dirs)
+        self.assertEqual([json.loads((d / "result.json").read_text())["box_xywh"][0] for d in dirs], [10, 70])
+
+    def test_live_logo_reuses_only_exact_board_bytes_and_streams_before_export(self) -> None:
+        import threading
+
+        from jev_finder import finder, replay
+        from jev_finder.tui import engine, web_preview
+
+        root = Path(self._data_tmp.name)
+        server = WebPreviewServer(data_dir=root)
+
+        def png(color):
+            stream = io.BytesIO()
+            Image.new("RGB", (320, 180), color).save(stream, format="PNG")
+            return stream.getvalue()
+
+        first, second = png("red"), png("blue")
+        server._store.add_board("same.png", second)
+        chosen = server._store.add_board("same.png", first)
+        entered, release = threading.Event(), threading.Event()
+
+        def export(*args, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(timeout=5))
+            return engine.save_live_run_artifacts(*args, **kwargs)
+
+        outcome = {
+            "mode": "rank", "requested_mode": "auto", "status": "found",
+            "decision": "verified_rank", "box_xywh": [20, 40, 25, 30],
+            "size_wh": [320, 180], "search_ms": 635,
+            "metrics": {"requests": 1, "input_tokens": 250},
+        }
+        with (
+            mock.patch.object(web_preview, "_decode_image_bgr", wraps=_decode_image_bgr) as decode,
+            mock.patch.object(finder, "find", return_value=outcome) as find,
+            mock.patch.object(web_preview, "save_live_run_artifacts", side_effect=export),
+            mock.patch.object(replay, "read_image", wraps=replay.read_image) as replay_read,
+            mock.patch.object(engine, "REPO_ROOT", root),
+        ):
+            logo_id = server._store.get_snapshot()["selected_logo_id"]
+            with (
+                mock.patch.object(finder.Jev, "ask") as ask,
+                mock.patch.object(server._store, "get_saved_api_key") as read_key,
+            ):
+                with server._preview_lock:
+                    self.assertFalse(server._prepare_logo_preview(chosen["id"], logo_id))
+                    decode.assert_not_called()
+                self.assertTrue(server._prepare_logo_preview(chosen["id"], logo_id))
+                read_key.assert_not_called()
+                ask.assert_not_called()
+                find.assert_not_called()
+            self.assertEqual(decode.call_count, 2)  # board and reference
+            job = server._create_hunt_job({"mode": "logo", "api_key": "placeholder", "board_id": chosen["id"]})
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                self.assertFalse(job.done)
+                self.assertEqual(job.events[-1]["type"], "result")
+                self.assertEqual(job.events[-1]["box_xywh"], outcome["box_xywh"])
+                self.assertNotIn("saved_dir", job.events[-1])
+            finally:
+                release.set()
+                with job.cond:
+                    self.assertTrue(job.cond.wait_for(lambda: job.done, timeout=5))
+            done = job.events[-1]
+            self.assertEqual(done["type"], "complete")
+            saved = server._store.get_run(done["saved_run_id"])["events"]
+            self.assertNotIn("result", [e["type"] for e in saved])
+            self.assertTrue((Path(done["saved_dir"]) / "replay.html").is_file())
+            replay_read.assert_called_once_with(server._logo_path)
+            self.assertEqual(decode.call_count, 2)
+            self.assertIs(find.call_args.kwargs["proposal_cache"], server._proposal_cache)
+            used = find.call_args.args[0]
+            self.assertFalse(used.flags.writeable)
+            self.assertEqual(used[0, 0].tolist(), [0, 0, 255])
+            self.assertEqual(server._decode_board(second)[0, 0].tolist(), [255, 0, 0])
+            self.assertIsNot(server._decode_board(first), used)
+            self.assertEqual(decode.call_count, 4)
 
     def test_auto_rank_reports_selected_crop_beyond_first_four_in_saved_replays(self) -> None:
         from jev_finder import finder

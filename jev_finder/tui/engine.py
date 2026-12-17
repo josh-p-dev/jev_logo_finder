@@ -18,11 +18,14 @@ import getpass
 import inspect
 import json
 import os
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
 from PIL import Image, ImageDraw
 
 from jev_finder.tui.compositor import (
@@ -464,7 +467,7 @@ def resolve_byo_api_key(*, interactive_prompt: bool = True) -> str:
 
 
 def save_live_run_artifacts(
-    board_path: Path,
+    board_path: Path | np.ndarray,
     board_pil: Image.Image,
     result: dict[str, Any],
     *,
@@ -482,15 +485,22 @@ def save_live_run_artifacts(
             )
             else Path.cwd()
         )
-        out_dir = base_root / ".local" / "runs" / stamp
-    out_dir.mkdir(parents=True, exist_ok=True)
+        runs = base_root / ".local" / "runs"
+        out_dir = runs / stamp
+        try:
+            out_dir.mkdir(parents=True)
+        except FileExistsError:
+            # The next search can finish while the previous replay is exporting.
+            out_dir = Path(tempfile.mkdtemp(dir=runs, prefix=stamp + "_"))
+    else:
+        out_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. result.json (exact solver receipt — zero API key fields!)
     json_path = out_dir / "result.json"
     json_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
     # 2. marked.jpg (board with high-contrast target lock box or clean NO MATCH watermark)
-    marked = board_pil.convert("RGB").copy()
+    marked = board_pil.convert("RGB")
     md = ImageDraw.Draw(marked)
     box = result.get("box_xywh")
     if box is not None and len(box) == 4:
@@ -507,7 +517,7 @@ def save_live_run_artifacts(
             crop_target = raw_cands[0].get("estimate") or raw_cands[0].get("box_xywh")
     if crop_target is not None and len(crop_target) == 4:
         cx, cy, cw, ch = _expand_context_box(tuple(int(v) for v in crop_target), board_pil.size)
-        crop_img = board_pil.convert("RGB").crop((cx, cy, cx + cw, cy + ch))
+        crop_img = board_pil.crop((cx, cy, cx + cw, cy + ch)).convert("RGB")
     else:
         crop_img = board_pil.convert("RGB")
     crop_img.save(out_dir / "crop.png", format="PNG")
@@ -683,7 +693,7 @@ def run_live_search(
 
     # Load EXIF-upright RGBA view via imaging.py (BGR -> RGB) so overlays match solver coordinates 1:1
     if board_cv.ndim == 3 and board_cv.shape[2] >= 3:
-        board_pil = Image.fromarray(board_cv[:, :, 2::-1], mode="RGB").convert("RGBA")
+        board_pil = Image.fromarray(cv2.cvtColor(board_cv, cv2.COLOR_BGR2RGBA))
     else:
         board_pil = Image.open(board_path).convert("RGBA")
 
@@ -691,7 +701,7 @@ def run_live_search(
     payload = payload_from_live_result(result, board_pil, where=display_prompt, mode=resolved_mode)
     if save_artifacts:
         saved_dir = save_live_run_artifacts(
-            board_path,
+            board_cv,
             board_pil,
             result,
             logo_path=logo_path if not find_query else None,

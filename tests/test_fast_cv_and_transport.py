@@ -665,6 +665,24 @@ class FastCVAndFinderTests(unittest.TestCase):
         self.assertEqual(len(candidates), 4)
         for _, (x, y, w, h) in candidates:
             self.assertEqual((x % 8, y % 8, w, h), (2, 2, 4, 4))
+        with patch.object(cv, "findContours", side_effect=AssertionError("unexpected hierarchy")):
+            sizes = fast_cv._glyph_sizes(board[::2, ::2], min_side=2, scale=2)
+        self.assertEqual(sizes, [4] * count)
+
+    def test_large_glyph_sizes_match_hierarchy_with_holes_frames_and_specks(self):
+        mask = np.zeros((800, 800), np.uint8)
+        self.assertEqual(fast_cv._glyph_sizes(mask), [])
+        cv.rectangle(mask, (0, 0), (30, 30), 255, 1)
+        cv.rectangle(mask, (40, 50), (60, 90), 255, 1)
+        mask[100:103, 10:15] = 255
+        self.assertEqual(sorted(fast_cv._glyph_sizes(mask)), [5, 31, 41])
+        # A one-pixel island still turns its enclosing glyph into a frame,
+        # even at the minimum possible distance from the outside edge.
+        mask[2, 2] = 255
+        self.assertEqual(sorted(fast_cv._glyph_sizes(mask)), [5, 41])
+        # Coincident centers cannot be distinguished by a binary center map.
+        mask[67:74, 49:52] = 255
+        self.assertEqual(sorted(fast_cv._glyph_sizes(mask)), [5, 7])
 
     def test_crowded_shortlist_keeps_slightly_skewed_mark_over_extra_strokes(self):
         ref = np.zeros((80, 80), np.uint8)

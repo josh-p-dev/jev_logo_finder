@@ -866,11 +866,12 @@ def _aligned_correlations(
     corners = np.float32([[0, 0], [0, side - 1], [side - 1, 0], [side - 1, side - 1]])
     criteria = (cv.TERM_CRITERIA_COUNT | cv.TERM_CRITERIA_EPS, 10, 1e-4)
     result = scores.copy()
-    for i, patch in enumerate(patches):
+
+    def align(i: int) -> None:
         try:
             score, warp = cv.findTransformECC(
                 target,
-                fit(patch, side, 1),
+                fit(patches[i], side, 1),
                 np.eye(2, 3, dtype=np.float32),
                 cv.MOTION_AFFINE,
                 criteria,
@@ -880,7 +881,7 @@ def _aligned_correlations(
         except cv.error as exc:
             if exc.code != cv.Error.StsNoConv:
                 raise
-            continue
+            return
         # Limit each corner's motion to one coarse cell per axis. The source
         # box and the pixels Jev sees always stay in the original coordinates.
         shifted = cv.transform(corners[None], warp)[0]
@@ -890,6 +891,13 @@ def _aligned_correlations(
             and score > scores[i]
         ):
             result[i] = min(score, 1.0)
+
+    # Each ECC fit operates on its own warp and writes a distinct score.
+    if len(patches) >= 32:
+        list(_get_pool().map(align, range(len(patches))))
+    else:
+        for i in range(len(patches)):
+            align(i)
     return result
 
 
@@ -919,8 +927,44 @@ def _snap_box_from_ink(
     return best_b if (best_b is not None and best_ov > 0.3) else box
 
 
+def _component_stats(mask: np.ndarray) -> np.ndarray:
+    """Foreground bounding boxes and areas. Even temporary labels can exceed 16 bits."""
+    if hasattr(cv, "connectedComponentsWithStatsWithAlgorithm") and hasattr(cv, "CCL_BBDT"):
+        stats = cv.connectedComponentsWithStatsWithAlgorithm(mask, 8, cv.CV_32S, cv.CCL_BBDT)[2]
+    else:
+        stats = cv.connectedComponentsWithStats(mask, connectivity=8, ltype=cv.CV_32S)[2]
+    return stats[1:]
+
+
+def _may_have_frames(shape: tuple[int, int], stats: np.ndarray) -> bool:
+    """Conservatively detect possible foreground islands inside enclosing frames."""
+    x, y, w, h = stats[:, :4].T
+    large = (w >= 5) & (h >= 5)
+    if not large.any():
+        return False
+    # An enclosed component needs both a frame pixel and a separating
+    # background pixel on each side. Its box center must therefore lie in
+    # the frame box inset by two pixels. Include even single-pixel islands.
+    centers = np.zeros(shape, np.uint8)
+    centers[y + h // 2, x + w // 2] = 1
+    counts = cv.integral(centers)
+    if counts[-1, -1] != len(stats):  # coincident centers
+        return True
+    left, top = x[large] + 2, y[large] + 2
+    right, bottom = (x + w)[large] - 2, (y + h)[large] - 2
+    inside = counts[bottom, right] - counts[top, right] - counts[bottom, left] + counts[top, left]
+    return bool((inside > 1).any())
+
+
 def _glyph_sizes(mask: np.ndarray, *, min_side: int = 3, scale: int = 1) -> list[int]:
     """Measure foreground components, skipping holes and enclosing frames."""
+    if mask.size >= _LARGE_PIXELS:
+        stats = _component_stats(mask)
+        if not _may_have_frames(mask.shape, stats):
+            w, h = stats[:, 2:4].T
+            keep = (w >= min_side) & (h >= min_side)
+            return (np.maximum(w[keep], h[keep]) * scale).tolist()
+
     contours, tree = cv.findContours(mask, cv.RETR_TREE, cv.CHAIN_APPROX_SIMPLE)
     if tree is None:
         return []
@@ -995,24 +1039,9 @@ def shortlist(
         sdepth = cv.CV_32S if (ink2x.size * 255) < 2_000_000_000 else cv.CV_64F
         fut_integral = pool.submit(cv.integral, ink2x, sdepth=sdepth)
 
-        # Dense masks can overflow 16-bit labels before OpenCV returns a count.
-        if hasattr(cv, "connectedComponentsWithStatsWithAlgorithm") and hasattr(
-            cv, "CCL_BBDT"
-        ):
-            n_cc, _, stats, _ = cv.connectedComponentsWithStatsWithAlgorithm(
-                mask2x, 8, cv.CV_32S, cv.CCL_BBDT
-            )
-        else:
-            n_cc, _, stats, _ = cv.connectedComponentsWithStats(
-                mask2x, connectivity=8, ltype=cv.CV_32S
-            )
-
-        if n_cc <= 1:
-            boxes2x = np.empty((0, 4), dtype=np.int32)
-        else:
-            st = stats[1:]
-            keep = (st[:, cv.CC_STAT_WIDTH] >= 2) & (st[:, cv.CC_STAT_HEIGHT] >= 2)
-            boxes2x = st[keep, :4].astype(np.int32)
+        st = _component_stats(mask2x)
+        keep = (st[:, cv.CC_STAT_WIDTH] >= 2) & (st[:, cv.CC_STAT_HEIGHT] >= 2)
+        boxes2x = st[keep, :4]
 
         ref_ink, ref_mask, _, _, _ = fut_ref.result()
         if ref_mask is None:
@@ -1376,6 +1405,7 @@ def proposals(
     any_angle: bool = False,
     rotation_mode: str | None = None,
     n_angles: int = 72,
+    primary_windows=None,
 ):
     """Merge contour proposals with spatially distinct dense window matches."""
     qt, aa = _resolve_rotation_mode(quarter_turns, any_angle, rotation_mode)
@@ -1403,7 +1433,10 @@ def proposals(
         else:
             for channel, plane in enumerate(layers):
                 for k in range(4 if qt else 1):
-                    for sc, box in windows(plane, np.rot90(ref, k), limit=limit // 2):
+                    hits = primary_windows if channel == 0 and k == 0 else None
+                    if hits is None:
+                        hits = windows(plane, np.rot90(ref, k), limit=limit // 2)
+                    for sc, box in hits:
                         dense.append((sc, box, k, float(k * 90), channel))
         dense.sort(reverse=True)
         max_win = limit // 2
