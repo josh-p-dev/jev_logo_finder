@@ -2265,6 +2265,7 @@ _HTML_PAGE = f"""<!doctype html>
     refineCount: 0,
     checks: [],
     matches: [],
+    alternatives: [],
     categories: [],
     categoryCounts: {{}},
     selectedMatchIdx: 0,
@@ -2355,10 +2356,17 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.categoryCounts = counts;
   }}
 
+  // Find One can pass several checks without a unique winner. Keep these
+  // inspectable in both views without changing the final match count.
+  function inspectionItems() {{
+    return hunt.alternatives.length ? hunt.alternatives : hunt.matches;
+  }}
+
   function getFilteredMatches(applySort = true) {{
     const list = [];
-    for (let i = 0; i < hunt.matches.length; i++) {{
-      const m = hunt.matches[i];
+    const items = inspectionItems();
+    for (let i = 0; i < items.length; i++) {{
+      const m = items[i];
       const cIdx = Number(m.category_index ?? 0);
       if (hunt.activeCatFilter >= 0 && cIdx !== hunt.activeCatFilter) continue;
       list.push({{ m, origIdx: i }});
@@ -2420,7 +2428,7 @@ _HTML_PAGE = f"""<!doctype html>
   }}
 
   function triggerCameraWhip(origIdx, dirHint = 0, mode = "whip") {{
-    const target = hunt.matches[origIdx];
+    const target = inspectionItems()[origIdx];
     if (!target || !Array.isArray(target.box_xywh)) return;
     hunt.selectedVetoIdx = -1;
     hunt.selectedMatchIdx = origIdx;
@@ -2491,7 +2499,7 @@ _HTML_PAGE = f"""<!doctype html>
   function diveIntoMatch(origIdx) {{
     hunt.viewMode = "inspect";
     hunt.lastHoveredCardIdx = -1;
-    if (hunt.matches[origIdx]) triggerCameraWhip(origIdx, 0, "dive");
+    if (inspectionItems()[origIdx]) triggerCameraWhip(origIdx, 0, "dive");
     else clearVetoSelection();
     updateDockButtons();
   }}
@@ -2501,7 +2509,7 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.selectedVetoIdx = -1;
     hunt.loupeFocus = null;
     whip.active = whip.locked = false;
-    if (hunt.matches.length) triggerCameraWhip(hunt.selectedMatchIdx);
+    if (inspectionItems().length) triggerCameraWhip(hunt.selectedMatchIdx);
   }}
 
   function enterArrangeMode() {{
@@ -2578,6 +2586,7 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.refineCount = 0;
     hunt.checks = [];
     hunt.matches = [];
+    hunt.alternatives = [];
     hunt.categories = [];
     hunt.categoryCounts = {{}};
     hunt.selectedMatchIdx = 0;
@@ -2637,6 +2646,60 @@ _HTML_PAGE = f"""<!doctype html>
   function speedText(nowMs = performance.now()) {{
     return formatDuration(hunt.running ? nowMs - hunt.startedAt
       : (hunt.searchMs > 0 ? hunt.searchMs : hunt.finishedElapsedMs));
+  }}
+
+  function noResultReason(decision) {{
+    if (hunt.isOffline) return "No local logo candidates matched this image.";
+    switch (decision) {{
+      case "ambiguous_match": return "Several locations passed. No single winner.";
+      case "decoy_veto": return "A candidate passed masking but failed identity.";
+      case "overlap_veto": return "The candidate boxes failed a location check.";
+      case "causal_veto": return "The visible and masked scores failed verification.";
+      default: return "No candidate cleared all checks.";
+    }}
+  }}
+
+  function matchAudit(m) {{
+    return {{
+      identity_choice: m.identity_choice ?? null,
+      identity_exact_prob: m.identity_exact_prob == null ? null : Number(m.identity_exact_prob),
+      identity_score: m.identity_score == null ? null : Number(m.identity_score),
+      identity_passed: m.identity_passed ?? null,
+      verificationMethod: String(m.verification_method || "causal_erase"),
+      relocations: Array.isArray(m.relocations) ? m.relocations : [],
+    }};
+  }}
+
+  function matchAuditLabel(m, precision = 1) {{
+    // The centered identity scores describe a failed check when a shifted search won.
+    if (m.verificationMethod === "relocated") {{
+      const details = m.relocations.filter(r => Number.isFinite(r?.detail))
+        .map(r => `${{Math.round(r.detail * 100)}}%`).join(" / ");
+      return details ? "RELOCATED · DETAIL " + details : "RELOCATED";
+    }}
+    return [
+      m.identity_exact_prob != null ? `EXACT ${{Math.round(m.identity_exact_prob * 100)}}%` : "",
+      m.identity_score != null ? `${{m.identity_score.toFixed(precision)}}/3` : "",
+    ].filter(Boolean).join(" · ");
+  }}
+
+  function failedCheckLines(check) {{
+    const values = {{ subject: check.identity_subject, attributes: check.identity_literal, pattern: check.identity_pattern }};
+    const failures = check.rejection_reasons.map(reason => {{
+      const value = values[reason];
+      return String(reason).toUpperCase() + (typeof value === "number" ? ` ${{Math.round(value * 100)}}%` : "");
+    }});
+    if (!failures.length) {{
+      if (check.identity_passed === false) failures.push("IDENTITY");
+      if (check.causal_passed === false) failures.push("MASK TEST");
+    }}
+    const lines = [];
+    for (const failure of failures) {{
+      if (!lines.length) lines.push("FAILED · " + failure);
+      else if (lines.at(-1).length + failure.length > 45) lines.push(failure);
+      else lines[lines.length - 1] += " · " + failure;
+    }}
+    return lines;
   }}
 
   function handleHuntEvent(ev) {{
@@ -2735,21 +2798,23 @@ _HTML_PAGE = f"""<!doctype html>
       if (cName) ensureCategorySlot(cIdx, cName);
       if (Array.isArray(box) && box.length === 4) {{
         const audit = {{
-          identity_choice: ev.identity_choice ?? null,
-          identity_exact_prob: ev.identity_exact_prob == null ? null : Number(ev.identity_exact_prob),
-          identity_score: ev.identity_score == null ? null : Number(ev.identity_score),
-          identity_passed: ev.identity_passed ?? null,
+          ...matchAudit(ev),
+          identity_subject: ev.identity_subject,
+          identity_literal: ev.identity_literal,
+          identity_pattern: ev.identity_pattern,
+          causal_passed: ev.causal_passed,
+          rejection_reasons: Array.isArray(ev.rejection_reasons) ? ev.rejection_reasons : [],
         }};
         hunt.checks.push({{
           ...audit,
           index: Number(ev.index ?? hunt.checks.length),
           regionBox: ev.region_xywh || box,
+          firstProposal: ev.geometry_passed === false ? (ev.first_check?.proposal ?? ev.proposal) : null,
           box,
           score: show,
           hidden: hide,
           causalDrop: drop,
           accepted: acc,
-          verificationMethod: String(ev.verification_method || "causal_erase"),
           category: cName,
           categoryIndex: cIdx,
           addedAt: nowS,
@@ -2781,11 +2846,11 @@ _HTML_PAGE = f"""<!doctype html>
           : "OFFLINE RUST+CV · RUNNER-UP";
         hunt.storyLine = "Local Rust + OpenCV shortlist running with zero API calls.";
       }} else {{
-        hunt.stageHead = acc
-          ? `CAUSAL ERASE · #${{hunt.matches.length}} LOCKED (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%)`
-          : `CAUSAL ERASE · DECOY VETOED (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%)`;
+        const stage = ev.verification_method === "relocated" ? "RELOCATED"
+          : ev.verification_method === "context_retry" ? "CONTEXT RETRY" : "VERIFICATION";
+        hunt.stageHead = `${{stage}} · ${{acc ? "PASSED" : "REJECTED"}} (${{Math.round(show * 100)}}% -> ${{Math.round(hide * 100)}}%)`;
         hunt.storyLine = acc
-          ? `Erasing only the target drops Jev from ${{Math.round(show * 100)}}% to ${{Math.round(hide * 100)}}% — proof it isn't bluffing!`
+          ? "Candidate passed. Comparing locations before selecting the final result."
           : "This candidate failed verification. Select its magenta brackets to inspect the scores.";
       }}
       sfx.eraseZap();
@@ -2806,11 +2871,21 @@ _HTML_PAGE = f"""<!doctype html>
           index: Number(c.index ?? idx),
           query: String(c.query || `category ${{idx + 1}}`),
           status: String(c.status || (c.count > 0 ? "found" : "uncertain")),
+          decision: c.decision,
           count: Number(c.count ?? (Array.isArray(c.matches) ? c.matches.length : 0)),
           matches: Array.isArray(c.matches) ? c.matches : [],
         }}));
       }}
-      if (Array.isArray(ev.matches) && ev.matches.length > 0) {{
+      if (hunt.decision === "ambiguous_match") {{
+        // Old replays include the accepted checks but intentionally end with matches=[].
+        for (const m of hunt.matches.slice().sort((a, b) => b.score - a.score)) {{
+          if (!hunt.alternatives.some(other => vetoOverlap(buttonRect(...other.box_xywh), buttonRect(...m.box_xywh)))) {{
+            hunt.alternatives.push(m);
+          }}
+        }}
+        hunt.matches = [];
+        hunt.activeCatFilter = -1;
+      }} else if (Array.isArray(ev.matches) && ev.matches.length > 0) {{
         hunt.matches = ev.matches.map((m, i) => ({{
           box_xywh: m.box_xywh,
           center_xy: m.center_xy || [Math.round(m.box_xywh[0] + m.box_xywh[2] / 2), Math.round(m.box_xywh[1] + m.box_xywh[3] / 2)],
@@ -2822,10 +2897,7 @@ _HTML_PAGE = f"""<!doctype html>
           category: String(m.category || (hunt.categories[m.category_index ?? 0]?.query) || hunt.query || "matches"),
           category_index: Number(m.category_index ?? 0),
           category_rank: Number(m.category_rank ?? (i + 1)),
-          identity_choice: m.identity_choice ?? null,
-          identity_exact_prob: m.identity_exact_prob !== undefined && m.identity_exact_prob !== null ? Number(m.identity_exact_prob) : null,
-          identity_score: m.identity_score !== undefined && m.identity_score !== null ? Number(m.identity_score) : null,
-          identity_passed: m.identity_passed !== undefined ? Boolean(m.identity_passed) : null,
+          ...matchAudit(m),
         }}));
       }} else if (Array.isArray(ev.box_xywh) && ev.box_xywh.length === 4) {{
         const cName = hunt.categories[0]?.query || hunt.query || "matches";
@@ -2840,23 +2912,41 @@ _HTML_PAGE = f"""<!doctype html>
           category: cName,
           category_index: 0,
           category_rank: 1,
-          identity_choice: ev.identity_choice ?? null,
-          identity_exact_prob: ev.identity_exact_prob !== undefined && ev.identity_exact_prob !== null ? Number(ev.identity_exact_prob) : null,
-          identity_score: ev.identity_score !== undefined && ev.identity_score !== null ? Number(ev.identity_score) : null,
-          identity_passed: ev.identity_passed !== undefined ? Boolean(ev.identity_passed) : null,
+          ...matchAudit(ev),
         }}];
-      }} else if (Array.isArray(ev.matches)) {{
+      }} else if (Array.isArray(ev.matches) || ev.match_count === 0) {{
         hunt.matches = [];
       }}
       syncCategoriesFromMatches();
+      const items = inspectionItems();
+      // A later successful check supersedes earlier rejections at this location.
+      // Keep the original checks for audit and suppress only same-category overlays.
+      hunt.rankedVetoes = hunt.rankedVetoes.filter(idx => {{
+        const check = hunt.checks[idx];
+        const rect = buttonRect(...check.box);
+        // A failed wide localization can span several subjects. Only its own
+        // original proposal can identify a smaller hit inside that window.
+        const p = check.firstProposal;
+        const detail = Array.isArray(p) && inRect(p[0] + p[2] / 2, p[1] + p[3] / 2, rect)
+          ? buttonRect(...p) : null;
+        return !items.some(m => {{
+          if (m.category_index !== check.categoryIndex) return false;
+          const hit = buttonRect(...m.box_xywh);
+          return vetoOverlap(rect, hit, true) || (detail && vetoOverlap(detail, hit, true));
+        }});
+      }});
+      if (hunt.selectedVetoIdx >= 0 && !hunt.rankedVetoes.includes(hunt.selectedVetoIdx)) {{
+        hunt.selectedVetoIdx = -1;
+        whip.active = whip.locked = false;
+      }}
       // Select category 0's highest-scoring match first (locks onto primary mark / real TypeSafe logo!)
       let primaryIdx = 0;
-      if (hunt.matches.length > 0) {{
+      if (items.length > 0) {{
         let bestCat = Infinity;
         let bestScore = -1;
-        for (let i = 0; i < hunt.matches.length; i++) {{
-          const cIdx = Number(hunt.matches[i].category_index ?? 0);
-          const sc = Number(hunt.matches[i].score ?? 0);
+        for (let i = 0; i < items.length; i++) {{
+          const cIdx = Number(items[i].category_index ?? 0);
+          const sc = Number(items[i].score ?? 0);
           if (cIdx < bestCat || (cIdx === bestCat && sc > bestScore)) {{
             bestCat = cIdx;
             bestScore = sc;
@@ -2865,7 +2955,7 @@ _HTML_PAGE = f"""<!doctype html>
         }}
       }}
       // Final results may be re-ordered or deduplicated by the server.
-      const pinned = manualHit ? hunt.matches.findIndex(m => m.category_index === manualHit.category_index &&
+      const pinned = manualHit ? items.findIndex(m => m.category_index === manualHit.category_index &&
         m.box_xywh.every((v, i) => v === manualHit.box_xywh[i])) : -1;
       hunt.selectedMatchIdx = pinned >= 0 ? pinned : primaryIdx;
       if (manualHit && pinned < 0) whip.active = whip.locked = false;
@@ -2891,20 +2981,23 @@ _HTML_PAGE = f"""<!doctype html>
         }} else {{
           hunt.stageHead = hunt.isDemo
             ? `RECORDED JEV RUN · ${{mc}} MATCH${{mc > 1 ? "ES" : ""}}${{catSummary}}`
-            : `LOCKED ${{mc}} REAL MATCH${{mc > 1 ? "ES" : ""}}${{catSummary}}`;
+            : `${{mc}} MATCH${{mc > 1 ? "ES" : ""}}${{catSummary}}`;
           hunt.storyLine = mc > 1
             ? `Found ${{mc}} verified hits. Press [G] for Match Grid or [<- / ->] to step across targets.`
-            : `Causal erase verified exact box [${{hunt.matches[0].box_xywh.join(", ")}}] — press [G] for Match Grid or [S] for Search.`;
+            : `Selected [${{hunt.matches[0].box_xywh.join(", ")}}]. Press [G] for Match Grid or [S] for Search.`;
         }}
-        if (hunt.autoArrangeOnDone) {{
-          hunt.autoArrangeOnDone = false;
-          enterArrangeMode();
-        }}
+      }} else if (hunt.decision === "ambiguous_match") {{
+        hunt.stageHead = "AMBIGUOUS · NO SINGLE WINNER";
+        hunt.storyLine = items.length
+          ? `${{items.length}} candidates passed. Press [G] to compare them or use the arrow keys to inspect each location.`
+          : noResultReason(hunt.decision);
       }} else {{
-        hunt.stageHead = hunt.isOffline ? "OFFLINE LOGO MATCH · NO CANDIDATES" : "NO MATCH · CLEAN ABSTENTION (EXIT 2)";
-        hunt.storyLine = hunt.isOffline
-          ? "No local logo candidates matched this image."
-          : "Nothing passed the live causal erase gate — Jev cleanly refused instead of hallucinating!";
+        hunt.stageHead = hunt.isOffline ? "OFFLINE LOGO MATCH · NO CANDIDATES" : "NO VERIFIED MATCH · EXIT 2";
+        hunt.storyLine = noResultReason(hunt.decision);
+      }}
+      if (items.length && hunt.autoArrangeOnDone) {{
+        hunt.autoArrangeOnDone = false;
+        enterArrangeMode();
       }}
       if (hunt.checks.length === 0) {{
         if (mc > 0) sfx.lockChime(0);
@@ -3129,7 +3222,8 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.vetoTargets = [];
     hunt.chipTargets = [];
 
-    const totalHits = hunt.matches.length;
+    const isAmbiguous = hunt.decision === "ambiguous_match";
+    const totalHits = inspectionItems().length;
     const filtered = getFilteredMatches(true);
     const pageSize = 12;
     const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -3137,17 +3231,17 @@ _HTML_PAGE = f"""<!doctype html>
     const pageItems = filtered.slice(hunt.arrangePage * pageSize, (hunt.arrangePage + 1) * pageSize);
 
     // Top bar
-    ctx.fillStyle = totalHits > 0 ? "#CCFF00" : "#FF1E8A";
+    ctx.fillStyle = isAmbiguous ? "#00F0FF" : totalHits > 0 ? "#CCFF00" : "#FF1E8A";
     ctx.fillRect(26, 12, 134, 22);
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#06060A";
-    ctx.fillText(`ARRANGE · ${{totalHits}} HIT${{totalHits === 1 ? "" : "S"}}`, 34, 26);
+    ctx.fillText(isAmbiguous ? `${{totalHits}} CANDIDATES` : `ARRANGE · ${{totalHits}} HIT${{totalHits === 1 ? "" : "S"}}`, 34, 26);
 
     const queryX = drawSpeedPill(nowS);
     ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#FFFFFF";
     const qShort = hunt.query.length > 42 ? hunt.query.slice(0, 41) + "…" : hunt.query;
-    ctx.fillText(`BOARD BREAKDOWN  //  "${{qShort}}"`, queryX, 27, 820 - queryX);
+    ctx.fillText(`${{isAmbiguous ? "AMBIGUOUS · NO SINGLE WINNER" : "BOARD BREAKDOWN"}}  //  "${{qShort}}"`, queryX, 27, 820 - queryX);
 
     const fullBtnW = 128, fullBtnX = W - 26 - fullBtnW;
     const fullHov = mouseX >= fullBtnX && mouseX <= fullBtnX + fullBtnW && mouseY >= 12 && mouseY <= 34;
@@ -3167,7 +3261,8 @@ _HTML_PAGE = f"""<!doctype html>
     const maxPillChars = (hunt.categories.length >= 3 && totalPages > 1) ? 18 : 22;
     for (const c of hunt.categories) {{
       const shortName = c.query.length > maxPillChars ? c.query.slice(0, maxPillChars - 1) + "…" : c.query;
-      pillSpecs.push({{ idx: c.index, label: shortName.toUpperCase(), count: c.count, col: catColor(c.index) }});
+      const count = isAmbiguous ? hunt.alternatives.filter(m => m.category_index === c.index).length : c.count;
+      pillSpecs.push({{ idx: c.index, label: shortName.toUpperCase(), count, col: catColor(c.index) }});
     }}
     ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
     const sortW = 122, sortX = W - 26 - sortW;
@@ -3242,14 +3337,15 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.stroke();
       ctx.font = '700 22px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = "#FFFFFF";
-      ctx.fillText(`0 VERIFIED HITS · "${{String(catName).slice(0, 26)}}"`, cx - 196, cy - 16);
+      const emptyLabel = isAmbiguous ? "0 CANDIDATES" : "0 VERIFIED HITS";
+      ctx.fillText(`${{emptyLabel}} · "${{String(catName).slice(0, 26)}}"`, cx - 196, cy - 16, 490);
       ctx.font = '400 13px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = "#B8C4D8";
-      ctx.fillText("Jev screened the full scene and cleanly refused to hallucinate (0 false alarms).", cx - 196, cy + 14);
+      ctx.fillText(noResultReason(activeCat?.decision || hunt.decision), cx - 196, cy + 14, 490);
       if (totalHits > 0 && hunt.activeCatFilter >= 0) {{
         const bx = cx - 196, by = cy + 38, bwB = 192, bhB = 28;
         const bhov = mouseX >= bx && mouseX <= bx + bwB && mouseY >= by && mouseY <= by + bhB;
-        drawArrangeTopButton(bx, by, bwB, bhB, `SHOW ALL ${{totalHits}} HITS`, "#CCFF00", bhov, "filter_all");
+        drawArrangeTopButton(bx, by, bwB, bhB, `SHOW ALL ${{totalHits}} ${{isAmbiguous ? "CANDIDATES" : "HITS"}}`, "#CCFF00", bhov, "filter_all");
       }}
     }} else {{
       const count = pageItems.length;
@@ -3355,8 +3451,7 @@ _HTML_PAGE = f"""<!doctype html>
         const shPct = Math.round(Number(m.score ?? 0) * 100);
         const hiPct = Math.round(Number(m.hidden ?? 0) * 100);
         const drPct = Math.round(Number(m.causal_drop ?? (m.score - m.hidden)) * 100);
-        const hasAudit = m.identity_exact_prob !== null && m.identity_exact_prob !== undefined
-          || (m.identity_score !== null && m.identity_score !== undefined);
+        const leftAudit = matchAuditLabel(m);
         ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
         if (hunt.isOffline) {{
           ctx.fillStyle = "#FFFFFF";
@@ -3371,15 +3466,13 @@ _HTML_PAGE = f"""<!doctype html>
           const reqTxt = `${{hunt.requests || 1}} CALL`;
           ctx.fillStyle = accent;
           ctx.fillText(reqTxt, thumbX + thumbW - ctx.measureText(reqTxt).width, fy);
-        }} else if (hasAudit) {{
-          const exPart = m.identity_exact_prob != null ? `EXACT ${{Math.round(Number(m.identity_exact_prob) * 100)}}%` : "";
-          const scPart = m.identity_score != null ? `${{Number(m.identity_score).toFixed(1)}}/3` : "";
-          const leftAudit = [exPart, scPart].filter(Boolean).join(" · ");
-          ctx.fillStyle = "#CCFF00";
-          ctx.fillText(leftAudit, thumbX, fy);
+        }} else if (leftAudit) {{
           const rightAudit = `${{shPct}}->${{hiPct}}%`;
+          const rightWidth = ctx.measureText(rightAudit).width;
+          ctx.fillStyle = "#CCFF00";
+          ctx.fillText(leftAudit, thumbX, fy, thumbW - rightWidth - 5);
           ctx.fillStyle = accent;
-          ctx.fillText(rightAudit, thumbX + thumbW - ctx.measureText(rightAudit).width, fy);
+          ctx.fillText(rightAudit, thumbX + thumbW - rightWidth, fy);
         }} else {{
           ctx.fillStyle = "#FFFFFF";
           ctx.fillText(`SHOW ${{shPct}}% -> HIDE ${{hiPct}}%`, thumbX, fy);
@@ -3497,11 +3590,13 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.restore();
   }}
 
-  function vetoOverlap(a, b) {{
+  function vetoOverlap(a, b, allowContained = false) {{
     const w = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
     const h = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
     const area = r => (r.x1 - r.x0) * (r.y1 - r.y0);
-    return w * h > 0.35 * (area(a) + area(b) - w * h);
+    // A verified whole can supersede a smaller rejected part, never the reverse.
+    return w * h > 0.35 * (area(a) + area(b) - w * h) ||
+      (allowContained && w * h > 0 && w * h >= 0.8 * area(a));
   }}
 
   function visibleVetoes(clip, toScreen, loupe) {{
@@ -3598,14 +3693,16 @@ _HTML_PAGE = f"""<!doctype html>
     hunt.cardTargets = [];
     hunt.actionTargets = [];
 
-    // Top bar (NEVER flash NO MATCH while hunt.running is true!)
+    // A tie has inspectable candidates, even though no final match was selected.
+    const items = inspectionItems();
+    const isAmbiguous = hunt.decision === "ambiguous_match";
     const isLocked = hunt.done && !hunt.running && hunt.matches.length > 0;
-    const isVeto = hunt.done && !hunt.running && hunt.status !== "error" && hunt.matches.length === 0;
+    const isVeto = hunt.done && !hunt.running && hunt.status !== "error" && !isAmbiguous && hunt.matches.length === 0;
     const waveNum = Math.min(3, Math.max(1, hunt.wave || 1));
     const pillBg = isLocked ? "#CCFF00" : (isVeto ? "#FF1E8A" : "#00F0FF");
-    const pillTxt = isLocked
+    const pillTxt = isAmbiguous ? "AMBIGUOUS · EXIT 2" : isLocked
       ? `LOCKED · ${{hunt.matches.length}} HIT${{hunt.matches.length > 1 ? "S" : ""}}`
-      : (isVeto ? "NO MATCH · EXIT 2" : `SCANNING · WAVE ${{waveNum}}/3`);
+      : (isVeto ? "NO VERIFIED MATCH" : `SCANNING · WAVE ${{waveNum}}/3`);
     ctx.fillStyle = pillBg; ctx.fillRect(26, 12, 134, 22);
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#06060A"; ctx.fillText(pillTxt, 34, 26);
@@ -3620,10 +3717,11 @@ _HTML_PAGE = f"""<!doctype html>
     ctx.fillText(`${{modeTag}}  //  "${{qShort}}"`, queryX, 27, 788 - queryX);
 
     let rightEdge = W - 26;
-    if (hunt.matches.length > 0 || (hunt.done && hunt.categories.length > 0)) {{
+    if (items.length > 0 || (hunt.done && hunt.categories.length > 0)) {{
       const arrW = 160, arrX = rightEdge - arrW;
       const arrHov = mouseX >= arrX && mouseX <= arrX + arrW && mouseY >= 12 && mouseY <= 34;
-      drawArrangeTopButton(arrX, 12, arrW, 22, `[G] MATCH GRID (${{hunt.matches.length}})`, "#CCFF00", arrHov, "toggle_arrange");
+      const gridLabel = isAmbiguous ? `[G] ${{items.length}} CANDIDATES` : `[G] MATCH GRID (${{items.length}})`;
+      drawArrangeTopButton(arrX, 12, arrW, 22, gridLabel, "#CCFF00", arrHov, "toggle_arrange");
       rightEdge = arrX - 12;
     }}
 
@@ -3631,7 +3729,7 @@ _HTML_PAGE = f"""<!doctype html>
       ? (hunt.isOffline
         ? `${{(hunt.proposals || 0).toLocaleString()}} PROPOSALS · 0 API`
         : `${{hunt.requests}} REQ · ${{hunt.tokens.toLocaleString()}} TOK · $${{hunt.costUsd.toFixed(6)}}`)
-      : `${{hunt.tileCount}} TILES · ${{hunt.checks.length}} CHECKS · ${{hunt.matches.length}} LOCKED`;
+      : `${{hunt.tileCount}} TILES · ${{hunt.checks.length}} CHECKS · ${{hunt.matches.length}} PASSED`;
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8"; ctx.fillText(rTxt, rightEdge - ctx.measureText(rTxt).width, 27);
     drawIridescentBar(26, 44, W - 52, 2);
@@ -3639,7 +3737,7 @@ _HTML_PAGE = f"""<!doctype html>
     if (hunt.running) advanceLoupe(nowS);
     const selectedVeto = hunt.checks[hunt.selectedVetoIdx];
     const activeMatch = selectedVeto || (hunt.running && hunt.loupeFocus?.matchIdx == null)
-      ? null : hunt.matches[hunt.selectedMatchIdx];
+      ? null : items[hunt.selectedMatchIdx];
     const focusBox = selectedVeto?.box || activeMatch?.box_xywh || (hunt.running ? hunt.loupeFocus?.box : null);
 
     let sx = 1, sy = 1, ox = 0, oy = 0;
@@ -3844,8 +3942,11 @@ _HTML_PAGE = f"""<!doctype html>
 
   function drawHuntLoupe(lw, imgFull, focusBox, activeMatch, navOrdered, isVeto, nowS, maximized) {{
     const veto = hunt.checks[hunt.selectedVetoIdx];
+    const isAmbiguous = hunt.decision === "ambiguous_match";
+    const reasons = veto ? failedCheckLines(veto) : [];
     const activeAccent = veto ? "#FF1E8A" : (activeMatch ? catColor(activeMatch.category_index ?? 0) : "#00F0FF");
-    const cx0 = lw.ix + 14, cy0 = lw.iy + 14, cw = lw.iw - 28, ch = maximized ? 330 : 184;
+    const cx0 = lw.ix + 14, cy0 = lw.iy + 14, cw = lw.iw - 28;
+    const ch = (maximized ? 330 : 184) - reasons.length * 16;
     const loupeBox = focusBox;
     if (loupeBox && imgFull.complete && imgFull.naturalWidth > 0) {{
       const [bx, by, bwC, bhC] = loupeBox;
@@ -3866,7 +3967,7 @@ _HTML_PAGE = f"""<!doctype html>
       ctx.fillStyle = "#0B0D16"; ctx.fillRect(cx0, cy0, cw, ch);
       ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
-      ctx.fillText(isVeto ? "NO MATCH · CLEAN ABSTENTION" : "LIVE RADAR · SCANNING", cx0 + 24, cy0 + ch / 2);
+      ctx.fillText(isAmbiguous ? "AMBIGUOUS" : isVeto ? "NO VERIFIED MATCH" : "LIVE RADAR · SCANNING", cx0 + 24, cy0 + ch / 2);
     }}
     ctx.strokeStyle = activeAccent; ctx.strokeRect(cx0 + 0.5, cy0 + 0.5, cw - 1, ch - 1);
 
@@ -3878,16 +3979,15 @@ _HTML_PAGE = f"""<!doctype html>
       const heading = isLogoRank
         ? `RUNNER-UP #${{veto.index + 1}} · [${{veto.box[0]}}, ${{veto.box[1]}}] · OUTRANKED`
         : `VETO #${{veto.index + 1}} · [${{veto.box[0]}}, ${{veto.box[1]}}] · REJECTED`;
-      ctx.fillText(heading, cx0, cy0 + ch + 18, hunt.matches.length ? cw - 122 : cw);
-      if (hunt.matches.length) {{
+      ctx.fillText(heading, cx0, cy0 + ch + 18, navOrdered.length ? cw - 122 : cw);
+      if (navOrdered.length) {{
         const back = buttonRect(cx0 + cw - 114, cy0 + ch + 4, 114, 21);
-        drawPill(back, "[BACK TO HITS]", "#00F0FF");
+        drawPill(back, isAmbiguous ? "[CANDIDATES]" : "[BACK TO HITS]", "#00F0FF");
         hunt.actionTargets.push({{ action: "back_to_hits", ...back }});
       }}
       const audit = [
-        String(veto.identity_choice || "").replace(/[_-]+/g, " ").toUpperCase(),
-        veto.identity_exact_prob != null ? `EXACT ${{Math.round(veto.identity_exact_prob * 100)}}%` : "",
-        veto.identity_score != null ? `${{veto.identity_score.toFixed(1)}}/3` : "",
+        veto.identity_choice === "exact_match" ? "CHOICE" : String(veto.identity_choice || "").replace(/[_-]+/g, " ").toUpperCase(),
+        matchAuditLabel(veto, reasons.length ? 2 : 1),
       ].filter(Boolean).join(" · ");
       ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = activeAccent;
@@ -3895,7 +3995,10 @@ _HTML_PAGE = f"""<!doctype html>
       const scores = isLogoRank
         ? `LOGO RANK SCORE ${{Math.round(veto.score * 100)}}% · NOT SELECTED`
         : `SHOW ${{Math.round(veto.score * 100)}}% -> HIDE ${{Math.round(veto.hidden * 100)}}%`;
-      ctx.fillText(scores, cx0, cy0 + ch + (audit ? 47 : 34), cw);
+      const retry = veto.verificationMethod === "context_retry" ? "CONTEXT RETRY · " : "";
+      ctx.fillText(retry + scores, cx0, cy0 + ch + (audit ? 47 : 34), cw);
+      ctx.fillStyle = "#FFFFFF";
+      reasons.forEach((line, i) => ctx.fillText(line, cx0, cy0 + ch + 62 + i * 16, cw));
     }} else if (activeMatch) {{
       const navPos = Math.max(0, navOrdered.findIndex(item => item.origIdx === hunt.selectedMatchIdx));
       const catBadge = activeMatch.category ? ` · ${{activeMatch.category.slice(0, 14).toUpperCase()}}` : "";
@@ -3905,34 +4008,32 @@ _HTML_PAGE = f"""<!doctype html>
       const drPct = Math.round(Number(activeMatch.causal_drop ?? (activeMatch.score - activeMatch.hidden)) * 100);
       ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = activeAccent;
-      const hasAud = (activeMatch.identity_exact_prob != null) || (activeMatch.identity_score != null);
+      const audHead = matchAuditLabel(activeMatch);
       if (hunt.isOffline) {{
         ctx.fillText(`OFFLINE RUST+CV · CORR ${{shPct}}% · NO API CALLS`, cx0, cy0 + ch + 36);
       }} else if (activeMatch.match_kind === "logo_rank") {{
         const ruPct = activeMatch.runner_up != null ? Math.round(Number(activeMatch.runner_up) * 100) : null;
         const ruTxt = ruPct != null ? ` VS ${{ruPct}}% RUNNER-UP` : "";
         ctx.fillText(`JEV-1.16.0 · MATCH ${{shPct}}%${{ruTxt}}`, cx0, cy0 + ch + 36);
-      }} else if (hasAud) {{
-        const exStr = activeMatch.identity_exact_prob != null ? `EXACT ${{Math.round(Number(activeMatch.identity_exact_prob) * 100)}}%` : "";
-        const scStr = activeMatch.identity_score != null ? `${{Number(activeMatch.identity_score).toFixed(1)}}/3` : "";
-        const audHead = [exStr, scStr].filter(Boolean).join(" · ");
-        ctx.fillText(`${{audHead}} · ${{shPct}}%->${{hiPct}}% (-${{drPct}}%)`, cx0, cy0 + ch + 36);
+      }} else if (audHead) {{
+        ctx.fillText(`${{audHead}} · ${{shPct}}%->${{hiPct}}% (-${{drPct}}%)`, cx0, cy0 + ch + 36, cw);
       }} else {{
-        ctx.fillText(`CAUSAL PROOF: SHOW ${{shPct}}% -> HIDE ${{hiPct}}% (DROP -${{drPct}}%)`, cx0, cy0 + ch + 36);
+        ctx.fillText(`SHOW ${{shPct}}% -> HIDE ${{hiPct}}% (DROP -${{drPct}}%)`, cx0, cy0 + ch + 36);
       }}
     }} else {{
-      ctx.fillText(isVeto ? "BOX null · ZERO HALLUCINATIONS" : "LIVE RADAR · SCANNING", cx0, cy0 + ch + 20);
+      ctx.fillText(hunt.done ? noResultReason(hunt.decision) : "LIVE RADAR · SCANNING", cx0, cy0 + ch + 20, cw);
       ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
-      ctx.fillText(isVeto ? "Every candidate failed show->hide erase gate" : "Scanning native-res tiles on jev-1.16.0", cx0, cy0 + ch + 36);
+      const hint = hunt.rankedVetoes.length ? "Select a pink box to inspect its checks." : "Press [S] to refine your search.";
+      ctx.fillText(hunt.done ? hint : "Scanning native-res tiles on jev-1.16.0", cx0, cy0 + ch + 36, cw);
     }}
 
     // Clickable Match Gallery / Causal Check List inside loupe (ordered left-to-right!)
-    const galleryY = cy0 + ch + (veto ? 63 : maximized ? 54 : 58);
+    const galleryY = cy0 + ch + (veto ? 63 + reasons.length * 16 : maximized ? 54 : 58);
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#6E7A90";
     ctx.fillText(
-      navOrdered.length > 0 ? (hunt.isOffline ? "LOCAL RUST+CV MATCH" : "VERIFIED MATCHES") : "LIVE CAUSAL CHECKS",
+      isAmbiguous ? "POSSIBLE MATCHES" : navOrdered.length > 0 ? (hunt.isOffline ? "LOCAL RUST+CV MATCH" : "VERIFIED MATCHES") : "CANDIDATE CHECKS",
       cx0,
       galleryY
     );
@@ -3972,7 +4073,7 @@ _HTML_PAGE = f"""<!doctype html>
           ? `${{Math.round(sh * 100)}}% CORR`
           : (m.match_kind === "logo_rank"
             ? `${{Math.round(sh * 100)}}% LOCK`
-            : `${{Math.round(sh * 100)}}% -> ${{Math.round(hi * 100)}}% LOCK`);
+            : `${{Math.round(sh * 100)}}% -> ${{Math.round(hi * 100)}}% ${{isAmbiguous ? "PASS" : "LOCK"}}`);
         ctx.fillStyle = mCol;
         ctx.fillText(stxt, rx + colW - 4 - ctx.measureText(stxt).width, ry + 10);
         drawProbBar(rx + 4, ry + 20, colW - 8, sh, sel, false, barH);
@@ -4232,7 +4333,7 @@ _HTML_PAGE = f"""<!doctype html>
       updateDockButtons();
       return;
     }}
-    if (hunt.matches.length > 0) {{
+    if (inspectionItems().length > 0) {{
       paused = true;
       switchSceneLocal("hunt");
       enterArrangeMode();
@@ -4765,7 +4866,7 @@ _HTML_PAGE = f"""<!doctype html>
       const refCnt = Number(r.ref_count || 0);
       const refNote = refCnt > 0 ? ` · ${{refCnt}} IMG` : "";
       const badgeCls = cnt > 0 ? "run-badge" : "run-badge zero";
-      const badgeTxt = cnt > 0 ? `${{cnt}} HIT${{cnt === 1 ? "" : "S"}}` : "0 HITS";
+      const badgeTxt = cnt > 0 ? `${{cnt}} HIT${{cnt === 1 ? "" : "S"}}` : r.status === "uncertain" ? "UNCERTAIN" : "0 HITS";
       return `<div class="run-item${{isAct ? " active" : ""}}" data-id="${{safeId}}" onclick="replaySavedRun('${{safeId}}')" title="Click to replay this run">`
         + `<img src="${{escHtml(r.board_url)}}" alt="${{escHtml(r.board_name || "Run")}}" />`
         + `<div class="run-meta">`
@@ -5091,7 +5192,7 @@ _HTML_PAGE = f"""<!doctype html>
           replayTimer = null;
           updateDockButtons();
           const cnt = Number(ev.match_count || 0);
-          setStatus(`Replay finished (${{cnt}} hit${{cnt === 1 ? "" : "s"}}). Press [G] for Match Grid, [<-/->] to step, or scroll to zoom.`);
+          setStatus(cnt === 0 ? hunt.storyLine : `Replay finished (${{cnt}} hit${{cnt === 1 ? "" : "s"}}). Press [G] for Match Grid, [<-/->] to step, or scroll to zoom.`);
           return;
         }}
         const dly = (ev && (ev.type === "init" || ev.type === "category_start")) ? 90 : stepMs;
@@ -5223,7 +5324,7 @@ _HTML_PAGE = f"""<!doctype html>
             const label = ev.offline
               ? `Offline match finished in ${{ms}} ms (${{cnt}} hit). Saved to Replays — press [G] for Match Grid.`
               : `Done in ${{ms}} ms — ${{cnt}} match${{cnt === 1 ? "" : "es"}}. Auto-saved to Replays.`;
-            setStatus(label, false);
+            setStatus(cnt === 0 ? `Done in ${{ms}} ms. ${{hunt.storyLine}}` : label, false);
             if (ev.saved_run_id) activeReplayId = ev.saved_run_id;
             loadLibrary();
             updateDockButtons();
@@ -5388,6 +5489,8 @@ _HTML_PAGE = f"""<!doctype html>
     running: hunt.running,
     isReplay: Boolean(hunt.isReplay),
     matches: hunt.matches.length,
+    alternatives: hunt.alternatives.length,
+    decision: hunt.decision,
     categories: hunt.categories.map(c => ({{ index: c.index, query: c.query, count: c.count }})),
     activeCatFilter: hunt.activeCatFilter,
     selectedMatchIdx: hunt.selectedMatchIdx,
@@ -5662,6 +5765,25 @@ def _lookup_hidden_from_checks(
     return 0.0
 
 
+def _match_audit(match: dict[str, Any], check: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Keep the winning verification method and its evidence together for playback."""
+    audit = {}
+    for key, cast in (
+        ("identity_choice", str),
+        ("identity_exact_prob", float),
+        ("identity_score", float),
+        ("identity_passed", bool),
+        ("verification_method", str),
+        ("relocations", list),
+    ):
+        value = match.get(key)
+        if value is None and check is not None:
+            value = check.get(key)
+        if value is not None:
+            audit[key] = cast(value)
+    return audit
+
+
 def _normalize_matches(
     result: dict[str, Any],
     *,
@@ -5704,15 +5826,7 @@ def _normalize_matches(
                 }
                 if m.get("support") is not None:
                     entry["support"] = int(m["support"])
-                # Duck-typed 4-primitive Jev Wave-3 audit fields (Ticket #63)
-                if m.get("identity_choice") is not None:
-                    entry["identity_choice"] = str(m["identity_choice"])
-                if m.get("identity_exact_prob") is not None:
-                    entry["identity_exact_prob"] = float(m["identity_exact_prob"])
-                if m.get("identity_score") is not None:
-                    entry["identity_score"] = float(m["identity_score"])
-                if m.get("identity_passed") is not None:
-                    entry["identity_passed"] = bool(m["identity_passed"])
+                entry.update(_match_audit(m))
                 if isinstance(m.get("tight_box"), (list, tuple)) and len(m["tight_box"]) == 4:
                     entry["tight_box"] = [int(v) for v in m["tight_box"]]
                 out.append(entry)
@@ -5726,7 +5840,11 @@ def _normalize_matches(
         check_list = checks if isinstance(checks, list) else []
         screen_list = result.get("screen") or []
         pool = check_list or (screen_list if isinstance(screen_list, list) else [])
-        top = next((c for c in pool if isinstance(c, dict) and c.get("accepted")), pool[0] if pool else {})
+        accepted = [c for c in pool if isinstance(c, dict) and c.get("accepted")]
+        top = next(
+            (c for c in accepted if list(c.get("estimate") or c.get("box_xywh") or []) == box_i),
+            accepted[0] if accepted else pool[0] if pool else {},
+        )
         sc = float(result.get("presence", top.get("score", 0.90) if isinstance(top, dict) else 0.90))
         raw_drop = result.get("causal_drop", top.get("causal_drop") if isinstance(top, dict) else None)
         if result.get("hidden") is not None:
@@ -5763,18 +5881,7 @@ def _normalize_matches(
             ]
             if runner_scores:
                 single["runner_up"] = round(max(runner_scores), 4)
-        top_dict = top if isinstance(top, dict) else {}
-        for key_str, cast in (
-            ("identity_choice", str),
-            ("identity_exact_prob", float),
-            ("identity_score", float),
-            ("identity_passed", bool),
-        ):
-            val = result.get(key_str)
-            if val is None:
-                val = top_dict.get(key_str)
-            if val is not None:
-                single[key_str] = cast(val)
+        single.update(_match_audit(result, top if isinstance(top, dict) else None))
         return [single]
     return []
 
@@ -6128,9 +6235,7 @@ class WebPreviewServer:
                     "causal_drop": m["causal_drop"],
                     "accepted": True,
                 }
-                for aud_key in ("identity_choice", "identity_exact_prob", "identity_score", "identity_passed"):
-                    if aud_key in m:
-                        ck_ev[aud_key] = m[aud_key]
+                ck_ev.update(_match_audit(m))
                 job.emit(ck_ev)
                 time.sleep(pause * 0.85)
             job.emit(
@@ -6777,7 +6882,7 @@ class WebPreviewServer:
                         for idx, ck in enumerate(result.get("checks") or []):
                             if not isinstance(ck, dict):
                                 continue
-                            cbox = ck.get("estimate") or ck.get("box_xywh")
+                            cbox = ck.get("estimate") or ck.get("coarse") or ck.get("box_xywh")
                             if isinstance(cbox, (list, tuple)) and len(cbox) == 4:
                                 cbox_list = [int(v) for v in cbox]
                                 raw_reg = ck.get("box_xywh") or cbox_list
@@ -6795,7 +6900,12 @@ class WebPreviewServer:
                                         "accepted": bool(ck.get("accepted", False)),
                                         **{
                                             key: ck[key]
-                                            for key in ("identity_choice", "identity_exact_prob", "identity_score", "identity_passed")
+                                            for key in (
+                                                "identity_choice", "identity_exact_prob", "identity_score",
+                                                "identity_subject", "identity_literal", "identity_pattern",
+                                                "identity_passed", "causal_passed", "rejection_reasons",
+                                                "verification_method", "relocations",
+                                            )
                                             if ck.get(key) is not None
                                         },
                                     },
