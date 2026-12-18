@@ -26,7 +26,7 @@ verified_by:
   - "PR #131 CI 7/7 + 8K/16K receipts"
   - "PR #133 CI 7/7 + live jev-1.16.0 receipts"
   - "PR #145 MegaUltraSwarm bootstrap"
-  - "PR 3 Epic #127 unit + Node DOM + Windows ACL receipts"
+  - "PR #146 Epic #127 CI 7/7 + Playwright 4/4 + Node DOM + Windows ACL receipts"
 ---
 
 # Roadmap — Shipped `v1.3.0` Baseline vs `v2.0.0` Frontier (`docs/ROADMAP.md`)
@@ -43,9 +43,9 @@ Honesty-Ladder ledger distinguishing verified `v1.3.0` capabilities (Master Epic
 | **Epic `#125` · PR `#131`** (`5d969c3`) | Retrieval & Rust Parity | Full-res `CV_32S` CCL, phase-invariant `8x8` prescreen (continuous bilinear `cv.integral(CV_64F)` `<= 45 MP` -> `4/4` 8K shifts `IoU = 1.000`; per-box `cv.resize` `> 45 MP` -> `4/4` 16K `#1`), 4-dir coherence, Rust `[f32; 256]` LUTs (`0/41.6M` mismatches), `jev_nms_xywh_f64` alignment guards, shared `decode_image_bytes`, race-safe `AutoProposalCache` | `integrated` + `live_run` (CI 7/7 green) | [PERFORMANCE.md](PERFORMANCE.md) |
 | **Epic `#126` · PR `#133`** (`1c5e625`) | Zero-False-Alarm Verification & Packing | Zero-false-alarm Auto + cyclic Tier-2A comparative (`v1.3.0` live `9866b2e`: `2.09x–3.27x` warm / `3.46x` cold present vs `1.08x` erased 8K veto; PR `#133`: `2.33x–3.79x` vs `1.21x`), isolated shared-state `verify_query` causal packing (`2.02x` token cut, `2,904` vs `5,854` tok, octopus `0.97 -> 0.07`), tile-first Wave-0 (`3.00x` fewer uploads, `28` vs `84`), atomic `SearchBudget` & truncation, date-aware `jev.estimate_cost_usd` | `integrated` + `live_run` on `jev-1.16.0` (CI 7/7 green) | [VERIFICATION.md](VERIFICATION.md) |
 | **Epic `#144` · PR `#145`** | Org OS Bootstrap | Repo-scoped MegaUltraSwarm Layer-1 plugin (`.agents/plugins/megaultraswarm/`), lean Layer-2 cartridge ([AGENTS.md](../AGENTS.md)), `.ops/` mission state, portable `.codex/` bridge | `integrated` | [SWARM_PLAYBOOK.md](SWARM_PLAYBOOK.md) |
-| **Epic `#127` · PR 3** | `#134`, `#135`, `#136` | Canonical 6-state `evidence.py`, compact `< 3 MB` (`> 2048 px` `Q >= 90`) replays with `board_sha256` & SHA-256 CSP, modular Studio split (`hunt_codec.py`, `hunt_runner.py`, `static/studio.*`), Host/Origin/CSRF/CSP/pre-write NTFS ACL hardening, cooperative cancellation, newest-request-wins | `unit_verified` + `experientially_evaluated` (final merge gate) | [STUDIO_AND_REPLAYS.md](STUDIO_AND_REPLAYS.md) |
-| **Epic `#128` · PR 4A** | `#137`, `#138` | Retire `jev_finder/windows.py` & dead demo `.webp`, exclude research-only `ecoc.py`/`jev_metacog.py` from default wheel, `SHA256SUMS.txt`-verified tag-pinned installers, `v1.3.0` bump + fresh `jev_fast.dll`, live `jev-1.16.0` receipts, GitHub Release & `origin/gh-pages` sync | `implemented` (in progress) | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| **Epic `#132` · PR 4B** | `#139`, `#140` | Animated SVGs (`hero-banner`, `architecture-pipeline`, `epistemic-calibration`), updated [README.md](../README.md), cross-linked Obsidian-style `docs/` knowledge graph & lean `AGENTS.md` router | `implemented` (in progress) | [INDEX.md](INDEX.md) |
+| **Epic `#127` · PR `#146`** (`3d920c3`) | `#134`, `#135`, `#136` | Canonical 6-state `evidence.py`, compact `< 3 MB` (`> 2048 px` `Q >= 90`) replays with `board_sha256` & SHA-256 CSP, modular Studio split (`hunt_codec.py`, `hunt_runner.py`, `static/studio.*`), Host/Origin/CSRF/CSP/pre-write NTFS ACL hardening, cooperative cancellation, newest-request-wins | `integrated` + `experientially_evaluated` (CI 7/7 green) | [STUDIO_AND_REPLAYS.md](STUDIO_AND_REPLAYS.md) |
+| **Epic `#128` · PR 4A** | `#137`, `#138` | Retire `jev_finder/windows.py` & dead demo `.webp`, exclude research-only `ecoc.py`/`jev_metacog.py` from default wheel/sdist, `SHA256SUMS.txt`-verified tag-pinned installers, `v1.3.0` bump + fresh `jev_fast.dll`, live `jev-1.16.0` receipts, GitHub Release & `origin/gh-pages` sync | `integrated` + `live_run` | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| **Epic `#132` · PR 4B** | `#139`, `#140` | Animated SVGs (`hero-banner`, `architecture-pipeline`, `epistemic-calibration`), updated [README.md](../README.md), cross-linked Obsidian-style `docs/` knowledge graph, lean `AGENTS.md` router & 4 Anti-Mud Velocity Laws | `integrated` + `experientially_evaluated` | [INDEX.md](INDEX.md) |
 
 ## `v2.0.0` Frontier Architecture (Master Epic `#130` — Status: `intended`)
 
