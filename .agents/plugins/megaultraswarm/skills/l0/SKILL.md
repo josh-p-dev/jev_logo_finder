@@ -25,6 +25,7 @@ Before proposing plans or dispatching leads:
 
 ## 2. Decomposing Into Full Independent L1 `/swarm` Conversations
 When work splits across 2+ independent domains (architecture, infra, runtime, QA, org/docs):
+- **Turn-0 Worktree Parallelism (Never Serialize Independent Epics!):** Create one isolated data-drive git worktree (`git worktree add -b <branch> <data_drive_worktree> main`) + isolated build target dir (`CARGO_TARGET_DIR`, etc.) per mutating L1 so **all** independent L1 Epics launch concurrently at Turn 1 rather than queueing behind a single working tree.
 - **ALWAYS use `org_bus.py` (`ConversationService/CreateConversation`) — NEVER `invoke_subagent`** for L1 leads! (`invoke_subagent` creates subagent tabs that cannot host `/swarm` boards; Antigravity's `conversations/SKILL.md` line 20 caveat applies only to in-turn leaf subagents, NOT multi-level coordinators.)
 - **Prompt Line 1 MUST be `/swarm`** (or invoke `/l1` right after `/swarm`) so each L1 boots as an active `/swarm` coordinator with its own visual board.
 - **Model Routing Law (Hard):**
@@ -46,15 +47,15 @@ When work splits across 2+ independent domains (architecture, infra, runtime, QA
    ```powershell
    python -X utf8 "<PLUGIN_ROOT>/scripts/org_bus.py" launch --manifest "<ops_runtime_dir>/MANIFEST_L1.json"
    ```
-4. **Zero-Token Reactive Waiting:** Launch `org_bus.py watch` as a background command (`WaitMsBeforeAsync=500`, `NotificationTimeoutSeconds=1800`) and end your turn — zero polling loops!
+4. **Zero-Token Reactive Waiting (10-Minute Executive Cadence):** Launch `org_bus.py watch` as a background command (`WaitMsBeforeAsync=500`, `NotificationTimeoutSeconds=600`, `--max-wait 600`) and end your turn — zero polling loops, while waking every 10 minutes at most during active waves to break any L1 audit/fix loop early!
    ```powershell
-   python -X utf8 "<PLUGIN_ROOT>/scripts/org_bus.py" watch --manifest "<ops_runtime_dir>/MANIFEST_L1.json" --wake-mode any --interval 15 --max-wait 1800
+   python -X utf8 "<PLUGIN_ROOT>/scripts/org_bus.py" watch --manifest "<ops_runtime_dir>/MANIFEST_L1.json" --wake-mode any --interval 15 --max-wait 600
    ```
 
 ---
 
-## 3. Cross-Harness Peer Challenge & Synthesis
-- Before presenting major architectural claims or approving high-stakes PRs, dispatch a scoped read-only **GPT-6.3 Astra** red-team audit via `/astra-sniper` (`invoke_astra_portable.py --mode audit`).
+## 3. Cross-Harness Peer Challenge, 2-Round Audit Cap & Synthesis
+- Before presenting major architectural claims or approving high-stakes PRs, dispatch a scoped read-only **GPT-6.3 Astra** red-team audit via `/astra-sniper` (`invoke_astra_portable.py --mode audit`). **Enforce a hard `<= 2` round pre-merge cap:** Round 1 = full diff audit; Round 2 = delta-only check of Round-1 fixes. If an L1 enters Round 3+, step in immediately, adjudicate synthetic/P2 edge cases into backlog tickets (`gh_board.py create`), and order the PR shipped.
 - Audit every L1 deliverable against the **Honesty Ladder** and **Anti-Monkey-Paw** bar: verify raw receipts, never let an L1 smooth over unresolved contradictions, and surface open founder decisions cleanly in Plain-English Founder Mode.
 
 ---

@@ -71,6 +71,16 @@ flowchart TD
 3. **Absolute Git Prohibitions:** Never push directly to `main`, never force-push or rewrite history, never pass `--no-verify`, never pile new commits onto an already-merged branch, and never stage blobs `> 50 MB`.
 4. **L2 Worktree Mutating Rule:** When an L1 spawns sibling L2s into a shared feature worktree on disjoint file sets, L2s save edits cleanly on disk without running `git commit`/`checkout`/`stash`/`reset`; L1 owns integration, combined verification, Astra audit, and git commit.
 
+## Anti-Mud Shipping Velocity Laws (Four Hard Process Guarantees)
+
+1. **Turn-0 Worktree Parallelism (Zero Serialized Epics):** Never queue independent Epics sequentially behind one checkout. At Turn 1, L0 provisions one isolated data-drive worktree (`D:\find_typesafe_logo\.local\worktrees\<slug>`) + dedicated `CARGO_TARGET_DIR` per mutating L1 so all domain swarms execute simultaneously from minute zero.
+2. **Hard 2-Round Peer-Audit Cap & Coordinator Adjudication (Zero Audit Doom-Loops):**
+   - **Round 1:** Full read-only `gpt-6.3-astra` diff audit (`--mode audit`). Fix all real, reproducible P0/P1 production defects.
+   - **Round 2 (Delta-Only & Final):** Verify strictly that Round-1 fixes hold without introducing P0 regressions.
+   - **Hard Stop at Round 2 (`0` Round 3+ loops):** Adversarial prompts will invent increasingly synthetic fault-injection hypotheticals forever if given unbounded veto power. L1/L0 exercises engineering judgment after Round 2: log non-P0 / synthetic fault-injection hypotheticals as follow-up issues via `gh_board.py create` and ship.
+3. **Overlap GitHub CI With Peer Review (Early Draft PRs):** As soon as Round-0 local lint + unit tests pass on a feature branch, push the branch and open a Draft PR (`gh pr create --draft`) *before* starting the 5-minute Astra audit and live `jev_gate.py --live --verify-order` run so the 7-job Linux/macOS/Windows CI matrix runs concurrently rather than adding serial tail latency.
+4. **10-Minute Executive Watch Cadence (`--max-wait 600`):** Cap `org_bus.py watch --max-wait` at `600s` (not `1800s`) during active build and review waves so L0 spots and breaks any stalled child or review loop within 10 minutes.
+
 ## Windows & Local Environment Gotchas (Empirical Receipts)
 
 > [!WARNING]

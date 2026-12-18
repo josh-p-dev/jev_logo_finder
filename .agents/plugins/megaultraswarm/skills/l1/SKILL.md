@@ -45,18 +45,21 @@ You are an **L1 Domain Coordinator** (running on **`Gemini 4 Neon`** or **`Gemin
      --output-dir "<l1_dir>/<l2_slot>" `
      --registry-json "<l1_dir>/l2_registry.json"
    ```
-3. Launch ONE zero-token OS watcher (`WaitMsBeforeAsync=500`, `NotificationTimeoutSeconds=1800`) and park your turn:
+3. Launch ONE zero-token OS watcher (`WaitMsBeforeAsync=500`, `NotificationTimeoutSeconds=600`) and park your turn:
    ```powershell
    python -X utf8 "<PLUGIN_ROOT>/scripts/org_bus.py" watch `
      --manifest "<l1_dir>/l2_registry.json" `
-     --wake-mode all --interval 15 --max-wait 1800
+     --wake-mode all --interval 15 --max-wait 600
    ```
 4. **Never poll `GetConversation` or transcripts in a loop.** While waiting, either park cleanly or run genuinely independent synthesis/verification.
 
 ---
 
 ## 4. Verification, Synthesis & Closeout
-1. **Anti-Monkey-Paw Audit First:** Never trust a child's `DONE.json` summary blindly. Inspect raw files, diffs, command exit codes, and `file:line` citations. Flag any discrepancy or unverified claim on the Honesty Ladder.
+1. **Anti-Monkey-Paw Audit, Concurrent Draft-PR CI & Hard 2-Round Peer Cap:**
+   - Never trust a child's `DONE.json` summary blindly. Inspect raw files, diffs, command exit codes, and `file:line` citations. Flag any discrepancy or unverified claim on the Honesty Ladder.
+   - **Push Draft PR Early (Overlap CI With Peer Review):** As soon as Round-0 local lint/unit tests pass on a PR branch, `git push -u origin <branch>` and open a Draft PR (`gh pr create --draft`) *before* launching Astra + live gates so GitHub Actions' multi-OS CI matrix runs in parallel with peer review instead of serially afterward.
+   - **Hard `<= 2` Round Astra Cap:** Run Round 1 (broad diff audit), fix real P0/P1 bugs, then run at most ONE Round 2 (delta-only check on Round-1 fixes). **Never run Round 3+!** Adjudicate synthetic fault-injection or P2/P3 edge cases into follow-up GitHub tickets (`gh_board.py create`), mark the PR ready (`gh pr ready`), verify green CI, and ship.
 2. **Retire Workers & Completed L2s:**
    - Call `swarm{action:"kill", name:"..."}` for every intra-L1 `/swarm` worker once its work is landed/verified.
    - Call `org_bus.py retire --conversation-id <L2_CID> --archive` for finished L2 conversations once their deliverables are absorbed.

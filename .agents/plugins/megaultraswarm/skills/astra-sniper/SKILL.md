@@ -58,5 +58,9 @@ python -X utf8 "<PLUGIN_ROOT>/scripts/invoke_astra_portable.py" `
 ## 3. Hard Guardrails
 1. **Preserve rollouts (`--ephemeral` OFF by default):** Skipping rollout persistence breaks Astra's internal child subagent context forking.
 2. **Privacy & Forbidden Paths:** Never pass credentials, customer PII, or paths matching `.ops/ORG_CONFIG.json` `forbidden_path_patterns` (and remember media passed to remote video tools leaves the machine).
-3. **Verify Every Citation:** Treat Astra like a sharp peer skeptic — verify every cited `file:line` and rerun targeted local tests before accepting or rejecting a finding.
+3. **Verify Every Citation & Enforce the Hard 2-Round Pre-Merge Cap (No Audit Doom-Loops!):**
+   - Treat Astra like a sharp peer skeptic — verify every cited `file:line` and rerun targeted local tests before accepting or rejecting a finding.
+   - **Round 1:** Broad adversarial diff audit (`--mode audit`). Fix all real, reproducible P0/P1 production defects.
+   - **Round 2 (Delta-Only & FINAL):** Scope prompt strictly to verifying whether Round-1 fixes hold without regressions (*"Verify ONLY whether Round-1 items 1..K are resolved; raise a new blocker ONLY for an unconditional P0 crash/security/data-corruption bug reachable without synthetic fault-injection mocks"*).
+   - **HARD STOP AT ROUND 2 (`0` Round 3+ loops!):** Never hand merge authority over to an unbounded adversarial loop. L1/L0 owns engineering adjudication: any synthetic fault-injection hypothetical or P2/P3 polish item surfaced in Round 2 is logged as a follow-up GitHub ticket via `gh_board.py create` and MUST NOT block shipping.
 4. **Effort Tiering:** `--effort low` for quick lint/sanity checks, `--effort high` (default) for PR red-team & multimodal QA, `--effort xhigh` / `max` strictly for deep concurrency/math/eval forensics.
