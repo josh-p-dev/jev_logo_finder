@@ -22,6 +22,7 @@ from typing import ClassVar
 
 from PIL import Image
 
+from jev_finder import jev
 from jev_finder.tui.audio import AudioEngine
 from jev_finder.tui.compositor import (
     DEFAULT_CONTEST_BOARD,
@@ -102,12 +103,29 @@ def _poll_key_nonblocking() -> str | None:
 def _narrative_for_payload(payload: ScenePayload) -> tuple[str, str]:
     """Return plain-English `(step_label, step_caption)` for the ANSI Control Console."""
     p = clamp01(payload.progress)
+    if payload.status == "running":
+        return (
+            "SEARCHING LIVE...",
+            payload.narrative_caption or f"Waiting for live {payload.model} response...",
+        )
+    if payload.status == "failed" or payload.epistemic_status == "failed":
+        return (
+            payload.narrative_headline or "SEARCH FAILED",
+            payload.narrative_caption or payload.subtitle or "Live search did not complete.",
+        )
+    if payload.narrative_headline and payload.narrative_caption:
+        return (payload.narrative_headline, payload.narrative_caption)
     if payload.scene_kind == "title":
         return (
             "READY · 4-STEP VISUAL GROUNDING WALKTHROUGH",
             "Find a tiny 21x30 logo among 1,486 lookalikes in 1 Jev call ($0.00004), and cleanly refuse fakes.",
         )
     if payload.scene_kind == "absent_veto":
+        if payload.is_live:
+            return (
+                f"NO CONFIRMED MATCH · {payload.decision.upper()}",
+                f"Live {payload.model} search returned status={payload.status} ({payload.decision}) with box_xywh: null.",
+            )
         pres_pct = round(payload.stroke_px * 100.0) if payload.stroke_px <= 1.0 else 11
         return (
             f"STEP 4/4 · REFUSES TO HALLUCINATE ({pres_pct}% PRESENCE < 50% -> NO MATCH)",
@@ -291,6 +309,7 @@ class LauncherApp:
                 logo_path=logo_path,
                 where=where_raw or None,
                 find_query=find_query or None,
+                find_all=self.config.live_find_all,
                 api_key=api_key,
                 interactive_prompt=False,
             )
@@ -306,6 +325,7 @@ class LauncherApp:
         logo_path: Path | None = None,
         where: str | None = None,
         find_query: str | None = None,
+        find_all: bool | None = None,
         solver_mode: str | None = None,
         api_key: str | None = None,
         interactive_prompt: bool = False,
@@ -317,22 +337,38 @@ class LauncherApp:
             return
         b_path = board_path or self.config.live_board or DEFAULT_CONTEST_BOARD
         f_query = find_query if find_query is not None else self.config.live_find
+        f_all = self.config.live_find_all if find_all is None else bool(find_all)
         l_path = None if f_query else (logo_path or self.config.live_logo or DEFAULT_LOGO)
         w_prompt = where if where is not None else self.config.live_where
         s_mode = solver_mode or self.config.live_solver_mode
         out_dir = self.config.out_dir
 
         board_pil = Image.open(b_path).convert("RGBA")
-        self._live_payload = ScenePayload(
+        in_flight_payload = ScenePayload(
             scene_kind="rank_hit",
-            title="LIVE FIND-ANYTHING // RUNNING" if f_query else "LIVE BYO-KEY // RUNNING",
-            subtitle=f"Querying jev-1.16.0 on {b_path.name}...",
+            title="LIVE FIND-ANYTHING // SEARCHING" if f_query else "LIVE BYO-KEY // SEARCHING",
+            subtitle=f"Querying {jev.MODEL} on {b_path.name}...",
             where_prompt=f_query or w_prompt or "",
             status="running",
             decision="live_in_flight",
+            epistemic_status="running",
+            exit_code=-1,
             board_image=board_pil,
+            selected_box=None,
+            requests=0,
+            input_tokens=0,
+            cost_usd=0.0,
+            search_ms=0.0,
+            total_ms=0.0,
+            stroke_px=0.0,
+            proposals=0,
+            model=jev.MODEL,
             active_tab=6,
+            narrative_headline="SEARCHING LIVE...",
+            narrative_caption=f"Waiting for live {jev.MODEL} response on {b_path.name}...",
+            is_live=True,
         )
+        self._live_payload = in_flight_payload
         self.switch_scene("live")
 
         def _worker() -> None:
@@ -343,6 +379,7 @@ class LauncherApp:
                     key,
                     where=w_prompt,
                     find_query=f_query,
+                    find_all=f_all,
                     mode=s_mode,
                     out_dir=out_dir,
                     save_artifacts=True,
@@ -352,6 +389,18 @@ class LauncherApp:
                 self.scene_elapsed = 0.0
             except (OSError, RuntimeError, ValueError) as exc:
                 self._live_error = f"Live run error: {type(exc).__name__}"
+                self._live_payload = replace(
+                    in_flight_payload,
+                    scene_kind="absent_veto",
+                    title="LIVE SEARCH // FAILED",
+                    subtitle=self._live_error,
+                    status="failed",
+                    decision="error",
+                    epistemic_status="failed",
+                    exit_code=1,
+                    narrative_headline="SEARCH FAILED",
+                    narrative_caption=self._live_error,
+                )
 
         self._live_thread = threading.Thread(target=_worker, name="jev-live-worker", daemon=True)
         self._live_thread.start()
@@ -425,16 +474,32 @@ class LauncherApp:
         """Build 100% readable real-text ANSI Control Console view for the terminal window."""
         geom = get_terminal_geometry()
         step_label, step_caption = _narrative_for_payload(payload)
-        status_badge = (
-            "LOCKED · EXIT 0"
-            if payload.exit_code == 0 and payload.scene_kind != "title"
-            else ("NO MATCH · EXIT 2" if payload.exit_code == 2 else "ZERO-KEY + LIVE READY")
-        )
-        box_text = f"{list(payload.selected_box)}" if payload.selected_box else "null (clean abstention)"
-        metrics_line = (
-            f"{payload.requests} req · {payload.input_tokens:,} tok · "
-            f"${payload.cost_usd:.6f} · {payload.search_ms:.1f} ms"
-        )
+        if payload.status == "running":
+            status_badge = "SEARCHING LIVE..."
+            box_text = "searching..."
+            metrics_line = f"SEARCHING LIVE... · {payload.model} (waiting for response)"
+        elif payload.status == "failed" or payload.epistemic_status == "failed":
+            status_badge = "FAILED · EXIT 1"
+            box_text = "none (search failed)"
+            metrics_line = payload.subtitle or "live search failed"
+        else:
+            if payload.epistemic_status == "proposal" or payload.status == "proposal":
+                status_badge = "LOCAL PROPOSAL · UNVERIFIED"
+            elif payload.truncated or payload.epistemic_status == "incomplete":
+                status_badge = "INCOMPLETE · TRUNCATED"
+            elif payload.epistemic_status == "ambiguous":
+                status_badge = "AMBIGUOUS · EXIT 2"
+            elif payload.exit_code == 0 and payload.scene_kind != "title":
+                status_badge = "LOCKED · EXIT 0"
+            elif payload.exit_code == 2:
+                status_badge = "NO MATCH · EXIT 2"
+            else:
+                status_badge = "ZERO-KEY + LIVE READY"
+            box_text = f"{list(payload.selected_box)}" if payload.selected_box else "null (clean abstention)"
+            metrics_line = (
+                f"{payload.requests} req · {payload.input_tokens:,} tok · "
+                f"${payload.cost_usd:.6f} · {payload.search_ms:.1f} ms"
+            )
         cand_lines: list[str] = []
         for idx, c in enumerate(payload.candidates[:4]):
             pct = round(c.visual_score * 100.0)
@@ -582,7 +647,11 @@ class LauncherApp:
 
                 if not self.config.headless:
                     if self.display.uses_pixel_protocol and frame is not None:
-                        hdr = f" JEV-1.16.0 // {payload.title} · {payload.requests} req · {payload.search_ms:.1f} ms · ${payload.cost_usd:.6f}"
+                        hdr = (
+                            f" {payload.model.upper()} // SEARCHING LIVE... · {payload.subtitle}"
+                            if payload.status == "running"
+                            else f" {payload.model.upper()} // {payload.title} · {payload.requests} req · {payload.search_ms:.1f} ms · ${payload.cost_usd:.6f}"
+                        )
                         ftr = " [1] AUTO  [2] RANK  [3] VETO  [4] ERASE  [5] EXAM  [L] LIVE  [TAB] ZOOM  [B] WEB  [M] MUTE  [Q] QUIT"
                         self.display.present(
                             frame,

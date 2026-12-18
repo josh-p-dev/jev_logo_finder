@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import getpass
+import html as html_lib
 import inspect
 import json
 import os
@@ -28,8 +29,9 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
+from jev_finder import evidence, jev
+from jev_finder.pyramid import parse_find_queries
 from jev_finder.tui.compositor import (
-    COST_PER_INPUT_TOKEN_USD,
     DEFAULT_CONTEST_BOARD,
     REPO_ROOT,
     CandidateTelemetry,
@@ -72,8 +74,21 @@ def _expand_context_box(
     return (x0, y0, cw, ch)
 
 
-def _cost_from_tokens(tokens: int) -> float:
-    return float(tokens) * COST_PER_INPUT_TOKEN_USD
+def _cost_for_result(
+    data: dict[str, Any],
+    *,
+    tokens: int | None = None,
+    model: str | None = None,
+) -> float:
+    resolved = evidence.resolve_cost_usd(data)
+    if resolved is not None:
+        return resolved
+    eff_model = model if model is not None else data.get("model")
+    est = jev.estimate_cost_usd(
+        tokens,
+        model=str(eff_model) if eff_model is not None else None,
+    )
+    return float(est) if est is not None else 0.0
 
 
 def build_auto_payload(board: Image.Image) -> ScenePayload:
@@ -105,6 +120,7 @@ def build_auto_payload(board: Image.Image) -> ScenePayload:
             )
         )
 
+    model_id = str(data.get("model", "jev-1.14.0"))
     return ScenePayload(
         scene_kind="search_hit",
         title="AUTO HYBRID // CLEAR PAIR",
@@ -117,13 +133,13 @@ def build_auto_payload(board: Image.Image) -> ScenePayload:
         selected_box=sel,
         requests=reqs,
         input_tokens=in_tok,
-        cost_usd=_cost_from_tokens(in_tok),
+        cost_usd=_cost_for_result(data, tokens=in_tok, model=model_id),
         search_ms=ms,
         total_ms=ms,
         stroke_px=2.20,
         proposals=int(data.get("proposals", 0)),
         threshold=0.50,
-        model=str(data.get("model", "jev-1.14.0")),
+        model=model_id,
         active_tab=1,
         extra_notes=[
             f"LOCAL CV   :: {local_ms:.1f} ms ({data.get('proposals', 0):,} proposals)",
@@ -131,6 +147,7 @@ def build_auto_payload(board: Image.Image) -> ScenePayload:
             "SAVINGS    :: 6.0x fewer tok vs 4-grid hybrid",
             "IOU        :: 1.000 exact box match",
         ],
+        epistemic_status=evidence.epistemic_status(data) if data else "verified_match",
     )
 
 
@@ -172,6 +189,7 @@ def build_rank_payload(board: Image.Image) -> ScenePayload:
         )
 
     best_stroke = next((c.stroke_distance for c in cands if c.selected), 2.20)
+    model_id = str(data.get("model", "jev-1.14.0"))
     return ScenePayload(
         scene_kind="rank_hit",
         title="ONE-WAVE RANK // STROKE PROOF",
@@ -184,19 +202,20 @@ def build_rank_payload(board: Image.Image) -> ScenePayload:
         selected_box=sel,
         requests=reqs,
         input_tokens=in_tok,
-        cost_usd=_cost_from_tokens(in_tok),
+        cost_usd=_cost_for_result(data, tokens=in_tok, model=model_id),
         search_ms=ms,
         total_ms=ms,
         stroke_px=best_stroke,
         proposals=int(data.get("proposals", 0)),
         threshold=0.50,
-        model=str(data.get("model", "jev-1.14.0")),
+        model=model_id,
         active_tab=2,
         extra_notes=[
             f"LOCAL CV   :: {local_ms:.1f} ms ({data.get('proposals', 0):,} proposals)",
             f"STROKE ERR :: {best_stroke:.2f} px (max allowed {data.get('max_distance', 4.0):.1f} px)",
             "BLIND R2   :: 47/48 clean boards · 0 false alarms",
         ],
+        epistemic_status=evidence.epistemic_status(data) if data else "verified_match",
     )
 
 
@@ -238,6 +257,8 @@ def build_absent_veto_payload(board: Image.Image) -> ScenePayload:
             )
         )
 
+    model_id = str(data.get("model", "jev-1.14.0"))
+    pres_pct = round(presence * 100.0)
     return ScenePayload(
         scene_kind="absent_veto",
         title="TARGET ABSENT // DECOY VETO",
@@ -251,19 +272,25 @@ def build_absent_veto_payload(board: Image.Image) -> ScenePayload:
         selected_box=None,
         requests=reqs,
         input_tokens=in_tok,
-        cost_usd=_cost_from_tokens(in_tok),
+        cost_usd=_cost_for_result(data, tokens=in_tok, model=model_id),
         search_ms=ms,
         total_ms=ms,
         stroke_px=presence,
         proposals=int(data.get("proposals", 0)),
         threshold=0.50,
-        model=str(data.get("model", "jev-1.14.0")),
+        model=model_id,
         active_tab=3,
         extra_notes=[
             f"FORCED VOTES :: {votes} ({top_votes}/{total_votes} picked decoy #2)",
             f"COMPANION    :: median presence noul = {presence:.2f} << 0.50",
             "RESULT       :: box_xywh: null · exit 2 (zero hallucination)",
         ],
+        epistemic_status=evidence.epistemic_status(data) if data else "abstained",
+        narrative_headline=f"REFUSES TO HALLUCINATE ({pres_pct}% PRESENCE < 50% -> NO MATCH)",
+        narrative_caption=(
+            f"Logo erased: forced guessing picks a fake lookalike {top_votes} of {total_votes} times — "
+            f"Jev drops to {pres_pct}% and cleanly refuses."
+        ),
     )
 
 
@@ -300,9 +327,11 @@ def build_pure_erasure_payload(board: Image.Image) -> ScenePayload:
                 stroke_distance=0.0,
                 selected=is_sel,
                 vetoed=not is_sel,
+                overlap=float(ch["overlap"]) if ch.get("overlap") is not None else None,
             )
         )
 
+    model_id = str(data.get("model", "jev-1.14.0"))
     return ScenePayload(
         scene_kind="search_hit",
         title="PURE JEV // CAUSAL MASK DELETION",
@@ -315,12 +344,12 @@ def build_pure_erasure_payload(board: Image.Image) -> ScenePayload:
         selected_box=sel,
         requests=reqs,
         input_tokens=in_tok,
-        cost_usd=_cost_from_tokens(in_tok),
+        cost_usd=_cost_for_result(data, tokens=in_tok, model=model_id),
         search_ms=ms,
         total_ms=ms,
         proposals=len(data.get("regions") or []),
         threshold=0.50,
-        model=str(data.get("model", "jev-1.14.0")),
+        model=model_id,
         active_tab=4,
         extra_notes=[
             f"CAUSAL SHOW :: noul = {show_s:.2f} (unmasked crop)",
@@ -328,6 +357,7 @@ def build_pure_erasure_payload(board: Image.Image) -> ScenePayload:
             f"CAUSAL DROP :: Δ -{delta:.2f} proves true visual grounding",
             f"ZERO CV     :: {reqs} Jev requests · {in_tok:,} tok",
         ],
+        epistemic_status=evidence.epistemic_status(data) if data else "verified_match",
     )
 
 
@@ -361,7 +391,7 @@ def build_exam_payload(board: Image.Image) -> ScenePayload:
         selected_box=(1176, 599, 21, 30),
         requests=total_q,
         input_tokens=487381,
-        cost_usd=0.020470,
+        cost_usd=jev.estimate_cost_usd(487381, model="jev-1.14.0") or 0.020470,
         search_ms=366.4,
         total_ms=366.4,
         proposals=total_q,
@@ -374,6 +404,7 @@ def build_exam_payload(board: Image.Image) -> ScenePayload:
             f"R1 WIDE NCC :: {wide_clean}/{loc_boards} clean · {wide_fa} false alarms",
             "PERCEPTUAL  :: +21 boards rescued over fixed-NCC collapse",
         ],
+        epistemic_status="verified_match",
     )
 
 
@@ -383,10 +414,14 @@ def build_title_payload(board: Image.Image) -> ScenePayload:
     rank_d = _load_json(RANK_JSON)
     auto_ms = float(auto_d.get("search_ms", 361.1))
     auto_tok = int((auto_d.get("metrics") or {}).get("input_tokens", 955))
+    auto_model = str(auto_d.get("model", "jev-1.14.0"))
     rank_ms = float(rank_d.get("search_ms", 366.4))
     rank_tok = int((rank_d.get("metrics") or {}).get("input_tokens", 3385))
+    rank_model = str(rank_d.get("model", "jev-1.14.0"))
     rank_screen = rank_d.get("screen") or []
     rank_stroke = float(rank_screen[0].get("stroke_distance", 2.20)) if rank_screen else 2.20
+    auto_cost = _cost_for_result(auto_d, tokens=auto_tok, model=auto_model)
+    rank_cost = _cost_for_result(rank_d, tokens=rank_tok, model=rank_model)
 
     return ScenePayload(
         scene_kind="title",
@@ -394,17 +429,17 @@ def build_title_payload(board: Image.Image) -> ScenePayload:
         board_image=board,
         requests=1,
         input_tokens=auto_tok,
-        cost_usd=_cost_from_tokens(auto_tok),
+        cost_usd=auto_cost,
         search_ms=auto_ms,
         stroke_px=rank_stroke,
         proposals=int(auto_d.get("proposals", 1486)),
         active_tab=1,
         auto_ms=auto_ms,
         auto_tokens=auto_tok,
-        auto_cost_usd=_cost_from_tokens(auto_tok),
+        auto_cost_usd=auto_cost,
         rank_ms=rank_ms,
         rank_tokens=rank_tok,
-        rank_cost_usd=_cost_from_tokens(rank_tok),
+        rank_cost_usd=rank_cost,
     )
 
 
@@ -530,20 +565,75 @@ def save_live_run_artifacts(
         html_text = replay.render(board_path, logo_path, result)
         html_path.write_text(html_text, encoding="utf-8")
     except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError):
-        status = str(result.get("status", "unknown"))
+        safe_status = html_lib.escape(str(result.get("status", "unknown")), quote=True)
+        safe_box = html_lib.escape(json.dumps(box, default=str), quote=True)
+        safe_json = html_lib.escape(json.dumps(result, indent=2, default=str), quote=True)
         html_fallback = (
-            "<!doctype html><html><head><meta charset='utf-8'>"
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            '<meta http-equiv="Content-Security-Policy" '
+            'content="default-src \'none\'; img-src \'self\' data:; style-src \'unsafe-inline\';">'
             "<title>jev_logo_finder live run</title>"
             "<style>body{background:#06060a;color:#eaf0f8;font-family:monospace;padding:24px}"
             "img{max-width:100%;border:1px solid #ff1e8a}</style></head><body>"
-            f"<h2>jev_logo_finder // {status}</h2>"
-            f"<p>box_xywh: {box}</p>"
+            f"<h2>jev_logo_finder // {safe_status}</h2>"
+            f"<p>box_xywh: {safe_box}</p>"
             "<img src='marked.jpg' alt='marked scene' />"
-            "<pre>" + json.dumps(result, indent=2) + "</pre></body></html>"
+            f"<pre>{safe_json}</pre></body></html>"
         )
         html_path.write_text(html_fallback, encoding="utf-8")
 
     return out_dir
+
+
+def _live_narrative(
+    result: dict[str, Any],
+    *,
+    epistemic: str,
+    status: str,
+    decision: str,
+    model_id: str,
+    stop_reason: str | None,
+) -> tuple[str, str]:
+    """Build honest live headline/caption strictly from solver status and decision."""
+    if epistemic == "failed":
+        err = str(result.get("error") or decision or "error")
+        return (
+            f"LIVE SEARCH FAILED · {decision.upper()}",
+            f"Live {model_id} search did not complete (status={status}, reason={err}).",
+        )
+    if epistemic == "proposal":
+        return (
+            "LOCAL PROPOSAL ONLY (UNVERIFIED)",
+            "Offline local candidate only — live Jev verification did not run.",
+        )
+    if epistemic == "incomplete":
+        reason_lbl = (stop_reason or "truncated").upper()
+        return (
+            f"INCOMPLETE SEARCH · {reason_lbl}",
+            f"Live {model_id} search stopped early ({stop_reason or 'truncated'}); results shown may be partial.",
+        )
+    if epistemic == "ambiguous":
+        return (
+            f"AMBIGUOUS MATCH · {decision.upper()}",
+            f"Multiple distinct locations passed verification (decision={decision}); single-target search abstained cleanly.",
+        )
+    if epistemic == "verified_match":
+        n_matches = len(result.get("matches") or [])
+        if n_matches > 1:
+            return (
+                f"VERIFIED {n_matches} MATCHES · {decision.upper()}",
+                f"Live {model_id} search verified {n_matches} matches (decision={decision}).",
+            )
+        return (
+            f"VERIFIED MATCH · {decision.upper()}",
+            f"Live {model_id} search confirmed box_xywh with status={status} ({decision}).",
+        )
+    presence = result.get("presence")
+    pres_note = f", peak presence={float(presence):.2f}" if isinstance(presence, (int, float)) else ""
+    return (
+        f"NO CONFIRMED MATCH · {decision.upper()}",
+        f"Live {model_id} search returned status={status} ({decision}{pres_note}) with box_xywh: null (exit 2).",
+    )
 
 
 def payload_from_live_result(
@@ -555,15 +645,22 @@ def payload_from_live_result(
 ) -> ScenePayload:
     """Convert ANY live `finder.find(...)` result dict into a renderable HD ScenePayload."""
     metrics = result.get("metrics") or {}
-    in_tok = int(metrics.get("input_tokens", 0))
-    reqs = int(metrics.get("requests", 1))
+    in_tok = int(metrics.get("input_tokens") or 0)
+    reqs = int(metrics.get("requests") or 0)
     ms = float(result.get("search_ms", 0.0))
     sel = tuple(int(v) for v in result["box_xywh"]) if result.get("box_xywh") else None
-    is_found = str(result.get("status")) == "found" and sel is not None
+    raw_status = str(result.get("status", "uncertain"))
+    epistemic = evidence.epistemic_status(result)
+    truncated = evidence.is_truncated(result)
+    stop_reason = result.get("stop_reason")
+    is_found = raw_status == "found" and sel is not None and epistemic not in ("proposal", "failed")
+    model_id = str(result.get("model") or jev.MODEL)
+    real_decision = str(result.get("decision") or raw_status)
     bw, bh = board.size
 
     raw_items = (
-        result.get("screen")
+        result.get("matches")
+        or result.get("screen")
         or result.get("checks")
         or result.get("candidates")
         or result.get("regions")
@@ -594,7 +691,7 @@ def payload_from_live_result(
         dist = float(s.get("stroke_distance", 0.0))
         extra_quad = (
             f"hide {float(s['hidden']):.2f}"
-            if "hidden" in s
+            if "hidden" in s and s["hidden"] is not None
             else ""
         )
         cands.append(
@@ -609,6 +706,7 @@ def payload_from_live_result(
                 quadrant=extra_quad,
                 selected=is_sel,
                 vetoed=not is_sel,
+                overlap=float(s["overlap"]) if s.get("overlap") is not None else None,
             )
         )
 
@@ -616,29 +714,60 @@ def payload_from_live_result(
     extra_notes: list[str] = []
     if causal_drop is not None:
         extra_notes.append(f"CAUSAL DROP :: Δ -{float(causal_drop):.2f} (show vs hide)")
+    comp = result.get("comparative")
+    if isinstance(comp, dict) and comp.get("margin_vs_none") is not None:
+        ratio = comp.get("none_ratio")
+        ratio_txt = f" · ratio {float(ratio):.2f}x" if ratio is not None else ""
+        extra_notes.append(f"COMPARATIVE :: margin {float(comp['margin_vs_none']):+.3f}{ratio_txt}")
+    if truncated:
+        extra_notes.append(f"TRUNCATED   :: {stop_reason or 'incomplete'}")
 
+    headline, caption = _live_narrative(
+        result,
+        epistemic=epistemic,
+        status=raw_status,
+        decision=real_decision,
+        model_id=model_id,
+        stop_reason=str(stop_reason) if stop_reason is not None else None,
+    )
     return ScenePayload(
         scene_kind="rank_hit" if is_found else "absent_veto",
         title=f"LIVE BYO-KEY // {mode.upper()}",
-        subtitle=f"Live jev-1.16.0 run · {reqs} req · {ms:.1f} ms",
+        subtitle=f"Live {model_id} · {real_decision} · {reqs} req · {ms:.1f} ms",
         where_prompt=where or str(result.get("find_query") or ""),
-        status=str(result.get("status", "uncertain")),
-        decision=str(result.get("decision") or ("found" if is_found else "no_match")),
-        exit_code=0 if is_found else 2,
+        status=raw_status,
+        decision=real_decision,
+        exit_code=0 if is_found else (1 if epistemic == "failed" else 2),
         board_image=board,
         candidates=cands,
         selected_box=sel,
         requests=reqs,
         input_tokens=in_tok,
-        cost_usd=_cost_from_tokens(in_tok),
+        cost_usd=_cost_for_result(result, tokens=in_tok, model=model_id),
         search_ms=ms,
         total_ms=ms,
         stroke_px=next((c.stroke_distance for c in cands if c.selected), 0.0),
         proposals=int(result.get("proposals", len(raw_items))),
         threshold=float(result.get("eligible_threshold", 0.50)),
-        model=str(result.get("model", "jev-1.16.0")),
+        model=model_id,
         active_tab=6,
         extra_notes=extra_notes,
+        epistemic_status=epistemic,
+        narrative_headline=headline,
+        narrative_caption=caption,
+        truncated=truncated,
+        stop_reason=str(stop_reason) if stop_reason is not None else None,
+        is_live=True,
+    )
+
+
+def _supports_kwarg(fn: Any, name: str) -> bool:
+    target = getattr(fn, "side_effect", None)
+    if callable(target):
+        fn = target
+    params = inspect.signature(fn).parameters
+    return name in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
     )
 
 
@@ -649,6 +778,7 @@ def run_live_search(
     *,
     where: str | None = None,
     find_query: str | None = None,
+    find_all: bool = False,
     mode: str | None = None,
     out_dir: Path | None = None,
     save_artifacts: bool = True,
@@ -664,31 +794,66 @@ def run_live_search(
 
     if find_query and logo_cv is None:
         # Reference-free "Find Anything" mode (Where's Waldo / non-exact visual objects)
+        parsed_queries = parse_find_queries(find_query)
+        effective_find_all = bool(find_all or len(parsed_queries) >= 2)
         resolved_mode = "find"
-        sig = inspect.signature(finder.find)
-        if hasattr(finder, "find_anything"):
-            result = finder.find_anything(board_cv, find_query, key)
-        elif "find_query" in sig.parameters:
-            result = finder.find(board_cv, None, key, find_query=find_query)
-        elif "query" in sig.parameters:
-            result = finder.find(board_cv, None, key, query=find_query)
-        elif "find" in sig.parameters:
-            result = finder.find(board_cv, None, key, find=find_query)
+        find_anything_fn = getattr(finder, "find_anything", None)
+        if find_anything_fn is not None:
+            if _supports_kwarg(find_anything_fn, "find_all"):
+                result = find_anything_fn(
+                    board_cv,
+                    find_query,
+                    key,
+                    find_all=effective_find_all,
+                )
+            elif effective_find_all:
+                sig = inspect.signature(finder.find)
+                if "find_query" in sig.parameters and _supports_kwarg(finder.find, "find_all"):
+                    result = finder.find(
+                        board_cv,
+                        None,
+                        key,
+                        mode="find",
+                        find_query=find_query,
+                        find_all=effective_find_all,
+                    )
+                else:
+                    raise ValueError("finder.find_anything does not support find_all=True")
+            else:
+                result = find_anything_fn(board_cv, find_query, key)
         else:
-            raise ValueError(
-                "Reference-free --find requires finder.find_anything / finder.find(..., find=...) "
-                "(merge feat/find-anything or provide a target logo image)."
+            sig = inspect.signature(finder.find)
+            extra = (
+                {"find_all": effective_find_all}
+                if _supports_kwarg(finder.find, "find_all")
+                else {}
             )
+            if "find_query" in sig.parameters:
+                result = finder.find(board_cv, None, key, find_query=find_query, **extra)
+            elif "query" in sig.parameters:
+                result = finder.find(board_cv, None, key, query=find_query, **extra)
+            elif "find" in sig.parameters:
+                result = finder.find(board_cv, None, key, find=find_query, **extra)
+            else:
+                raise ValueError(
+                    "Reference-free --find requires finder.find_anything / finder.find(..., find=...) "
+                    "(merge feat/find-anything or provide a target logo image)."
+                )
     else:
         if logo_cv is None:
             raise ValueError("Provide a target logo image or --find '<plain-English target>'.")
         resolved_mode = mode or ("rank" if where else "auto")
+        find_kwargs: dict[str, Any] = {
+            "mode": resolved_mode,
+            "where": where or None,
+        }
+        if find_all and _supports_kwarg(finder.find, "find_all"):
+            find_kwargs["find_all"] = True
         result = finder.find(
             board_cv,
             logo_cv,
             key,
-            mode=resolved_mode,
-            where=where or None,
+            **find_kwargs,
         )
 
     # Load EXIF-upright RGBA view via imaging.py (BGR -> RGB) so overlays match solver coordinates 1:1

@@ -87,6 +87,31 @@ class TestLauncherTui(unittest.TestCase):
         self.addCleanup(self._env_patch.stop)
         self.addCleanup(self._data_tmp.cleanup)
 
+    def _fetch_csrf(self, base_url: str) -> str:
+        with urllib.request.urlopen(base_url, timeout=3) as resp:
+            html = resp.read().decode("utf-8")
+        m_meta = re.search(r'<meta name="jev-csrf" content="([^"]+)"', html)
+        self.assertIsNotNone(m_meta, "Expected <meta name=\"jev-csrf\"> in GET / HTML")
+        assert m_meta is not None
+        token = m_meta.group(1)
+        self.assertIn(f'window.__JEV_CSRF__ = "{token}"', html)
+        return token
+
+    def _json_post_req(
+        self,
+        base_url: str,
+        path: str,
+        payload: dict[str, object],
+        *,
+        csrf: str,
+    ) -> urllib.request.Request:
+        return urllib.request.Request(
+            base_url + path.lstrip("/"),
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Jev-CSRF": csrf},
+            method="POST",
+        )
+
     # -----------------------------------------------------------------------
     # 1. Real Receipt Data Binding (Zero Hardcoded Placeholder Telemetry)
     # -----------------------------------------------------------------------
@@ -327,12 +352,8 @@ class TestLauncherTui(unittest.TestCase):
                     st = json.loads(resp.read().decode("utf-8"))
                     self.assertTrue(st["has_local_audio"])
 
-                req = urllib.request.Request(
-                    url + "api/key",
-                    data=json.dumps({"key": "m"}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
+                csrf = self._fetch_csrf(url)
+                req = self._json_post_req(url, "/api/key", {"key": "m"}, csrf=csrf)
                 with urllib.request.urlopen(req, timeout=3) as resp:
                     self.assertEqual(resp.status, 200)
                 self.assertEqual(keys, ["m"])
@@ -344,12 +365,13 @@ class TestLauncherTui(unittest.TestCase):
         srv = WebPreviewServer(port=0)
         url = srv.start(open_browser=False)
         try:
+            csrf = self._fetch_csrf(url)
             # 1. Direct POST /api/search/stream in 0-key find_all demo mode
-            demo_req = urllib.request.Request(
-                url + "api/search/stream",
-                data=json.dumps({"demo": True, "mode": "find_all", "query": "all umbrellas", "fast": True}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
+            demo_req = self._json_post_req(
+                url,
+                "/api/search/stream",
+                {"demo": True, "mode": "find_all", "query": "all umbrellas", "fast": True},
+                csrf=csrf,
             )
             with urllib.request.urlopen(demo_req, timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
@@ -405,19 +427,17 @@ class TestLauncherTui(unittest.TestCase):
                 }
 
             with mock.patch.object(finder, "find_anything", new=_fake_find_anything_stream):
-                start_req = urllib.request.Request(
-                    url + "api/search/start",
-                    data=json.dumps(
-                        {
-                            "demo": False,
-                            "mode": "find_all",
-                            "query": "all striped umbrellas",
-                            "use_sample": True,
-                            "api_key": fake_secret,
-                        }
-                    ).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
+                start_req = self._json_post_req(
+                    url,
+                    "/api/search/start",
+                    {
+                        "demo": False,
+                        "mode": "find_all",
+                        "query": "all striped umbrellas",
+                        "use_sample": True,
+                        "api_key": fake_secret,
+                    },
+                    csrf=csrf,
                 )
                 with urllib.request.urlopen(start_req, timeout=5) as resp:
                     started = json.loads(resp.read().decode("utf-8"))
@@ -459,6 +479,7 @@ class TestLauncherTui(unittest.TestCase):
         url = srv.start(open_browser=False)
         release_worker = threading.Event()
         try:
+            csrf = self._fetch_csrf(url)
             # Build a tiny valid PNG data URL
             buf = io.BytesIO()
             Image.new("RGB", (64, 48), (24, 160, 220)).save(buf, format="PNG")
@@ -477,20 +498,18 @@ class TestLauncherTui(unittest.TestCase):
                 }
 
             with mock.patch.object(finder, "find_anything", new=_blocking_find_anything):
-                start_req = urllib.request.Request(
-                    url + "api/search/start",
-                    data=json.dumps(
-                        {
-                            "demo": False,
-                            "mode": "find",
-                            "query": "blue tile",
-                            "board_data_url": data_url,
-                            "use_sample": False,
-                            "api_key": "placeholder-key-finding3",
-                        }
-                    ).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
+                start_req = self._json_post_req(
+                    url,
+                    "/api/search/start",
+                    {
+                        "demo": False,
+                        "mode": "find",
+                        "query": "blue tile",
+                        "board_data_url": data_url,
+                        "use_sample": False,
+                        "api_key": "placeholder-key-finding3",
+                    },
+                    csrf=csrf,
                 )
                 with urllib.request.urlopen(start_req, timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
@@ -514,11 +533,11 @@ class TestLauncherTui(unittest.TestCase):
                     sse_resp.read()
 
             # Starting a use_sample=True hunt clears stale latest _live_board_bytes (zero bleed!)
-            sample_req = urllib.request.Request(
-                url + "api/search/start",
-                data=json.dumps({"demo": True, "mode": "find_all", "use_sample": True, "fast": True}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
+            sample_req = self._json_post_req(
+                url,
+                "/api/search/start",
+                {"demo": True, "mode": "find_all", "use_sample": True, "fast": True},
+                csrf=csrf,
             )
             with urllib.request.urlopen(sample_req, timeout=5) as resp:
                 started2 = json.loads(resp.read().decode("utf-8"))
@@ -543,6 +562,7 @@ class TestLauncherTui(unittest.TestCase):
         srv = WebPreviewServer(port=0)
         url = srv.start(open_browser=False)
         try:
+            csrf = self._fetch_csrf(url)
             # 1. Single-target mock emits early pre-metrics 'complete' AND omits hidden on matches[0]
             def _fake_early_complete(board_bgr, query, api_key, *, find_all=False, max_matches=12, on_event=None):
                 if on_event is not None:
@@ -561,11 +581,11 @@ class TestLauncherTui(unittest.TestCase):
                 }
 
             with mock.patch.object(finder, "find_anything", new=_fake_early_complete):
-                req = urllib.request.Request(
-                    url + "api/search/stream",
-                    data=json.dumps({"demo": False, "mode": "find", "query": "single target", "use_sample": True, "api_key": "placeholder-key-f4"}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
+                req = self._json_post_req(
+                    url,
+                    "/api/search/stream",
+                    {"demo": False, "mode": "find", "query": "single target", "use_sample": True, "api_key": "placeholder-key-f4"},
+                    csrf=csrf,
                 )
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     raw = resp.read().decode("utf-8")
@@ -635,19 +655,17 @@ class TestLauncherTui(unittest.TestCase):
                 }
 
             with mock.patch.object(finder, "find_anything", new=_fake_multicat):
-                m_req = urllib.request.Request(
-                    url + "api/search/stream",
-                    data=json.dumps(
-                        {
-                            "demo": False,
-                            "mode": "find",
-                            "query": "cat alpha, cat beta, absent thing",
-                            "use_sample": True,
-                            "api_key": "placeholder-key-mc",
-                        }
-                    ).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
+                m_req = self._json_post_req(
+                    url,
+                    "/api/search/stream",
+                    {
+                        "demo": False,
+                        "mode": "find",
+                        "query": "cat alpha, cat beta, absent thing",
+                        "use_sample": True,
+                        "api_key": "placeholder-key-mc",
+                    },
+                    csrf=csrf,
                 )
                 with urllib.request.urlopen(m_req, timeout=5) as resp:
                     m_raw = resp.read().decode("utf-8")
@@ -796,7 +814,7 @@ class TestLauncherTui(unittest.TestCase):
             "canvasBackingH: canvas.height",
             "renderScale: Number(renderScale.toFixed(3))",
             "ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0)",
-            "boardViewCtx.drawImage(imgFull, ox, oy, sw, sh)",
+            "boardViewCtx.drawImage(imgFull, srcX, srcY, srcW, srcH, dx0, dy0, dw, dh)",
             "ctx.drawImage(boardViewCanvas, vx, vy, vw, vh)",
             "ctx.drawImage(loupeCropCanvas, cx0, cy0, cw, ch)",
             "ctx.drawImage(entry.canvas, thumbX, thumbY, thumbW, thumbH)",
@@ -1384,6 +1402,7 @@ class TestLauncherTui(unittest.TestCase):
             REPO_ROOT / "launch.py",
             REPO_ROOT / "jev_finder" / "launch.py",
             *sorted((REPO_ROOT / "jev_finder" / "tui").glob("*.py")),
+            *sorted((REPO_ROOT / "jev_finder" / "tui" / "static").glob("*")),
         ]
         for path in files:
             text = path.read_text(encoding="utf-8").lower()
@@ -1600,6 +1619,7 @@ class TestLauncherTui(unittest.TestCase):
         srv = WebPreviewServer(port=0)
         url = srv.start(open_browser=False)
         try:
+            csrf = self._fetch_csrf(url)
             with mock.patch.object(finder, "find_anything", new=_fake_high_recall):
                 for req_cap in (None, 120, 500):
                     payload: dict[str, object] = {
@@ -1611,12 +1631,7 @@ class TestLauncherTui(unittest.TestCase):
                     }
                     if req_cap is not None:
                         payload["max_matches"] = req_cap
-                    req = urllib.request.Request(
-                        url + "api/search/stream",
-                        data=json.dumps(payload).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
-                    )
+                    req = self._json_post_req(url, "/api/search/stream", payload, csrf=csrf)
                     with urllib.request.urlopen(req, timeout=5) as resp:
                         self.assertEqual(resp.status, 200)
                         resp.read()
@@ -1625,15 +1640,16 @@ class TestLauncherTui(unittest.TestCase):
             srv.stop()
 
     def test_offline_local_logo_match_stream_runs_real_solver(self) -> None:
-        """Issue #97: offline local logo match runs real Rust/OpenCV solver and locks exact TypeSafe box."""
+        """Issue #97 + #135: offline local logo match runs real Rust/OpenCV solver and returns honest proposal."""
         srv = WebPreviewServer(port=0)
         url = srv.start(open_browser=False)
         try:
-            req = urllib.request.Request(
-                url + "api/search/stream",
-                data=json.dumps({"offline": True, "mode": "logo", "use_sample": True}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
+            csrf = self._fetch_csrf(url)
+            req = self._json_post_req(
+                url,
+                "/api/search/stream",
+                {"offline": True, "mode": "logo", "use_sample": True},
+                csrf=csrf,
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 self.assertEqual(resp.status, 200)
@@ -1641,8 +1657,13 @@ class TestLauncherTui(unittest.TestCase):
             events = [json.loads(ln[6:]) for ln in raw.splitlines() if ln.startswith("data: ")]
             self.assertEqual(events[0]["type"], "init")
             self.assertTrue(events[0]["offline"])
+            self.assertEqual([e for e in events if e["type"] == "causal_check"], [])
+            prop_events = [e for e in events if e["type"] == "offline_proposal"]
+            self.assertEqual(len(prop_events), 1)
+            self.assertEqual(prop_events[0]["epistemic_status"], "proposal")
             self.assertEqual(events[-1]["type"], "complete")
-            self.assertEqual(events[-1]["status"], "found")
+            self.assertEqual(events[-1]["status"], "proposal")
+            self.assertEqual(events[-1]["epistemic_status"], "proposal")
             self.assertEqual(events[-1]["box_xywh"], [1176, 599, 21, 30])
             self.assertEqual(events[-1]["match_count"], 1)
             self.assertLess(events[-1]["matches"][0]["score"], 0.99)
@@ -1652,8 +1673,9 @@ class TestLauncherTui(unittest.TestCase):
             srv.stop()
 
     def test_live_logo_match_handles_tuple_box_xywh_from_real_finder(self) -> None:
-        """Regression guard: real finder.find() returns tuple box_xywh; SSE stream must emit match_count=1."""
+        """Regression guard: real finder.find() returns tuple box_xywh; isolated from REPO_ROOT/.local/runs."""
         from jev_finder import finder
+        from jev_finder.tui import engine
 
         def _fake_real_shape_find(board_cv, ref_cv, key, *, mode="auto", where=None, **_kwargs):
             self.assertEqual(mode, "auto")
@@ -1675,13 +1697,18 @@ class TestLauncherTui(unittest.TestCase):
                 "search_ms": 145.7,
             }
 
-        srv = WebPreviewServer(port=0)
-        url = srv.start(open_browser=False)
-        try:
-            with mock.patch.object(finder, "find", side_effect=_fake_real_shape_find):
-                req = urllib.request.Request(
-                    url + "api/search/stream",
-                    data=json.dumps(
+        with tempfile.TemporaryDirectory(prefix="jev_isolated_runs_") as iso_td:
+            srv = WebPreviewServer(data_dir=Path(iso_td) / "data", port=0)
+            url = srv.start(open_browser=False)
+            try:
+                csrf = self._fetch_csrf(url)
+                with (
+                    mock.patch.object(engine, "REPO_ROOT", Path(iso_td)),
+                    mock.patch.object(finder, "find", side_effect=_fake_real_shape_find),
+                ):
+                    req = self._json_post_req(
+                        url,
+                        "/api/search/stream",
                         {
                             "demo": False,
                             "offline": False,
@@ -1691,29 +1718,29 @@ class TestLauncherTui(unittest.TestCase):
                             "query": "",
                             "where": "",
                             "api_key": "placeholder-live-logo-tuple",
-                        }
-                    ).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    self.assertEqual(resp.status, 200)
-                    raw = resp.read().decode("utf-8")
-            events = [json.loads(ln[6:]) for ln in raw.splitlines() if ln.startswith("data: ")]
-            done = [e for e in events if e["type"] == "complete"][-1]
-            self.assertEqual(done["status"], "found")
-            self.assertEqual(done["match_count"], 1)
-            self.assertEqual(done["box_xywh"], [1176, 599, 21, 30])
-            self.assertEqual(done["matches"][0]["box_xywh"], [1176, 599, 21, 30])
-            self.assertEqual(done["matches"][0]["match_kind"], "logo_rank")
-            self.assertAlmostEqual(done["matches"][0]["score"], 0.82, places=2)
-            self.assertAlmostEqual(done["matches"][0]["runner_up"], 0.02, places=2)
-            checks = [e for e in events if e["type"] == "causal_check"]
-            self.assertEqual(len(checks), 2)
-            self.assertTrue(checks[0]["accepted"])
-            self.assertFalse(checks[1]["accepted"])
-        finally:
-            srv.stop()
+                        },
+                        csrf=csrf,
+                    )
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        self.assertEqual(resp.status, 200)
+                        raw = resp.read().decode("utf-8")
+                events = [json.loads(ln[6:]) for ln in raw.splitlines() if ln.startswith("data: ")]
+                done = [e for e in events if e["type"] == "complete"][-1]
+                self.assertEqual(done["status"], "found")
+                self.assertEqual(done["epistemic_status"], "verified_match")
+                self.assertEqual(done["match_count"], 1)
+                self.assertEqual(done["box_xywh"], [1176, 599, 21, 30])
+                self.assertEqual(done["matches"][0]["box_xywh"], [1176, 599, 21, 30])
+                self.assertEqual(done["matches"][0]["match_kind"], "logo_rank")
+                self.assertAlmostEqual(done["matches"][0]["score"], 0.82, places=2)
+                self.assertAlmostEqual(done["matches"][0]["runner_up"], 0.02, places=2)
+                self.assertTrue(Path(done["saved_dir"]).resolve().is_relative_to(Path(iso_td).resolve()))
+                checks = [e for e in events if e["type"] == "causal_check"]
+                self.assertEqual(len(checks), 2)
+                self.assertTrue(checks[0]["accepted"])
+                self.assertFalse(checks[1]["accepted"])
+            finally:
+                srv.stop()
 
     def test_same_second_logo_exports_do_not_overwrite_each_other(self) -> None:
         from jev_finder.tui import engine
@@ -1855,13 +1882,8 @@ class TestLauncherTui(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="jev_lib_persist_") as td:
             data_dir = Path(td)
 
-            def _post_json(base_url: str, path: str, body: dict[str, object]) -> dict[str, object]:
-                req = urllib.request.Request(
-                    base_url + path.lstrip("/"),
-                    data=json.dumps(body).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
+            def _post_json(base_url: str, path: str, body: dict[str, object], csrf: str) -> dict[str, object]:
+                req = self._json_post_req(base_url, path, body, csrf=csrf)
                 with urllib.request.urlopen(req, timeout=10) as resp:
                     self.assertEqual(resp.status, 200)
                     return json.loads(resp.read().decode("utf-8"))
@@ -1879,6 +1901,7 @@ class TestLauncherTui(unittest.TestCase):
             srv1 = WebPreviewServer(data_dir=data_dir, port=0)
             url1 = srv1.start(open_browser=False)
             try:
+                csrf1 = self._fetch_csrf(url1)
                 with urllib.request.urlopen(url1 + "api/library", timeout=3) as r:
                     snap0 = json.loads(r.read().decode("utf-8"))
                 self.assertEqual([b["id"] for b in snap0["boards"]], ["default:typesafe", "default:toys"])
@@ -1887,22 +1910,22 @@ class TestLauncherTui(unittest.TestCase):
                 self.assertEqual(snap0["runs"], [])
 
                 # Remove default Toys Spread via X button API
-                rm_def = _post_json(url1, "/api/library/boards/delete", {"id": "default:toys"})
+                rm_def = _post_json(url1, "/api/library/boards/delete", {"id": "default:toys"}, csrf1)
                 self.assertEqual([b["id"] for b in rm_def["library"]["boards"]], ["default:typesafe"])
                 self.assertTrue(rm_def["library"]["has_hidden_defaults"])
 
                 # Upload custom GIF board & custom PNG logo
-                added_b = _post_json(url1, "/api/library/boards", {"name": "cat_test.gif", "data_url": gif_du})
+                added_b = _post_json(url1, "/api/library/boards", {"name": "cat_test.gif", "data_url": gif_du}, csrf1)
                 custom_board_id = added_b["item"]["id"]
                 self.assertEqual(added_b["library"]["selected_board_id"], custom_board_id)
 
-                added_l = _post_json(url1, "/api/library/logos", {"name": "my_logo.png", "data_url": logo_du})
+                added_l = _post_json(url1, "/api/library/logos", {"name": "my_logo.png", "data_url": logo_du}, csrf1)
                 custom_logo_id = added_l["item"]["id"]
                 self.assertEqual(added_l["library"]["selected_logo_id"], custom_logo_id)
 
                 # Save API key and verify raw secret NEVER appears in /api/library or /api/state
                 fake_secret = "placeholder-saved-key-9999"
-                saved_k = _post_json(url1, "/api/saved-key", {"api_key": fake_secret})
+                saved_k = _post_json(url1, "/api/saved-key", {"api_key": fake_secret}, csrf1)
                 self.assertTrue(saved_k["library"]["has_saved_key"])
                 self.assertNotIn(fake_secret, json.dumps(saved_k))
                 with urllib.request.urlopen(url1 + "api/state", timeout=3) as r:
@@ -1911,24 +1934,23 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertTrue(json.loads(st_raw)["has_saved_key"])
 
                 # Run offline logo match on default TypeSafe board -> must auto-record a replay!
-                run_req = urllib.request.Request(
-                    url1 + "api/search/stream",
-                    data=json.dumps(
-                        {
-                            "offline": True,
-                            "mode": "logo",
-                            "board_id": "default:typesafe",
-                            "logo_id": "default:typesafe_logo",
-                        }
-                    ).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
+                run_req = self._json_post_req(
+                    url1,
+                    "/api/search/stream",
+                    {
+                        "offline": True,
+                        "mode": "logo",
+                        "board_id": "default:typesafe",
+                        "logo_id": "default:typesafe_logo",
+                    },
+                    csrf=csrf1,
                 )
                 with urllib.request.urlopen(run_req, timeout=15) as r:
                     sse_raw = r.read().decode("utf-8")
                 evs = [json.loads(ln[6:]) for ln in sse_raw.splitlines() if ln.startswith("data: ")]
                 done_ev = [e for e in evs if e["type"] == "complete"][-1]
-                self.assertEqual(done_ev["status"], "found")
+                self.assertEqual(done_ev["status"], "proposal")
+                self.assertEqual(done_ev["epistemic_status"], "proposal")
                 saved_run_id = done_ev.get("saved_run_id")
                 self.assertTrue(saved_run_id)
             finally:
@@ -1938,6 +1960,7 @@ class TestLauncherTui(unittest.TestCase):
             srv2 = WebPreviewServer(data_dir=data_dir, port=0)
             url2 = srv2.start(open_browser=False)
             try:
+                csrf2 = self._fetch_csrf(url2)
                 with urllib.request.urlopen(url2 + "api/library", timeout=3) as r:
                     snap2 = json.loads(r.read().decode("utf-8"))
                 board_ids = [b["id"] for b in snap2["boards"]]
@@ -1965,19 +1988,19 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertEqual(r.read()[:2], b"\xff\xd8")
 
                 # Remove saved key, custom board, custom logo, saved run, and restore defaults
-                after_k = _post_json(url2, "/api/saved-key/delete", {})
+                after_k = _post_json(url2, "/api/saved-key/delete", {}, csrf2)
                 self.assertFalse(after_k["library"]["has_saved_key"])
 
-                after_b = _post_json(url2, "/api/library/boards/delete", {"id": custom_board_id})
+                after_b = _post_json(url2, "/api/library/boards/delete", {"id": custom_board_id}, csrf2)
                 self.assertNotIn(custom_board_id, [b["id"] for b in after_b["library"]["boards"]])
 
-                after_l = _post_json(url2, "/api/library/logos/delete", {"id": custom_logo_id})
+                after_l = _post_json(url2, "/api/library/logos/delete", {"id": custom_logo_id}, csrf2)
                 self.assertNotIn(custom_logo_id, [lg["id"] for lg in after_l["library"]["logos"]])
 
-                after_r = _post_json(url2, "/api/runs/delete", {"id": saved_run_id})
+                after_r = _post_json(url2, "/api/runs/delete", {"id": saved_run_id}, csrf2)
                 self.assertEqual(after_r["library"]["runs"], [])
 
-                restored = _post_json(url2, "/api/library/restore-defaults", {"kind": "all"})
+                restored = _post_json(url2, "/api/library/restore-defaults", {"kind": "all"}, csrf2)
                 self.assertIn("default:toys", [b["id"] for b in restored["library"]["boards"]])
                 self.assertFalse(restored["library"]["has_hidden_defaults"])
             finally:
@@ -2013,13 +2036,8 @@ class TestLauncherTui(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="jev_mm_ui_") as td:
             data_dir = Path(td)
 
-            def _post_json(base_url: str, path: str, body: dict[str, object]) -> dict[str, object]:
-                req = urllib.request.Request(
-                    base_url + path.lstrip("/"),
-                    data=json.dumps(body).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
+            def _post_json(base_url: str, path: str, body: dict[str, object], csrf: str) -> dict[str, object]:
+                req = self._json_post_req(base_url, path, body, csrf=csrf)
                 with urllib.request.urlopen(req, timeout=10) as resp:
                     self.assertEqual(resp.status, 200)
                     return json.loads(resp.read().decode("utf-8"))
@@ -2035,6 +2053,7 @@ class TestLauncherTui(unittest.TestCase):
             srv1 = WebPreviewServer(data_dir=data_dir, port=0)
             url1 = srv1.start(open_browser=False)
             try:
+                csrf1 = self._fetch_csrf(url1)
                 # 1. Verify HTML/JS mode-aware copy, state hooks, and valid JS syntax via node --check
                 with urllib.request.urlopen(url1, timeout=3) as resp:
                     self.assertEqual(resp.status, 200)
@@ -2077,19 +2096,19 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertEqual(proc.returncode, 0, f"node --check failed:\n{proc.stderr}")
 
                 # 2. Add target images in find & find_all modes without clobbering Logo Match selection
-                added1 = _post_json(url1, "/api/library/logos", {"name": "octopus_ref.png", "data_url": ref1_du, "mode": "find"})
+                added1 = _post_json(url1, "/api/library/logos", {"name": "octopus_ref.png", "data_url": ref1_du, "mode": "find"}, csrf1)
                 ref1_id = str(added1["item"]["id"])
                 self.assertEqual(added1["library"]["selected_logo_id"], "default:typesafe_logo")
                 self.assertEqual(added1["library"]["selected_find_ref_id"], ref1_id)
 
                 # Toggle off by selecting the same ID again, then toggle back on
-                toggled_off = _post_json(url1, "/api/library/find-ref/select", {"id": ref1_id})
+                toggled_off = _post_json(url1, "/api/library/find-ref/select", {"id": ref1_id}, csrf1)
                 self.assertEqual(toggled_off["library"]["selected_find_ref_id"], "")
-                toggled_on = _post_json(url1, "/api/library/find-ref/select", {"id": ref1_id})
+                toggled_on = _post_json(url1, "/api/library/find-ref/select", {"id": ref1_id}, csrf1)
                 self.assertEqual(toggled_on["library"]["selected_find_ref_id"], ref1_id)
 
                 # Add second target image in find_all mode and multi-select both custom images + default
-                added2 = _post_json(url1, "/api/library/logos", {"name": "star_ref.png", "data_url": ref2_du, "mode": "find_all"})
+                added2 = _post_json(url1, "/api/library/logos", {"name": "star_ref.png", "data_url": ref2_du, "mode": "find_all"}, csrf1)
                 ref2_id = str(added2["item"]["id"])
                 self.assertEqual(added2["library"]["selected_find_all_ref_ids"], [ref2_id])
                 self.assertEqual(added2["library"]["selected_find_ref_id"], ref1_id)
@@ -2098,6 +2117,7 @@ class TestLauncherTui(unittest.TestCase):
                     url1,
                     "/api/library/find-all-refs/set",
                     {"ids": [ref1_id, ref2_id, "default:typesafe_logo", ref1_id]},
+                    csrf1,
                 )
                 self.assertEqual(
                     multi_set["library"]["selected_find_all_ref_ids"],
@@ -2110,6 +2130,7 @@ class TestLauncherTui(unittest.TestCase):
             srv2 = WebPreviewServer(data_dir=data_dir, port=0)
             url2 = srv2.start(open_browser=False)
             try:
+                csrf2 = self._fetch_csrf(url2)
                 with urllib.request.urlopen(url2 + "api/library", timeout=3) as r:
                     snap2 = json.loads(r.read().decode("utf-8"))
                 self.assertEqual(snap2["selected_logo_id"], "default:typesafe_logo")
@@ -2154,20 +2175,18 @@ class TestLauncherTui(unittest.TestCase):
 
                 with mock.patch.object(finder, "find_anything", new=_fake_find_anything_mm):
                     # 4a. Find One with EMPTY query="" and 1 target image (image-only search!)
-                    req_find_img_only = urllib.request.Request(
-                        url2 + "api/search/stream",
-                        data=json.dumps(
-                            {
-                                "demo": False,
-                                "mode": "find",
-                                "query": "",
-                                "ref_ids": [ref1_id],
-                                "board_id": "default:typesafe",
-                                "api_key": "placeholder-mm-key-1",
-                            }
-                        ).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
+                    req_find_img_only = self._json_post_req(
+                        url2,
+                        "/api/search/stream",
+                        {
+                            "demo": False,
+                            "mode": "find",
+                            "query": "",
+                            "ref_ids": [ref1_id],
+                            "board_id": "default:typesafe",
+                            "api_key": "placeholder-mm-key-1",
+                        },
+                        csrf=csrf2,
                     )
                     with urllib.request.urlopen(req_find_img_only, timeout=5) as resp:
                         raw_one = resp.read().decode("utf-8")
@@ -2184,20 +2203,18 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertEqual(run_rec["meta"]["ref_count"], 1)
 
                     # 4b. Find All with query + 2 target images
-                    req_all_mm = urllib.request.Request(
-                        url2 + "api/search/stream",
-                        data=json.dumps(
-                            {
-                                "demo": False,
-                                "mode": "find_all",
-                                "query": "green toys",
-                                "ref_ids": [ref1_id, ref2_id],
-                                "board_id": "default:typesafe",
-                                "api_key": "placeholder-mm-key-2",
-                            }
-                        ).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
+                    req_all_mm = self._json_post_req(
+                        url2,
+                        "/api/search/stream",
+                        {
+                            "demo": False,
+                            "mode": "find_all",
+                            "query": "green toys",
+                            "ref_ids": [ref1_id, ref2_id],
+                            "board_id": "default:typesafe",
+                            "api_key": "placeholder-mm-key-2",
+                        },
+                        csrf=csrf2,
                     )
                     with urllib.request.urlopen(req_all_mm, timeout=5) as resp:
                         raw_all = resp.read().decode("utf-8")
@@ -2207,20 +2224,18 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertEqual(done_all["ref_count"], 2)
 
                     # 4c. Empty query AND empty ref_ids emits an SSE error cleanly
-                    req_empty = urllib.request.Request(
-                        url2 + "api/search/stream",
-                        data=json.dumps(
-                            {
-                                "demo": False,
-                                "mode": "find",
-                                "query": "",
-                                "ref_ids": [],
-                                "board_id": "default:typesafe",
-                                "api_key": "placeholder-mm-key-3",
-                            }
-                        ).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
+                    req_empty = self._json_post_req(
+                        url2,
+                        "/api/search/stream",
+                        {
+                            "demo": False,
+                            "mode": "find",
+                            "query": "",
+                            "ref_ids": [],
+                            "board_id": "default:typesafe",
+                            "api_key": "placeholder-mm-key-3",
+                        },
+                        csrf=csrf2,
                     )
                     with urllib.request.urlopen(req_empty, timeout=5) as resp:
                         raw_empty = resp.read().decode("utf-8")
@@ -2228,20 +2243,18 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertEqual(evs_empty[-1]["type"], "error")
 
                     # 4d. Nonexistent ref_id fails fast with HTTP 400
-                    req_missing_ref = urllib.request.Request(
-                        url2 + "api/search/start",
-                        data=json.dumps(
-                            {
-                                "demo": False,
-                                "mode": "find",
-                                "query": "",
-                                "ref_ids": ["l_doesnotexist"],
-                                "board_id": "default:typesafe",
-                                "api_key": "placeholder-mm-key-4",
-                            }
-                        ).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
+                    req_missing_ref = self._json_post_req(
+                        url2,
+                        "/api/search/start",
+                        {
+                            "demo": False,
+                            "mode": "find",
+                            "query": "",
+                            "ref_ids": ["l_doesnotexist"],
+                            "board_id": "default:typesafe",
+                            "api_key": "placeholder-mm-key-4",
+                        },
+                        csrf=csrf2,
                     )
                     with self.assertRaises(urllib.error.HTTPError) as http_err:
                         urllib.request.urlopen(req_missing_ref, timeout=5)
@@ -2270,20 +2283,18 @@ class TestLauncherTui(unittest.TestCase):
                     }
 
                 with mock.patch.object(finder, "find_anything", new=_fake_find_anything_legacy):
-                    req_legacy = urllib.request.Request(
-                        url2 + "api/search/stream",
-                        data=json.dumps(
-                            {
-                                "demo": False,
-                                "mode": "find",
-                                "query": "",
-                                "ref_ids": [ref1_id],
-                                "board_id": "default:typesafe",
-                                "api_key": "placeholder-mm-key-legacy",
-                            }
-                        ).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
+                    req_legacy = self._json_post_req(
+                        url2,
+                        "/api/search/stream",
+                        {
+                            "demo": False,
+                            "mode": "find",
+                            "query": "",
+                            "ref_ids": [ref1_id],
+                            "board_id": "default:typesafe",
+                            "api_key": "placeholder-mm-key-legacy",
+                        },
+                        csrf=csrf2,
                     )
                     with urllib.request.urlopen(req_legacy, timeout=5) as resp:
                         raw_leg = resp.read().decode("utf-8")
@@ -2292,7 +2303,7 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertEqual(legacy_calls, [""])
 
                 # 6. Deleting ref1_id prunes it from BOTH selected_find_ref_id and selected_find_all_ref_ids
-                after_del = _post_json(url2, "/api/library/logos/delete", {"id": ref1_id})
+                after_del = _post_json(url2, "/api/library/logos/delete", {"id": ref1_id}, csrf2)
                 self.assertEqual(after_del["library"]["selected_find_ref_id"], "")
                 self.assertEqual(
                     after_del["library"]["selected_find_all_ref_ids"],
@@ -2300,6 +2311,525 @@ class TestLauncherTui(unittest.TestCase):
                 )
             finally:
                 srv2.stop()
+
+    # -----------------------------------------------------------------------
+    # 7. Ticket #135 (PR-3B): Localhost Security, Concurrency, Epistemic Honesty & Chrome
+    # -----------------------------------------------------------------------
+    def test_localhost_security_host_origin_csrf_csp_content_length_and_scrubbed_errors(self) -> None:
+        """Verify Host/Origin/Referer/CSRF 403s, CSP/nosniff headers, 400/413 body caps, and scrubbed /api/search."""
+        import http.client
+        import urllib.error
+        from urllib.parse import urlsplit
+
+        from jev_finder.tui import web_preview
+
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        parsed = urlsplit(url)
+        assert parsed.hostname and parsed.port
+        try:
+            csrf = self._fetch_csrf(url)
+
+            # 1. GET / delivers strict CSP + X-Content-Type-Options: nosniff
+            with urllib.request.urlopen(url, timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                csp = resp.headers.get("Content-Security-Policy", "")
+                self.assertEqual(csp, web_preview.STUDIO_CSP)
+                self.assertIn("frame-ancestors 'none'", csp)
+                self.assertIn("base-uri 'none'", csp)
+                self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+
+            def _raw_http(
+                method: str,
+                path: str,
+                headers: dict[str, str],
+                body: bytes = b"",
+            ) -> tuple[int, bytes]:
+                conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=3)
+                try:
+                    conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+                    for hk, hv in headers.items():
+                        conn.putheader(hk, hv)
+                    conn.endheaders()
+                    if body:
+                        conn.send(body)
+                    r = conn.getresponse()
+                    return r.status, r.read()
+                finally:
+                    conn.close()
+
+            valid_host = f"127.0.0.1:{parsed.port}"
+            ok_body = b'{"key":"m"}'
+
+            # 2. Bad / missing Host rejected with 403 (DNS rebinding guard)
+            for bad_host in ("evil.example.com", "127.0.0.1.evil.com:8000", ""):
+                hdrs = {"Host": bad_host} if bad_host else {}
+                st, _ = _raw_http("GET", "/api/state", hdrs)
+                self.assertEqual(st, 403, f"Expected 403 for Host={bad_host!r}")
+
+            # 3. Bad Origin / null Origin / bad Referer rejected with 403
+            for bad_hdr in (
+                {"Host": valid_host, "Origin": "https://evil.example.com", "X-Jev-CSRF": csrf, "Content-Length": str(len(ok_body))},
+                {"Host": valid_host, "Origin": "null", "X-Jev-CSRF": csrf, "Content-Length": str(len(ok_body))},
+                {"Host": valid_host, "Referer": "https://attacker.invalid/pwn", "X-Jev-CSRF": csrf, "Content-Length": str(len(ok_body))},
+            ):
+                st, _ = _raw_http("POST", "/api/key", bad_hdr, ok_body)
+                self.assertEqual(st, 403, f"Expected 403 for headers={bad_hdr}")
+
+            # 4. Missing or wrong X-Jev-CSRF rejected with 403 on ALL mutating endpoints + DELETE
+            for route in (
+                "/api/key",
+                "/api/saved-key",
+                "/api/library/boards/delete",
+                "/api/search/start",
+                "/api/search/cancel",
+                "/api/search",
+            ):
+                for bad_token in (None, "", "wrong-csrf-token"):
+                    hdrs = {"Host": valid_host, "Content-Type": "application/json", "Content-Length": str(len(ok_body))}
+                    if bad_token is not None:
+                        hdrs["X-Jev-CSRF"] = bad_token
+                    st, _ = _raw_http("POST", route, hdrs, ok_body)
+                    self.assertEqual(st, 403, f"Expected 403 on {route} with token={bad_token!r}")
+            st_del, _ = _raw_http("DELETE", "/api/runs/run_1", {"Host": valid_host})
+            self.assertEqual(st_del, 403)
+
+            # 5. Missing / invalid / negative Content-Length -> 400; > MAX_UPLOAD_BYTES -> 413 (before read!)
+            for cl_val in (None, "abc", "-5", "+10"):
+                hdrs = {"Host": valid_host, "X-Jev-CSRF": csrf, "Content-Type": "application/json"}
+                if cl_val is not None:
+                    hdrs["Content-Length"] = cl_val
+                st, _ = _raw_http("POST", "/api/key", hdrs)
+                self.assertEqual(st, 400, f"Expected 400 for Content-Length={cl_val!r}")
+
+            st_huge, _ = _raw_http(
+                "POST",
+                "/api/search/start",
+                {
+                    "Host": valid_host,
+                    "X-Jev-CSRF": csrf,
+                    "Content-Type": "application/json",
+                    "Content-Length": str(web_preview.MAX_UPLOAD_BYTES + 1024),
+                },
+            )
+            self.assertEqual(st_huge, 413)
+
+            # 6. Legacy /api/search scrubs raw tracebacks, filesystem paths, and secrets
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 32), (10, 20, 30)).save(buf, format="PNG")
+            du = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+            leaked_secret = "SECRET-LEGACY-KEY-987654"
+            with mock.patch.object(
+                web_preview,
+                "run_live_search",
+                side_effect=RuntimeError(rf"crash at C:\Users\victim\private.txt key={leaked_secret}"),
+            ):
+                req = self._json_post_req(
+                    url,
+                    "/api/search",
+                    {"board_data_url": du, "api_key": leaked_secret, "prompt": "logo"},
+                    csrf=csrf,
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx_err:
+                    urllib.request.urlopen(req, timeout=5)
+                self.assertEqual(ctx_err.exception.code, 400)
+                err_body = ctx_err.exception.read().decode("utf-8")
+                self.assertNotIn(leaked_secret, err_body)
+                self.assertNotIn("victim", err_body)
+                self.assertNotIn("private.txt", err_body)
+        finally:
+            srv.stop()
+
+    def test_search_cancel_evicted_live_board_404_cv_error_and_coalescing_prep(self) -> None:
+        """Verify /api/search/cancel, evicted ?job= 404, cv2.error SSE scrubbing, thumbnails & coalescing prep."""
+        import threading
+        import urllib.error
+
+        import cv2
+
+        from jev_finder import finder
+
+        srv = WebPreviewServer(port=0)
+        url = srv.start(open_browser=False)
+        started_evt = threading.Event()
+        release_evt = threading.Event()
+        try:
+            csrf = self._fetch_csrf(url)
+
+            # 1. Start blocking hunt with live board, then cancel via POST /api/search/cancel
+            buf = io.BytesIO()
+            Image.new("RGB", (64, 48), (12, 180, 90)).save(buf, format="PNG")
+            du = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+            def _slow_find(board_bgr, query, api_key, *, find_all=False, max_matches=48, on_event=None):
+                started_evt.set()
+                release_evt.wait(timeout=5.0)
+                return {"status": "found", "matches": [], "metrics": {"requests": 1, "input_tokens": 100}}
+
+            with mock.patch.object(finder, "find_anything", new=_slow_find):
+                req = self._json_post_req(
+                    url,
+                    "/api/search/start",
+                    {"mode": "find", "query": "star", "board_data_url": du, "api_key": "placeholder-cancel"},
+                    csrf=csrf,
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    started = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(started_evt.wait(timeout=3.0))
+
+                # Evicted / unknown ?job=<id> MUST return HTTP 404 (never fall back to latest live board!)
+                with self.assertRaises(urllib.error.HTTPError) as evict_err:
+                    urllib.request.urlopen(url + "api/live-board?job=evicted_missing_job", timeout=3)
+                self.assertEqual(evict_err.exception.code, 404)
+
+                # Cancel the in-flight job cleanly
+                cancel_req = self._json_post_req(
+                    url,
+                    "/api/search/cancel",
+                    {"job_id": started["job_id"]},
+                    csrf=csrf,
+                )
+                with urllib.request.urlopen(cancel_req, timeout=5) as c_resp:
+                    c_data = json.loads(c_resp.read().decode("utf-8"))
+                self.assertTrue(c_data["ok"])
+                self.assertTrue(c_data["cancelled"])
+
+                job = srv._jobs[started["job_id"]]
+                self.assertTrue(job.is_cancelled)
+                self.assertTrue(job.done)
+                with urllib.request.urlopen(url.rstrip("/") + started["stream_url"], timeout=5) as sse_resp:
+                    sse_raw = sse_resp.read().decode("utf-8")
+                evs = [json.loads(ln[6:]) for ln in sse_raw.splitlines() if ln.startswith("data: ")]
+                self.assertEqual(evs[-1]["type"], "cancelled")
+            release_evt.set()
+
+            # 2. cv2.error inside solver emits scrubbed SSE error event (never hangs!)
+            with mock.patch.object(finder, "find_anything", side_effect=cv2.error("bad matrix")):
+                err_req = self._json_post_req(
+                    url,
+                    "/api/search/stream",
+                    {"mode": "find", "query": "target", "use_sample": True, "api_key": "placeholder-cv-err"},
+                    csrf=csrf,
+                )
+                with urllib.request.urlopen(err_req, timeout=5) as resp:
+                    err_raw = resp.read().decode("utf-8")
+                err_evs = [json.loads(ln[6:]) for ln in err_raw.splitlines() if ln.startswith("data: ")]
+                self.assertEqual(err_evs[-1]["type"], "error")
+                self.assertEqual(err_evs[-1]["epistemic_status"], "failed")
+
+            # 3. Coalescing preview prep skips/invalidates on --where or non-logo mode
+            for skip_body in (
+                {"board_id": "default:typesafe", "logo_id": "default:typesafe_logo", "where": "left side", "mode": "logo"},
+                {"board_id": "default:typesafe", "logo_id": "default:typesafe_logo", "where": "", "mode": "find"},
+                {"cancel": True},
+            ):
+                p_req = self._json_post_req(url, "/api/search/prepare", skip_body, csrf=csrf)
+                with urllib.request.urlopen(p_req, timeout=5) as p_resp:
+                    p_data = json.loads(p_resp.read().decode("utf-8"))
+                self.assertFalse(p_data["ready"])
+                self.assertTrue(p_data["skipped"])
+
+            # 4. Thumbnail endpoint returns compact images for sidebar boards & logos
+            with urllib.request.urlopen(url + "api/library/thumb/board/default:typesafe", timeout=5) as t_resp:
+                self.assertEqual(t_resp.status, 200)
+                with Image.open(io.BytesIO(t_resp.read())) as tim:
+                    self.assertLessEqual(max(tim.size), 320)
+            with urllib.request.urlopen(url + "api/library/thumb/logo/default:typesafe_logo", timeout=5) as l_resp:
+                self.assertEqual(l_resp.status, 200)
+                with Image.open(io.BytesIO(l_resp.read())) as lim:
+                    self.assertLessEqual(max(lim.size), 128)
+        finally:
+            release_evt.set()
+            srv.stop()
+
+    def test_chunked_audio_range_and_immediate_run_persistence_on_export_oserror(self) -> None:
+        """Verify chunked HTTP Range audio (206/416), immediate LibraryStore persistence, and /replay route."""
+        import urllib.error
+
+        from jev_finder import finder
+        from jev_finder.tui import web_preview
+
+        with tempfile.TemporaryDirectory(prefix="jev_audio_replay_") as td:
+            root = Path(td)
+            wav_path = root / "river_solo.wav"
+            wav_bytes = _make_sample_wav_bytes()
+            wav_path.write_bytes(wav_bytes)
+
+            srv = WebPreviewServer(data_dir=root / "data", audio_path_getter=lambda: wav_path, port=0)
+            url = srv.start(open_browser=False)
+            try:
+                csrf = self._fetch_csrf(url)
+
+                # 1. Chunked Range request returns exact 206 slice; out-of-range returns 416
+                r_req = urllib.request.Request(url + "api/audio", headers={"Range": "bytes=0-63"})
+                with urllib.request.urlopen(r_req, timeout=3) as resp:
+                    self.assertEqual(resp.status, 206)
+                    self.assertEqual(resp.headers.get("Content-Range"), f"bytes 0-63/{len(wav_bytes)}")
+                    self.assertEqual(resp.read(), wav_bytes[:64])
+
+                bad_r_req = urllib.request.Request(url + "api/audio", headers={"Range": f"bytes={len(wav_bytes) + 100}-"})
+                with self.assertRaises(urllib.error.HTTPError) as range_err:
+                    urllib.request.urlopen(bad_r_req, timeout=3)
+                self.assertEqual(range_err.exception.code, 416)
+
+                # 2. Immediate LibraryStore persistence survives save_live_run_artifacts OSError!
+                outcome = {
+                    "mode": "rank",
+                    "requested_mode": "auto",
+                    "status": "found",
+                    "decision": "verified_comparative",
+                    "box_xywh": [1176, 599, 21, 30],
+                    "selected_rank": 1,
+                    "max_distance": 4.0,
+                    "size_wh": [1671, 941],
+                    "search_ms": 210.0,
+                    "model": "jev-1.16.0",
+                    "metrics": {"requests": 3, "input_tokens": 2400},
+                    "where_routing": {"needs_visual": 0.9, "needs_position": 0.2, "active_gates": ["visual_context"]},
+                    "comparative": {"accepted": True, "margin_vs_none": 0.42, "none_ratio": 3.1, "p_any_exact": 0.88},
+                    "truncated": True,
+                    "stop_reason": "budget_exhausted",
+                    "screen": [
+                        {"box_xywh": [1176, 599, 21, 30], "rank": 1, "score": 0.89, "stroke_distance": 1.8, "eligible_score": 0.92},
+                        {"box_xywh": [336, 851, 22, 26], "rank": 2, "score": 0.91, "stroke_distance": 6.4, "eligible_score": 0.85},
+                    ],
+                }
+                with (
+                    mock.patch.object(finder, "find", return_value=outcome),
+                    mock.patch.object(web_preview, "save_live_run_artifacts", side_effect=OSError("disk full")),
+                ):
+                    s_req = self._json_post_req(
+                        url,
+                        "/api/search/stream",
+                        {"mode": "logo", "use_sample": True, "api_key": "placeholder-persist"},
+                        csrf=csrf,
+                    )
+                    with urllib.request.urlopen(s_req, timeout=10) as resp:
+                        sse_raw = resp.read().decode("utf-8")
+                evs = [json.loads(ln[6:]) for ln in sse_raw.splitlines() if ln.startswith("data: ")]
+                res_ev = [e for e in evs if e["type"] == "result"][-1]
+                done_ev = [e for e in evs if e["type"] == "complete"][-1]
+                self.assertTrue(res_ev.get("saved_run_id"))
+                self.assertEqual(done_ev["saved_run_id"], res_ev["saved_run_id"])
+                self.assertIsNotNone(srv._store.get_run(done_ev["saved_run_id"]))
+                self.assertEqual(done_ev["comparative"]["margin_vs_none"], 0.42)
+                self.assertEqual(done_ev["comparative"]["none_ratio"], 3.1)
+                self.assertEqual(done_ev["comparative"]["p_any_exact"], 0.88)
+                self.assertTrue(done_ev["truncated"])
+                self.assertEqual(done_ev["stop_reason"], "budget_exhausted")
+                self.assertEqual(done_ev["where_routing"]["active_gates"], ["visual_context"])
+                self.assertEqual(done_ev["matches"][0]["stroke_distance"], 1.8)
+                self.assertEqual(done_ev["matches"][0]["eligible_score"], 0.92)
+                self.assertEqual(done_ev["metrics"]["requests"], 3)
+
+                # 3. attach_replay_html + GET /api/runs/<id>/replay serves compact replay HTML cleanly
+                run_id = done_ev["saved_run_id"]
+                self.assertTrue(srv._store.attach_replay_html(run_id, "<!doctype html><html><body>compact replay</body></html>"))
+                with urllib.request.urlopen(url + f"api/runs/{run_id}/replay", timeout=3) as rep_resp:
+                    self.assertEqual(rep_resp.status, 200)
+                    self.assertIn("text/html", rep_resp.headers.get("Content-Type", ""))
+                    self.assertIn("compact replay", rep_resp.read().decode("utf-8"))
+            finally:
+                srv.stop()
+
+    def test_library_store_path_traversal_rejection_and_atomic_key_acl(self) -> None:
+        """Verify LibraryStore enforces strict path containment and hardened atomic save_api_key."""
+        from jev_finder.tui import library_store
+        from jev_finder.tui.library_store import LibraryStore
+
+        with tempfile.TemporaryDirectory(prefix="jev_store_sec_") as td:
+            root = Path(td)
+            store = LibraryStore(
+                data_dir=root / "data",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            with mock.patch.object(library_store, "_restrict_windows_acl") as acl_mock:
+                self.assertTrue(store.save_api_key("placeholder-atomic-key-1234"))
+                self.assertGreaterEqual(acl_mock.call_count, 1)
+            self.assertEqual(store.get_saved_api_key(), "placeholder-atomic-key-1234")
+
+            # Tamper library.json with a traversal filename pointing at saved_api_key.txt
+            store.state_file.write_text(
+                json.dumps(
+                    {
+                        "boards": [{"id": "b_evil", "name": "evil", "filename": "../saved_api_key.txt"}],
+                        "logos": [{"id": "l_evil", "name": "evil", "filename": "..\\saved_api_key.txt"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertIsNone(store.resolve_board_bytes("b_evil"))
+            self.assertIsNone(store.resolve_logo_bytes("l_evil"))
+
+            # Tamper a saved run's meta.json board_file with path traversal
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 32), (80, 90, 100)).save(buf, format="PNG")
+            meta = store.save_run(
+                mode="find",
+                query="test",
+                board_name="b.png",
+                board_bytes=buf.getvalue(),
+                board_ext=".png",
+                events=[],
+                complete_event={"type": "complete", "status": "uncertain", "match_count": 0},
+            )
+            run_meta_p = store.runs_dir / meta["id"] / "meta.json"
+            tampered = json.loads(run_meta_p.read_text(encoding="utf-8"))
+            tampered["board_file"] = "../../saved_api_key.txt"
+            run_meta_p.write_text(json.dumps(tampered), encoding="utf-8")
+            self.assertIsNone(store.get_run_board(meta["id"]))
+
+            # Traversal run_ids rejected across all run methods
+            for bad_id in ("../data", "a/b", "run:bad", "..\\saved_api_key.txt"):
+                self.assertIsNone(store.get_run(bad_id))
+                self.assertIsNone(store.get_run_board(bad_id))
+                self.assertFalse(store.attach_replay_html(bad_id, "<html></html>"))
+                self.assertIsNone(store.get_run_replay_html(bad_id))
+                self.assertFalse(store.delete_run(bad_id))
+
+    def test_studio_epistemic_canvas_honesty_pricing_and_single_chrome(self) -> None:
+        """Verify archived $0.119531 pricing, single [G]/[I]/[O]/[M] chrome, Toys Batch Demo, Open Replay, & honest canvas."""
+        from jev_finder.tui.web_preview import _HTML_PAGE, _enrich_metrics
+
+        # 1. Pricing parity: archived jev-1.14.0 toys_batch keeps $0.119531; live jev-1.16.0 uses promo rate
+        archived = _enrich_metrics({"requests": 887, "input_tokens": 2845969}, model="jev-1.14.0")
+        self.assertAlmostEqual(archived["cost_usd"], 0.119531, places=6)
+        live = _enrich_metrics({"requests": 1, "input_tokens": 1_000_000}, model="jev-1.16.0")
+        self.assertAlmostEqual(live["cost_usd"], 0.021, places=6)
+
+        # 2. Chrome hygiene, Toys Batch Demo, Open Replay, zero dead slideshow & zero finder.py --logo
+        self.assertNotIn("finder.py --logo", _HTML_PAGE)
+        self.assertNotIn("* 0.042", _HTML_PAGE)
+        self.assertNotIn("0.042 / 1e6", _HTML_PAGE)
+        self.assertNotIn("function renderTitle", _HTML_PAGE)
+        self.assertNotIn("function renderVeto", _HTML_PAGE)
+        self.assertIn("[D] Toys Batch Demo", _HTML_PAGE)
+        self.assertIn("Open Replay", _HTML_PAGE)
+        self.assertEqual(_HTML_PAGE.count("[G] MATCH GRID"), 1)
+        self.assertEqual(_HTML_PAGE.count("ORDER: L->R [O]"), 1)
+        self.assertEqual(_HTML_PAGE.count("ISOLATE: ON [I]"), 1)
+        self.assertNotIn('id="btn-arrange"', _HTML_PAGE)
+        self.assertNotIn('id="btn-isolate"', _HTML_PAGE)
+        self.assertNotIn('id="btn-mute"', _HTML_PAGE)
+
+        # 3. Canvas epistemic honesty: offline proposal, rank stroke veto (never false OUTRANKED / eraseZap),
+        #    truncation banner, real metrics.requests count, and unified comma-query modifier preservation!
+        self._run_hunt_canvas(r"""
+        // 3a. Unified modifier-clause comma parsing matches pyramid.parse_find_queries
+        assert.deepEqual(
+          parseClientQueries("a man in a red hat, holding a cane"),
+          ["a man in a red hat, holding a cane"]
+        );
+        assert.deepEqual(
+          parseClientQueries("cat alpha, cat beta, absent thing"),
+          ["cat alpha", "cat beta", "absent thing"]
+        );
+
+        // 3b. Offline proposal renders LOCAL PROPOSAL (UNVERIFIED) and NEVER LOCKED or eraseZap
+        resetHuntState({mode: "logo", isOffline: true});
+        emit({type: "init", mode: "logo", offline: true, size_wh: [1000, 560], query: "logo match (ts.png)"});
+        emit({type: "offline_proposal", box_xywh: [300, 200, 30, 30], score: 0.95, proposals: 1400, epistemic_status: "proposal"});
+        emit({type: "complete", offline: true, status: "proposal", epistemic_status: "proposal", match_count: 1,
+          matches: [{box_xywh: [300, 200, 30, 30], score: 0.95, match_kind: "offline_proposal"}],
+          proposals: 1400, metrics: {requests: 0, input_tokens: 0, cost_usd: 0}, search_ms: 42});
+        frame();
+        assert.ok(labels.some(s => s.includes("LOCAL PROPOSAL (UNVERIFIED)")));
+        assert.ok(!labels.some(s => s.startsWith("LOCKED ·")));
+        assert.equal(window.__jevSfx.getStats().triggered.eraseZap || 0, 0);
+
+        // 3c. Rank stroke-veto candidate with HIGHER score than winner is NEVER labeled OUTRANKED,
+        //     comparative/where_routing/truncation surface in Loupe, and real requests count is displayed!
+        start();
+        mouseX = mouseY = -1;
+        emit({type: "causal_check", index: 0, box_xywh: [200, 180, 60, 60], score: 0.80, rank: 2,
+          stroke_distance: 2.1, max_distance: 4.0, eligible_score: 0.91, accepted: true, verification_method: "logo_rank"});
+        emit({type: "causal_check", index: 1, box_xywh: [450, 220, 60, 60], score: 0.92, rank: 1,
+          stroke_distance: 7.2, max_distance: 4.0, rejection_reasons: ["stroke_distance"],
+          accepted: false, verification_method: "logo_rank"});
+        emit({type: "complete", status: "found", decision: "verified_comparative",
+          matches: [{box_xywh: [200, 180, 60, 60], score: 0.80, rank: 2, stroke_distance: 2.1,
+            eligible_score: 0.91, runner_up: 0.92, match_kind: "logo_rank"}],
+          metrics: {requests: 3, input_tokens: 2400, cost_usd: 0.00005},
+          comparative: {margin_vs_none: 0.42, none_ratio: 3.1, p_any_exact: 0.88},
+          where_routing: {active_gates: ["visual_context"]},
+          truncated: true, stop_reason: "budget_exhausted", max_distance: 4.0});
+        frame();
+        assert.equal(window.__jevSfx.getStats().triggered.eraseZap || 0, 0);
+        assert.ok(labels.some(s => s.includes("PARTIAL RESULTS · BUDGET EXHAUSTED")));
+        assert.ok(labels.some(s => s.includes("3 CALLS · RUNNER-UP 92%")));
+        assert.ok(labels.some(s => s.includes("COMP · MARGIN +42% · RATIO 3.10x · ANY 88%")));
+        assert.ok(labels.some(s => s.includes("WHERE GATES · VISUAL_CONTEXT")));
+        assert.ok(!labels.some(s => s.includes("1 CALL ·")));
+        action("loupe_close");
+        frame();
+        click(state().vetoRects[0]);
+        frame(300);
+        assert.ok(labels.some(s => s.includes("STROKE VETO")));
+        assert.ok(!labels.some(s => s.includes("OUTRANKED")));
+        """)
+
+    def test_render_html_page_csrf_token_and_midstream_proposal_honesty(self) -> None:
+        """Guard _render_html_page CSRF injection, mid-stream offline proposals, and pending board fallback."""
+        from jev_finder.tui.web_preview import _render_html_page
+
+        token = "tok_live_csrf_12345"
+        rendered = _render_html_page(token)
+        self.assertIn(f'<meta name="jev-csrf" content="{token}" />', rendered)
+        self.assertIn(f'window.__JEV_CSRF__ = "{token}";', rendered)
+        self.assertNotIn("%%JEV_CSRF_TOKEN%%", rendered)
+        # Split sentinel in studio.js must NOT be clobbered into the live token string.
+        self.assertIn('const CSRF_PLACEHOLDER = "%%" + "JEV_CSRF_TOKEN" + "%%";', rendered)
+
+        node = shutil.which("node")
+        if node is not None:
+            m = re.search(r"<script>\s*(.*?)\s*</script>", rendered, re.S)
+            self.assertIsNotNone(m)
+            script_body = m.group(1) if m is not None else ""
+            idx_end = script_body.index("const stageEl")
+            preamble = script_body[:idx_end]
+            probe = (
+                "const assert = require('node:assert/strict');\n"
+                "const window = {};\n"
+                f"const document = {{querySelector: () => ({{getAttribute: () => {json.dumps(token)}}})}};\n"
+                + preamble
+                + "\n"
+                + f"assert.equal(readCsrfToken(), {json.dumps(token)});\n"
+                + f"assert.equal(csrfHeaders()['X-Jev-CSRF'], {json.dumps(token)});\n"
+                + "window.__JEV_CSRF__ = '';\n"
+                + f"assert.equal(readCsrfToken(), {json.dumps(token)});\n"
+                + "})();\n"
+            )
+            # Preamble begins with window.__JEV_CSRF__ assignment followed by `(() => {`
+            proc = subprocess.run([node, "-e", probe], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, f"CSRF readCsrfToken probe failed:\n{proc.stderr}")
+
+        # Mid-stream offline proposal (before `complete`) and pending custom board loading guard
+        self._run_hunt_canvas(r"""
+        resetHuntState({mode: "logo", isOffline: true});
+        emit({type: "init", mode: "logo", offline: true, size_wh: [1000, 560], query: "logo match (ts.png)"});
+        emit({type: "offline_proposal", box_xywh: [300, 200, 30, 30], score: 0.95, proposals: 1400, epistemic_status: "proposal"});
+        assert.equal(hunt.running, true);
+        assert.equal(isProposalState(), true);
+        assert.equal(hunt.checks.length, 0);
+        assert.equal(hunt.matches[0].hidden, null);
+        assert.equal(hunt.matches[0].causal_drop, null);
+        frame();
+        assert.ok(labels.some(s => s.includes("LOCAL PROPOSAL")));
+        assert.ok(!labels.some(s => s.includes("VERIFIED MATCHES")));
+        assert.ok(!labels.some(s => s.startsWith("LOCKED ·")));
+        assert.ok(!labels.some(s => /HIDE\s+\d+%/.test(s)));
+
+        // Pending custom board image must not draw boxes over the previous sample board.
+        resetHuntState({mode: "logo", isOffline: true});
+        hunt.useLiveImg = true;
+        liveBoardReady = false;
+        emit({type: "init", mode: "logo", offline: true, size_wh: [1000, 560], query: "logo match (ts.png)"});
+        emit({type: "offline_proposal", box_xywh: [300, 200, 30, 30], score: 0.95, proposals: 1400, epistemic_status: "proposal"});
+        frame();
+        assert.ok(labels.some(s => s.includes("LOADING BOARD IMAGE")));
+        """)
 
 
 if __name__ == "__main__":

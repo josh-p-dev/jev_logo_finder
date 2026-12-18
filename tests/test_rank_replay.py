@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from jev_finder import replay
+from jev_finder import jev, replay
 
 LOGO = Path(__file__).resolve().parents[1] / "assets/typesafeLogo.png"
 
@@ -71,3 +71,72 @@ class RankReplayTests(unittest.TestCase):
         self.assertEqual([row["score"] for row in data["screen"]], [0.18, 0.93])
         self.assertNotIn("max_distance", data)
         self.assertNotIn("rank", data["screen"][0])
+
+    def test_rank_replay_preserves_where_routing_context_scores_and_comparative_odds(self):
+        report = {
+            **ranked(),
+            "status": "found",
+            "decision": "verified_comparative",
+            "model": "jev-1.16.0",
+            "context_mode": "visual_context",
+            "eligible_count": 1,
+            "verified_visual_count": 2,
+            "where_routing": {
+                "needs_visual": 0.92,
+                "needs_position": 0.81,
+                "active_gates": ["visual_context", "board_position"],
+            },
+            "comparative": {
+                "accepted": True,
+                "selected_index": 0,
+                "top_index": 0,
+                "finalist_indices": [0, 1],
+                "passes": 2,
+                "p_best": 0.62,
+                "p_second": 0.14,
+                "p_none": 0.18,
+                "margin_vs_none": 0.44,
+                "none_ratio": 3.4444,
+                "margin_vs_second": 0.48,
+                "p_any_exact": 0.85,
+                "grade_mean": 2.4,
+                "min_mad_confidence": 0.72,
+                "reasons": [],
+            },
+            "metrics": {"requests": 3, "input_tokens": 4200, "waves": 2},
+        }
+        report["screen"][0].update(
+            {
+                "visual_context_score": 0.94,
+                "position_score": 0.90,
+                "position": "top left",
+                "board_position": {
+                    "quadrant": "top left",
+                    "region": "top left",
+                    "x_pct": 12.5,
+                    "y_pct": 18.0,
+                },
+                "context_box_xywh": [0, 0, 64, 64],
+            }
+        )
+        # Default render keeps raw `where` private while exposing all structured routing & comparative data
+        html = replay.render(LOGO, LOGO, report)
+        self.assertNotIn("private location prompt", html)
+        data, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
+        self.assertEqual(data["epistemic_status"], "verified_match")
+        self.assertEqual(data["context_mode"], "visual_context")
+        self.assertEqual(data["eligible_count"], 1)
+        self.assertEqual(data["verified_visual_count"], 2)
+        self.assertEqual(data["where_routing"]["active_gates"], ["visual_context", "board_position"])
+        self.assertEqual(data["comparative"]["margin_vs_none"], 0.44)
+        self.assertEqual(data["comparative"]["none_ratio"], 3.4444)
+        self.assertEqual(data["metrics"]["cost_usd"], jev.estimate_cost_usd(4200, model="jev-1.16.0"))
+        winner_row = data["screen"][1]
+        self.assertEqual(winner_row["visual_context_score"], 0.94)
+        self.assertEqual(winner_row["position_score"], 0.90)
+        self.assertEqual(winner_row["position"], "top left")
+        self.assertEqual(winner_row["board_position"]["quadrant"], "top left")
+        self.assertEqual(winner_row["context_box_xywh"], [0, 0, 64, 64])
+        # Explicit opt-in includes `where`
+        opt_in = replay.evidence(report, include_where=True)
+        self.assertEqual(opt_in["where"], "private location prompt")

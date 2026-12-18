@@ -57,7 +57,6 @@ from jev_finder.tui.shaders import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONTEST_BOARD = REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg"
 DEFAULT_LOGO = REPO_ROOT / "assets" / "typesafeLogo.png"
-COST_PER_INPUT_TOKEN_USD = 0.021 / 1_000_000.0  # Jev 1.16 launch promo ($0.021 / 1M; $0.042 std)
 
 
 @dataclass
@@ -74,6 +73,7 @@ class CandidateTelemetry:
     quadrant: str = ""
     selected: bool = False
     vetoed: bool = False
+    overlap: float | None = None
 
 
 @dataclass
@@ -84,7 +84,7 @@ class ScenePayload:
     title: str
     subtitle: str = ""
     where_prompt: str = ""
-    status: str = "found"  # "found" | "uncertain" | "running"
+    status: str = "found"  # "found" | "uncertain" | "running" | "proposal" | "failed"
     decision: str = "verified_rank"
     exit_code: int = 0
     board_image: Image.Image | None = None
@@ -118,6 +118,12 @@ class ScenePayload:
     rank_tokens: int = 3385
     rank_cost_usd: float = 0.000142
     extra_notes: list[str] = field(default_factory=list)
+    epistemic_status: str = ""
+    narrative_headline: str = ""
+    narrative_caption: str = ""
+    truncated: bool = False
+    stop_reason: str | None = None
+    is_live: bool = False
 
 
 @lru_cache(maxsize=8)
@@ -549,12 +555,27 @@ class HDCompositor:
         lock_flash = max(0.0, 1.0 - abs(p - 0.76) * 7.5) if p >= 0.62 else 0.0
 
         # Clean top telemetry bar
-        pill_label = "LOCKED · EXIT 0" if p >= 0.62 else "SCANNING PROPOSALS..."
+        is_running = payload.status == "running"
+        if is_running:
+            pill_label = "SEARCHING LIVE..."
+            pill_accent = HOT_PINK
+        elif payload.epistemic_status == "proposal" or payload.status == "proposal":
+            pill_label = "LOCAL PROPOSAL · UNVERIFIED"
+            pill_accent = HOT_PINK
+        elif payload.truncated or payload.epistemic_status == "incomplete":
+            pill_label = "INCOMPLETE · TRUNCATED"
+            pill_accent = HOT_PINK
+        elif p >= 0.62:
+            pill_label = "LOCKED · EXIT 0"
+            pill_accent = ELECTRIC_CYAN
+        else:
+            pill_label = "SCANNING PROPOSALS..."
+            pill_accent = HOT_PINK
         _, _, px1, _ = draw_pill(
             canvas,
             (26, 12),
             pill_label,
-            accent=ELECTRIC_CYAN if p >= 0.62 else HOT_PINK,
+            accent=pill_accent,
             filled=True,
             font_size=10,
             pad_x=10,
@@ -563,7 +584,11 @@ class HDCompositor:
         d = ImageDraw.Draw(canvas)
         head_str = f'--where "{payload.where_prompt}"' if payload.where_prompt else f"{payload.title}  //  {payload.subtitle}"
         draw_tracked_text(d, (px1 + 14, 16), head_str, load_font("mono_bold", 12), fill=(*PURE_WHITE, 252), tracking=0.3)
-        rcpt_top = f"{payload.requests} REQ  ·  {payload.input_tokens:,} TOK  ·  ${payload.cost_usd:.6f}  ·  {payload.search_ms:.1f} ms"
+        rcpt_top = (
+            f"SEARCHING LIVE...  ·  {payload.model.upper()}"
+            if is_running
+            else f"{payload.requests} REQ  ·  {payload.input_tokens:,} TOK  ·  ${payload.cost_usd:.6f}  ·  {payload.search_ms:.1f} ms"
+        )
         rtw, _ = measure_tracked_text(rcpt_top, load_font("mono_bold", 11), tracking=0.35)
         draw_tracked_text(d, (self.width - rtw - 26, 17), rcpt_top, load_font("mono_bold", 11), fill=(*SILVER_ICE, 235), tracking=0.35)
         draw_iridescent_rule(canvas, 26, 44, self.width - 26, height=2)
@@ -630,11 +655,18 @@ class HDCompositor:
                 # Spring-expanding reticle snap during lock-on!
                 snap_pad = round((1.0 - ease_expo_out(clamp01((p - 0.50) / 0.30))) * 26.0)
                 sbpx = (bpx[0] - snap_pad, bpx[1] - snap_pad, bpx[2] + snap_pad, bpx[3] + snap_pad)
-                lbl_bot = (
-                    f"STROKE {c.stroke_distance:.2f} px · IoU 1.000"
-                    if c.stroke_distance > 0
-                    else f"NOUL {c.visual_score:.2f} · IoU 1.000"
-                )
+                if c.overlap is not None:
+                    lbl_bot = (
+                        f"STROKE {c.stroke_distance:.2f} px · IoU {c.overlap:.3f}"
+                        if c.stroke_distance > 0
+                        else f"NOUL {c.visual_score:.2f} · IoU {c.overlap:.3f}"
+                    )
+                else:
+                    lbl_bot = (
+                        f"STROKE {c.stroke_distance:.2f} px"
+                        if c.stroke_distance > 0
+                        else f"NOUL {c.visual_score:.2f}"
+                    )
                 draw_cv_bracket_box(
                     canvas,
                     sbpx,
@@ -733,8 +765,14 @@ class HDCompositor:
             if cw_p > 1 and ch_p > 1:
                 d.rectangle(crop_box, outline=(*ELECTRIC_CYAN, 205), width=1)
 
-            box_txt = f"BOX {list(sel_box)}" if sel_box else "BOX null"
-            draw_tracked_text(d, (lx0 + 14, crop_box[3] + 12), f"{box_txt}  ·  IoU 1.000", load_font("mono_bold", 12), fill=(*PURE_WHITE, 255), tracking=0.4)
+            box_txt = f"BOX {list(sel_box)}" if sel_box else ("SEARCHING..." if is_running else "BOX null")
+            if locked is not None and locked.overlap is not None:
+                box_line = f"{box_txt}  ·  IoU {locked.overlap:.3f}"
+            elif payload.stroke_px > 0:
+                box_line = f"{box_txt}  ·  STROKE {payload.stroke_px:.2f} px"
+            else:
+                box_line = box_txt
+            draw_tracked_text(d, (lx0 + 14, crop_box[3] + 12), box_line, load_font("mono_bold", 12), fill=(*PURE_WHITE, 255), tracking=0.4)
             sub_detail = (
                 f"HAUSDORFF STROKE {payload.stroke_px:.2f} px  ·  DECISION {payload.decision}"
                 if payload.stroke_px > 0
@@ -779,7 +817,11 @@ class HDCompositor:
 
             d = ImageDraw.Draw(canvas)
             d.line((lx0 + 14, ly1 - 32, lx1 - 14, ly1 - 32), fill=(232, 238, 248, 38), width=1)
-            foot = f"{payload.requests} req · {payload.input_tokens:,} tok · ${payload.cost_usd:.6f} · {payload.search_ms:.1f} ms"
+            foot = (
+                f"SEARCHING LIVE... · {payload.model}"
+                if is_running
+                else f"{payload.requests} req · {payload.input_tokens:,} tok · ${payload.cost_usd:.6f} · {payload.search_ms:.1f} ms"
+            )
             draw_tracked_text(d, (lx0 + 14, ly1 - 22), foot, load_font("mono_bold", 10), fill=(*SILVER_ICE, 240), tracking=0.25)
 
         # ---- PLAIN-ENGLISH LAYMAN STEP NARRATIVE RIBBON ALONG BOTTOM OF BOARD ----
@@ -787,7 +829,14 @@ class HDCompositor:
         if ribbon_x1 - (board_rect[0] + 8) > 360:
             top_pct = round((locked.visual_score if locked else 0.77) * 100.0)
             run_pct = round((cands[1].visual_score if len(cands) > 1 else 0.06) * 100.0)
-            if "PURE" in payload.title.upper():
+            if is_running:
+                r_step, r_head, r_plain, r_acc = (
+                    2,
+                    "SEARCHING LIVE...",
+                    payload.narrative_caption or f"Waiting for live {payload.model} response...",
+                    HOT_PINK,
+                )
+            elif "PURE" in payload.title.upper():
                 r_step, r_head, r_plain, r_acc = (
                     3,
                     "CAUSAL MASK PROOF (85% -> 4%)",
@@ -814,6 +863,13 @@ class HDCompositor:
                     f"1 SHARED-STATE JEV CALL (${payload.cost_usd:.6f})",
                     "Jev sees the reference logo ONCE and scores every lookalike simultaneously in a single request.",
                     ELECTRIC_CYAN,
+                )
+            elif payload.narrative_headline and payload.narrative_caption:
+                r_step, r_head, r_plain, r_acc = (
+                    3,
+                    payload.narrative_headline,
+                    payload.narrative_caption,
+                    HOT_PINK if (payload.truncated or payload.epistemic_status == "proposal") else ELECTRIC_CYAN,
                 )
             else:
                 box_dim = f"{sel_box[2]}x{sel_box[3]}" if sel_box else "21x30"
@@ -869,10 +925,15 @@ class HDCompositor:
         ax0, ay0, ax1, ay1 = 136, 86 + slide_y, 1144, 608 + slide_y
         cdx = round(16 * e_pop)
         cdy = -round(14 * e_pop)
+        win_title = (
+            f"finder.py  //  {payload.decision} · exit {payload.exit_code}"
+            if payload.is_live
+            else "finder.py  //  target absent · exit 2"
+        )
         ix0, iy0, ix1, iy1 = draw_scene07_window(
             canvas,
             (ax0, ay0, ax1, ay1),
-            "finder.py  //  target absent · exit 2",
+            win_title,
             cascade_ghosts=2,
             cascade_dx=cdx,
             cascade_dy=cdy,
@@ -912,19 +973,32 @@ class HDCompositor:
         draw_star_glint(canvas, wb[2] + 18, hdr_y + 12, radius=11, color=PURE_WHITE, tint=HOT_PINK)
 
         d = ImageDraw.Draw(canvas)
-        stat_line = payload.subtitle or f"COMPANION PRESENCE NOUL = {payload.stroke_px:.2f} < {payload.threshold:.2f} · ZERO HALLUCINATION"
+        stat_line = payload.subtitle or (
+            f"DECISION {payload.decision} · STATUS {payload.status} · BOX NULL"
+            if payload.is_live
+            else f"COMPANION PRESENCE NOUL = {payload.stroke_px:.2f} < {payload.threshold:.2f} · ZERO HALLUCINATION"
+        )
         draw_tracked_text(d, (tx, wb[3] + 10), stat_line.upper(), load_font("mono_bold", 11), fill=(*ELECTRIC_CYAN, 245), tracking=0.4)
 
-        # Layman-friendly STEP 4/4 narrative banner right inside the alert dialog!
+        # Narrative banner right inside the alert dialog (honest for live runs; demo story only for absent.json)
         prompt_y = hdr_y + ico_s + 16
-        pres_pct = round(payload.stroke_px * 100.0) if payload.stroke_px <= 1.0 else 11
+        if payload.narrative_headline or payload.narrative_caption:
+            veto_head = payload.narrative_headline or f"NO MATCH · {payload.decision.upper()}"
+            veto_plain = payload.narrative_caption or f"Status: {payload.status} ({payload.decision})."
+        elif payload.is_live:
+            veto_head = f"NO CONFIRMED MATCH · {payload.decision.upper()}"
+            veto_plain = f"Live {payload.model} run returned status={payload.status} ({payload.decision}) with box_xywh: null."
+        else:
+            pres_pct = round(payload.stroke_px * 100.0) if payload.stroke_px <= 1.0 else 11
+            veto_head = f"REFUSES TO HALLUCINATE ({pres_pct}% PRESENCE < 50% -> NO MATCH)"
+            veto_plain = f"Logo erased: forced guessing picks a fake lookalike 6 of 8 times — Jev's presence check drops to {pres_pct}% and cleanly refuses."
         self._draw_narrative_ribbon(
             canvas,
             (hdr_x, prompt_y, ix1 - pad_x, prompt_y + 48),
             step_num=4,
             total_steps=4,
-            headline=f"REFUSES TO HALLUCINATE ({pres_pct}% PRESENCE < 50% -> NO MATCH)",
-            plain_text=f"Logo erased: forced guessing picks a fake lookalike 6 of 8 times — Jev's presence check drops to {pres_pct}% and cleanly refuses.",
+            headline=veto_head,
+            plain_text=veto_plain,
             accent=HOT_PINK,
         )
         p_box = (hdr_x, prompt_y, ix1 - pad_x, prompt_y + 48)
@@ -974,7 +1048,7 @@ class HDCompositor:
                 draw_pill(canvas, (cx0 + 8, cy0 + 8), "VETO", accent=HOT_PINK, filled=True, font_size=10, pad_x=8, pad_y=3)
 
             d = ImageDraw.Draw(canvas)
-            noul_v = (c.context_score if c.context_score is not None else 0.11) * card_rev
+            noul_v = (c.context_score if c.context_score is not None else c.visual_score) * card_rev
             noul_pct = round(noul_v * 100.0)
             sub_tag = c.quadrant if c.quadrant else f"CORR {c.visual_score:.2f}"
             draw_tracked_text(d, (cx0 + 10, cy0 + thumb_h + 8), f"{c.short:<9} · {sub_tag}", load_font("mono_bold", 10), fill=(*PURE_WHITE, 250), tracking=0.3)
