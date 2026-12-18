@@ -169,7 +169,7 @@ class JevTransportHardeningTests(unittest.TestCase):
                 self.assertEqual(det["transport"], "multipart")
                 self.assertEqual(det["compression"], "none")
                 self.assertAlmostEqual(
-                    det["cost_usd_est"], round(1200 * jev.PRICE_PER_1M_INPUT_TOKENS / 1e6, 10)
+                    det["cost_usd_est"], jev.estimate_cost_usd(1200)
                 )
                 self.assertGreater(det["bytes_saved_vs_base64"], 0)
                 self.assertGreater(det["expanded_bytes_max"], 0)

@@ -2,9 +2,11 @@
 
 import json
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2 as cv
 import numpy as np
@@ -63,6 +65,7 @@ def _identity_answers(
     questions,
     assets=None,
     *,
+    state=None,
     choice="exact_match",
     exact_prob=0.92,
     score=2.9,
@@ -98,7 +101,9 @@ def _identity_answers(
         elif qid.startswith("tight_box"):
             box = tight_box
             if box is None and detect_fn is not None and assets is not None:
-                tag = q["instructions"]["specimen"]
+                tag = q["instructions"].get("specimen") or (
+                    (state or {}).get("specimen") or (state or {}).get("closeup")
+                )
                 px = cv.imdecode(
                     np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                 )
@@ -141,9 +146,28 @@ class FindAnythingTests(unittest.TestCase):
         # Reference-free mode must NEVER send a reference logo image in state.
         self.assertNotIn("reference", state)
         self.assertNotIn(pyramid.REF, assets)
-        self.assertIn("target", state)
+        if not all(qid.startswith("cat_") for qid in questions):
+            self.assertIn("target", state)
         parts = jev.multipart(state, questions, assets)
         self.assertEqual(parts[0][0], "request")
+        ref_counts = jev.count_asset_references(state, questions, list(assets))
+        for tag, count in ref_counts.items():
+            self.assertEqual(count, 1, f"asset {tag} referenced {count} times")
+        if any(qid.startswith("hide") for qid in questions):
+            # P1 #4: causal deletion controls must never share a request with unmasked views.
+            self.assertNotIn("closeup", state)
+            self.assertNotIn("specimen", state)
+            self.assertNotIn("view", state)
+            self.assertFalse(
+                any(k.startswith(("img-view-", "img-tight-")) for k in assets),
+                f"unmasked asset leaked into isolated hide call: {sorted(assets)}",
+            )
+            for qid, q in questions.items():
+                if qid.startswith("hide"):
+                    self.assertNotIn(
+                        "ignoring any images",
+                        q["instructions"]["question"].lower(),
+                    )
         for img in assets.values():
             mime, w, h = jev.validate_image_bytes(img.data)
             self.assertEqual(mime, "image/jpeg")
@@ -175,7 +199,7 @@ class FindAnythingTests(unittest.TestCase):
 
             for qid, q in questions.items():
                 if qid.startswith("present"):
-                    tag = q["instructions"]["crop"]
+                    tag = q["instructions"].get("crop") or state["crop"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -183,7 +207,12 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.89 if hit else 0.05}
                 elif qid.startswith("box"):
                     inst = q["instructions"]
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -192,7 +221,7 @@ class FindAnythingTests(unittest.TestCase):
                     )
                     answers[qid] = {"box": detected, "confidence": 0.93}
                 elif qid.startswith("show"):
-                    tag = q["instructions"]["closeup"]
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -200,7 +229,7 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.91 if hit else 0.06}
                     saw_show_and_hide.append(("show", hit))
                 elif qid.startswith("hide"):
-                    tag = q["instructions"]["closeup"]
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -208,7 +237,9 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.88 if hit else 0.06}
                     saw_show_and_hide.append(("hide", hit))
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
             )
             return {"answers": answers}
 
@@ -358,17 +389,21 @@ class FindAnythingTests(unittest.TestCase):
     def test_verify_query_paints_candidate_box_neutral_in_hide_control(self):
         board = np.full((360, 360, 3), (20, 40, 220), dtype=np.uint8)
         seen_views = {}
+        seen_lock = threading.Lock()
 
         def capture(state, questions, assets):
             self._validate_wire_contract(state, questions, assets)
-            for tag in ("img-view-0", "img-hide-0"):
-                seen_views[tag] = cv.imdecode(
-                    np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
-                )
+            with seen_lock:
+                for tag in ("img-view-0", "img-hide-0"):
+                    if tag in assets:
+                        seen_views[tag] = cv.imdecode(
+                            np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                        )
+            if set(questions) == {"hide0"}:
+                return {"answers": {"hide0": {"noul": 0.06}}}
             return {
                 "answers": {
                     "show0": {"noul": 0.91},
-                    "hide0": {"noul": 0.06},
                     "box0": {"box": _norm_box(0.28, 0.28, 0.72, 0.72)},
                     **_identity_answers(questions),
                 }
@@ -379,6 +414,7 @@ class FindAnythingTests(unittest.TestCase):
             finder.Jev("mock-key"), board, "bright target", [((140, 140, 80, 80), 1)]
         )
         self.assertTrue(checks[0]["accepted"])
+        self.assertEqual(set(seen_views), {"img-view-0", "img-hide-0"})
         center_show = seen_views["img-view-0"][224, 224]
         center_hide = seen_views["img-hide-0"][224, 224]
         # Unmasked view keeps red BGR (~20, 40, 220); hide control is painted neutral ~128 gray.
@@ -608,14 +644,14 @@ class FindAnythingTests(unittest.TestCase):
                         }
                     }
                 answers = {}
+                if all(q.startswith("hide") for q in questions):
+                    return {"answers": {q: {"noul": 0.24} for q in questions}}
                 if any(q.startswith("show") for q in questions):
                     verify_calls["count"] += 1
                     aligned = succeed_on_recenter and verify_calls["count"] >= 2
                     for qid in questions:
                         if qid.startswith("show"):
                             answers[qid] = {"noul": 0.64}
-                        elif qid.startswith("hide"):
-                            answers[qid] = {"noul": 0.24}
                         elif qid.startswith("box"):
                             # First pass: partial overlap (~0.08 < 0.20); second pass aligns or keeps drifting.
                             answers[qid] = {
@@ -705,6 +741,11 @@ class FindAnythingTests(unittest.TestCase):
 
         # End-to-end check on a two-candidate board where check0 dominates check1.
         board = np.zeros((500, 500, 3), dtype=np.uint8)
+        # Distinct green background in the top-left candidate's window lets isolated
+        # unmasked & hide calls deterministically identify the leader across threads.
+        board[:160, :160] = (0, 200, 0)
+        dom_lock = threading.Lock()
+        dom_counts = {"refine": 0}
 
         def dominant_two_hits(state, questions, assets):
             self._validate_wire_contract(state, questions, assets)
@@ -718,21 +759,46 @@ class FindAnythingTests(unittest.TestCase):
                         },
                     }
                 }
-            answers = {}
-            for qid in questions:
-                idx = int(qid[-1])
-                if qid.startswith("present"):
-                    answers[qid] = {"noul": 0.9 if idx == 0 else 0.55}
-                elif qid.startswith("box"):
-                    answers[qid] = {
-                        "box": _norm_box(0.35, 0.35, 0.65, 0.65),
-                        "confidence": 0.9,
+            if "present0" in questions:
+                with dom_lock:
+                    idx = dom_counts["refine"]
+                    dom_counts["refine"] += 1
+                return {
+                    "answers": {
+                        "present0": {"noul": 0.9 if idx == 0 else 0.55},
+                        "box0": {
+                            "box": _norm_box(0.35, 0.35, 0.65, 0.65),
+                            "confidence": 0.9,
+                        },
                     }
-                elif qid.startswith("show"):
-                    answers[qid] = {"noul": 0.90 if idx == 0 else 0.60}
-                elif qid.startswith("hide"):
-                    answers[qid] = {"noul": 0.08 if idx == 0 else 0.04}
-            answers.update(_identity_answers(questions))
+                }
+
+            def is_leader_crop(tag):
+                px = cv.imdecode(
+                    np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                )
+                return bool((px[:, :, 1] > 150).any())
+
+            if all(q.startswith("hide") for q in questions):
+                return {
+                    "answers": {
+                        qid: {
+                            "noul": 0.08
+                            if is_leader_crop(q["instructions"]["closeup"])
+                            else 0.04
+                        }
+                        for qid, q in questions.items()
+                    }
+                }
+            leader_hit = is_leader_crop(state["closeup"])
+            answers = {
+                "box0": {
+                    "box": _norm_box(0.35, 0.35, 0.65, 0.65),
+                    "confidence": 0.9,
+                },
+                "show0": {"noul": 0.90 if leader_hit else 0.60},
+            }
+            answers.update(_identity_answers(questions, state=state))
             return {"answers": answers}
 
         self.ask.side_effect = dominant_two_hits
@@ -903,7 +969,7 @@ class FindAnythingTests(unittest.TestCase):
                     hit = _find_red_striped_target(pixels) is not None
                     answers[qid] = {"noul": 0.84 if hit else 0.04}
                 elif qid.startswith("present"):
-                    tag = q["instructions"]["crop"]
+                    tag = q["instructions"].get("crop") or state["crop"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -911,7 +977,12 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.90 if hit else 0.04}
                 elif qid.startswith("box"):
                     inst = q["instructions"]
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -920,21 +991,23 @@ class FindAnythingTests(unittest.TestCase):
                     )
                     answers[qid] = {"box": detected, "confidence": 0.92}
                 elif qid.startswith("show"):
-                    tag = q["instructions"]["closeup"]
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
                     hit = _find_red_striped_target(pixels) is not None
                     answers[qid] = {"noul": 0.92 if hit else 0.05}
                 elif qid.startswith("hide"):
-                    tag = q["instructions"]["closeup"]
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
                     hit = _find_red_striped_target(pixels) is not None
                     answers[qid] = {"noul": 0.85 if hit else 0.05}
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
             )
             return {"answers": answers}
 
@@ -1042,7 +1115,7 @@ class FindAnythingTests(unittest.TestCase):
             answers = {}
             for qid, q in questions.items():
                 if qid.startswith("present"):
-                    tag = q["instructions"]["crop"]
+                    tag = q["instructions"].get("crop") or state["crop"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1050,7 +1123,12 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.90 if found else 0.05}
                 elif qid.startswith("box"):
                     inst = q["instructions"]
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1071,7 +1149,7 @@ class FindAnythingTests(unittest.TestCase):
                 elif qid.startswith(("show", "hide")):
                     if "center of `closeup`" in q["instructions"]["question"]:
                         seen_center_focus = True
-                    tag = q["instructions"]["closeup"]
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1080,7 +1158,9 @@ class FindAnythingTests(unittest.TestCase):
                     hit = _find_red_striped_target(center_patch) is not None
                     answers[qid] = {"noul": 0.92 if hit else 0.05}
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
             )
             return {"answers": answers}
 
@@ -1132,8 +1212,10 @@ class FindAnythingTests(unittest.TestCase):
         decoy_box = [120, 90, 26, 36]
         for box in real_boxes:
             _draw_striped_figure(scene, box)
-        # Bright blue marker stands in for a deceptive lookalike decoy.
+        # Bright blue marker stands in for a deceptive lookalike decoy, surrounded by
+        # a persistent green context halo so the isolated hide control stays high (0.74).
         dx, dy, dw, dh = decoy_box
+        scene[dy - 8 : dy + dh + 8, dx - 8 : dx + dw + 8] = (40, 195, 40)
         scene[dy : dy + dh, dx : dx + dw] = (235, 60, 20)
 
         def _detect_any(pixels):
@@ -1175,7 +1257,12 @@ class FindAnythingTests(unittest.TestCase):
                     answers[qid] = {"noul": 0.86}
                 elif qid.startswith("box"):
                     inst = q["instructions"]
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1197,21 +1284,25 @@ class FindAnythingTests(unittest.TestCase):
                         "confidence": 0.9,
                     }
                 elif qid.startswith("show"):
-                    tag = q["instructions"]["closeup"]
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
                     answers[qid] = {"noul": 0.90 if _find_red_striped_target(pixels) else 0.78}
                 elif qid.startswith("hide"):
-                    idx = qid[len("hide") :]
-                    show_tag = questions[f"show{idx}"]["instructions"]["closeup"]
-                    show_px = cv.imdecode(
-                        np.frombuffer(assets[show_tag].data, np.uint8), cv.IMREAD_COLOR
+                    hide_tag = q["instructions"]["closeup"]
+                    hide_px = cv.imdecode(
+                        np.frombuffer(assets[hide_tag].data, np.uint8), cv.IMREAD_COLOR
                     )
-                    # Real red targets drop cleanly to 0.05; blue decoy stays high at 0.74 (veto!).
-                    answers[qid] = {"noul": 0.05 if _find_red_striped_target(show_px) else 0.74}
+                    # Real red targets drop cleanly to 0.05; decoy context halo stays high at 0.74 (veto!).
+                    has_decoy_halo = bool(
+                        ((hide_px[:, :, 1] > 160) & (hide_px[:, :, 2] < 80)).any()
+                    )
+                    answers[qid] = {"noul": 0.74 if has_decoy_halo else 0.05}
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
             )
             return {"answers": answers}
 
@@ -1526,14 +1617,19 @@ class FindAnythingTests(unittest.TestCase):
             answers = {}
             for qid, q in questions.items():
                 if qid.startswith("present"):
-                    tag = q["instructions"]["crop"]
+                    tag = q["instructions"].get("crop") or state["crop"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
                     answers[qid] = {"noul": 0.89 if detect_for(pixels) else 0.05}
                 elif qid.startswith("box"):
                     inst = q["instructions"]
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1556,7 +1652,7 @@ class FindAnythingTests(unittest.TestCase):
                         best = _norm_box(0.4, 0.4, 0.6, 0.6)
                     answers[qid] = {"box": best, "confidence": 0.91}
                 elif qid.startswith(("show", "hide")):
-                    tag = q["instructions"]["closeup"]
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1568,7 +1664,7 @@ class FindAnythingTests(unittest.TestCase):
                         else bool(detect_for(center))
                     )
                     answers[qid] = {"noul": 0.91 if hit else 0.05}
-            answers.update(_identity_answers(questions))
+            answers.update(_identity_answers(questions, state=state))
             return {"answers": answers}
 
         self.ask.side_effect = mock_batch_jev
@@ -1707,7 +1803,7 @@ class FindAnythingTests(unittest.TestCase):
                     hit = _find_red_striped_target(pixels) is not None
                     answers[qid] = {"noul": 0.40 if hit else 0.04}
                 elif qid.startswith("present"):
-                    tag = q["instructions"]["crop"]
+                    tag = q["instructions"].get("crop") or state["crop"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1716,7 +1812,12 @@ class FindAnythingTests(unittest.TestCase):
                     }
                 elif qid.startswith("box"):
                     inst = q["instructions"]
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1725,7 +1826,7 @@ class FindAnythingTests(unittest.TestCase):
                     )
                     answers[qid] = {"box": det, "confidence": 0.90}
                 elif qid.startswith(("show", "hide")):
-                    tag = q["instructions"]["closeup"]
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     pixels = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -1733,7 +1834,9 @@ class FindAnythingTests(unittest.TestCase):
                         "noul": 0.86 if _find_red_striped_target(pixels) else 0.08
                     }
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
             )
             return {"answers": answers}
 
@@ -1863,19 +1966,32 @@ class FindAnythingTests(unittest.TestCase):
         _draw_striped_figure(board, sib_a)
         _draw_striped_figure(board, sib_b)
 
-        seen_views = {}
+        seen_views = []
+        seen_hides = []
+        seen_lock = threading.Lock()
 
         def strict_whole_crop_jev(state, questions, assets):
             self._validate_wire_contract(state, questions, assets)
             answers = {}
             for qid, q in questions.items():
                 inst = q["instructions"]
-                tag = inst.get("closeup") or inst.get("specimen")
+                tag = (
+                    inst.get("closeup")
+                    or inst.get("specimen")
+                    or state.get("closeup")
+                    or state.get("specimen")
+                )
                 px = cv.imdecode(
                     np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                 )
-                seen_views[tag] = px
-                if qid.startswith(("show", "hide")):
+                if qid.startswith("show"):
+                    with seen_lock:
+                        seen_views.append(px)
+                    hit = _find_red_striped_target(px) is not None
+                    answers[qid] = {"noul": 0.90 if hit else 0.05}
+                elif qid.startswith("hide"):
+                    with seen_lock:
+                        seen_hides.append(px)
                     # Whole-crop detector: would fail hide if sibling wasn't pre-masked!
                     hit = _find_red_striped_target(px) is not None
                     answers[qid] = {"noul": 0.90 if hit else 0.05}
@@ -1883,7 +1999,9 @@ class FindAnythingTests(unittest.TestCase):
                     det = _find_red_striped_target(px) or _norm_box(0.3, 0.3, 0.7, 0.7)
                     answers[qid] = {"box": det, "confidence": 0.92}
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
             )
             return {"answers": answers}
 
@@ -1900,10 +2018,13 @@ class FindAnythingTests(unittest.TestCase):
         self.assertTrue(checks[1]["accepted"])
         self.assertAlmostEqual(checks[0]["causal_drop"], 0.85)
         self.assertAlmostEqual(checks[1]["causal_drop"], 0.85)
-        # In img-view-0 (centered on sib_a), sib_b on the right side is pre-masked gray,
-        # while sib_a at center remains intact.
-        self.assertIsNotNone(_find_red_striped_target(seen_views["img-view-0"]))
-        self.assertIsNone(_find_red_striped_target(seen_views["img-hide-0"]))
+        # Each candidate has sibling pre-masked gray in both unmasked view and isolated hide batch.
+        self.assertEqual(len(seen_views), 2)
+        self.assertEqual(len(seen_hides), 2)
+        for view_px in seen_views:
+            self.assertIsNotNone(_find_red_striped_target(view_px))
+        for hide_px in seen_hides:
+            self.assertIsNone(_find_red_striped_target(hide_px))
 
     def test_2k_spread_uses_520px_dense_screening_grid_within_jev_bounds(self):
         board_2k = np.zeros((1595, 2560, 3), dtype=np.uint8)
@@ -2032,6 +2153,7 @@ class FindAnythingTests(unittest.TestCase):
                 _identity_answers(
                     questions,
                     assets,
+                    state=state,
                     choice="exact_match",
                     exact_prob=0.94,
                     score=2.95,
@@ -2212,7 +2334,14 @@ class FindAnythingTests(unittest.TestCase):
             answers = {}
             for qid, q in questions.items():
                 inst = q["instructions"]
-                tag = inst.get("crop") or inst.get("closeup") or inst.get("specimen")
+                tag = (
+                    inst.get("crop")
+                    or inst.get("closeup")
+                    or inst.get("specimen")
+                    or state.get("crop")
+                    or state.get("closeup")
+                    or state.get("specimen")
+                )
                 px = cv.imdecode(
                     np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                 )
@@ -2224,7 +2353,9 @@ class FindAnythingTests(unittest.TestCase):
                 elif qid.startswith(("show", "hide")):
                     answers[qid] = {"noul": 0.90 if _find_red_striped_target(px) else 0.04}
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
             )
             return {"answers": answers}
 
@@ -2298,7 +2429,14 @@ class FindAnythingTests(unittest.TestCase):
             answers = {}
             for qid, q in questions.items():
                 inst = q["instructions"]
-                tag = inst.get("crop") or inst.get("closeup") or inst.get("specimen")
+                tag = (
+                    inst.get("crop")
+                    or inst.get("closeup")
+                    or inst.get("specimen")
+                    or state.get("crop")
+                    or state.get("closeup")
+                    or state.get("specimen")
+                )
                 px = cv.imdecode(
                     np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                 )
@@ -2310,7 +2448,9 @@ class FindAnythingTests(unittest.TestCase):
                 elif qid.startswith(("show", "hide")):
                     answers[qid] = {"noul": 0.91 if _find_red_striped_target(px) else 0.04}
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped_target)
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
             )
             return {"answers": answers}
 
@@ -2343,7 +2483,7 @@ class FindAnythingTests(unittest.TestCase):
             for qid, q in questions.items():
                 if qid.startswith("present"):
                     self.assertIn("center of `crop`", q["instructions"]["question"])
-                    tag = q["instructions"]["crop"]
+                    tag = q["instructions"].get("crop") or state["crop"]
                     px = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -2414,6 +2554,7 @@ class FindAnythingTests(unittest.TestCase):
                 _identity_answers(
                     {k: v for k, v in questions.items() if k.startswith("tight_box")},
                     assets,
+                    state=state,
                     detect_fn=_find_red_striped_target,
                 )
             )
@@ -2591,6 +2732,987 @@ class FindAnythingTests(unittest.TestCase):
                 finder.main([str(scene_path), "--offline"])
             self.assertEqual(ctx.exception.code, 1)
         self.ask.assert_not_called()
+
+    def test_shared_state_packing_law_bills_each_image_once_across_verify_refine_relocate(
+        self,
+    ):
+        board = np.full((500, 500, 3), (45, 52, 60), dtype=np.uint8)
+        cands = [((100, 120, 40, 50), 2), ((260, 240, 40, 50), 1)]
+        captured = []
+        cap_lock = threading.Lock()
+
+        def spy_ask(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            with cap_lock:
+                captured.append((dict(state), dict(questions), sorted(assets)))
+            answers = {}
+            for qid in questions:
+                if qid.startswith(("present", "show", "detail")):
+                    answers[qid] = {"noul": 0.90}
+                elif qid.startswith("hide"):
+                    answers[qid] = {"noul": 0.05}
+                elif qid.startswith("box"):
+                    answers[qid] = {"box": _norm_box(0.3, 0.3, 0.7, 0.7), "confidence": 0.9}
+            answers.update(_identity_answers(questions, state=state))
+            return {"answers": answers}
+
+        self.ask.side_effect = spy_ask
+        client = finder.Jev("mock-key")
+
+        # 1) verify_query (standard): 2 unmasked shared-state requests + 1 isolated hide batch.
+        captured.clear()
+        pyramid.verify_query(client, board, "striped figure", cands)
+        unmasked_calls = [c for c in captured if "show0" in c[1]]
+        hide_calls = [c for c in captured if "hide0" in c[1]]
+        self.assertEqual(len(unmasked_calls), 2)
+        self.assertEqual(len(hide_calls), 1)
+        for state, questions, asset_keys in unmasked_calls:
+            self.assertEqual(state["closeup"], "img-view-0")
+            self.assertEqual(state["specimen"], "img-tight-0")
+            self.assertEqual(asset_keys, ["img-tight-0", "img-view-0"])
+            self.assertNotIn("hide0", questions)
+            for q in questions.values():
+                self.assertNotIn("closeup", q["instructions"])
+                self.assertNotIn("specimen", q["instructions"])
+        h_state, h_questions, h_assets = hide_calls[0]
+        self.assertEqual(h_state, {"target": "striped figure"})
+        self.assertEqual(h_assets, ["img-hide-0", "img-hide-1"])
+        self.assertEqual(set(h_questions), {"hide0", "hide1"})
+        self.assertEqual(h_questions["hide0"]["instructions"]["closeup"], "img-hide-0")
+        self.assertEqual(h_questions["hide1"]["instructions"]["closeup"], "img-hide-1")
+
+        # 2) verify_query (context_review=True): omit duplicate specimen key + isolate hide batch.
+        captured.clear()
+        pyramid.verify_query(client, board, "striped figure", cands, context_review=True)
+        unmasked_calls = [c for c in captured if "show0" in c[1]]
+        hide_calls = [c for c in captured if "hide0" in c[1]]
+        self.assertEqual(len(unmasked_calls), 2)
+        self.assertEqual(len(hide_calls), 1)
+        for state, questions, asset_keys in unmasked_calls:
+            self.assertEqual(state["closeup"], "img-view-0")
+            self.assertNotIn("specimen", state)
+            self.assertEqual(asset_keys, ["img-view-0"])
+            self.assertNotIn("tight_box0", questions)
+            self.assertNotIn("hide0", questions)
+        h_state, h_questions, h_assets = hide_calls[0]
+        self.assertEqual(h_state, {"target": "striped figure"})
+        self.assertEqual(h_assets, ["img-hide-0", "img-hide-1"])
+        self.assertEqual(set(h_questions), {"hide0", "hide1"})
+
+        # 3) refine_query: 1 parallel request per candidate, crop in state (paid 1x instead of 2x).
+        captured.clear()
+        pyramid.refine_query(client, board, "striped figure", cands)
+        self.assertEqual(len(captured), 2)
+        for state, questions, asset_keys in captured:
+            self.assertEqual(state["crop"], "img-zoom-0")
+            self.assertEqual(asset_keys, ["img-zoom-0"])
+            self.assertNotIn("crop", questions["present0"]["instructions"])
+            self.assertNotIn("crop", questions["box0"]["instructions"])
+
+        # 4) _relocate_query: 2 unmasked shared-state view requests + 1 isolated mask batch.
+        captured.clear()
+        views = pyramid._relocate_query(client, board, "striped figure", cands[0][0], [])
+        self.assertEqual(len(views), 2)
+        unmasked_views = [c for c in captured if "detail0" in c[1]]
+        mask_batches = [c for c in captured if "hide0" in c[1]]
+        self.assertEqual(len(unmasked_views), 2)
+        self.assertEqual(len(mask_batches), 1)
+        for state, questions, asset_keys in unmasked_views:
+            self.assertEqual(state["view"], "img-view-0")
+            self.assertEqual(asset_keys, ["img-view-0"])
+            self.assertNotIn("hide0", questions)
+            for qid in ("show0", "detail0", "box0"):
+                self.assertNotIn("view", questions[qid]["instructions"])
+        m_state, m_questions, m_assets = mask_batches[0]
+        self.assertEqual(m_state, {"target": "striped figure"})
+        self.assertEqual(m_assets, ["img-mask-0", "img-mask-1"])
+        self.assertEqual(set(m_questions), {"hide0", "hide1"})
+        self.assertEqual(m_questions["hide0"]["instructions"]["view"], "img-mask-0")
+        self.assertEqual(m_questions["hide1"]["instructions"]["view"], "img-mask-1")
+
+    def test_calibrated_choice_mad_veto_and_balanced_multi_rev(self):
+        # 1) _choice_prob_map uses jev.choice_probabilities formula inversion:
+        # for K=3 and confidence=0.4, p_max = (1 + 2*0.4)/3 = 0.6 (not 0.4).
+        probs = pyramid._choice_prob_map({"choice": "exact_match", "confidence": 0.4})
+        self.assertAlmostEqual(probs["exact_match"], 0.6, places=6)
+        self.assertAlmostEqual(probs["similar_decoy"], 0.2, places=6)
+        self.assertAlmostEqual(probs["wrong_object"], 0.2, places=6)
+
+        # 2) Bimodal score distribution vetoes identity_ok via score_mad_confidence < 0.30.
+        board = np.zeros((320, 320, 3), dtype=np.uint8)
+        client = finder.Jev("mock-key")
+
+        def run_with_score_probs(score_val, score_probs):
+            self.ask.side_effect = lambda s, q, a: {
+                "answers": {
+                    "show0": {"noul": 0.92},
+                    "hide0": {"noul": 0.03},
+                    "box0": {"box": _norm_box(0.25, 0.25, 0.75, 0.75)},
+                    **_identity_answers(q, state=s),
+                    "id_score0": {
+                        "score": score_val,
+                        "probabilities": score_probs,
+                    },
+                }
+            }
+            return pyramid.verify_query(
+                client, board, "striped figure", [((120, 120, 80, 80), 1)]
+            )[0]
+
+        bimodal = run_with_score_probs(
+            2.01, {"0": 0.33, "1": 0.0, "2": 0.0, "3": 0.67}
+        )
+        self.assertLess(bimodal["identity_score_mad_conf"], 0.30)
+        self.assertFalse(bimodal["identity_passed"])
+        self.assertFalse(bimodal["accepted"])
+        self.assertIn("bimodal score", bimodal["rejection_reasons"])
+
+        split_50_50 = run_with_score_probs(
+            1.50, {"0": 0.5, "1": 0.0, "2": 0.0, "3": 0.5}
+        )
+        self.assertAlmostEqual(split_50_50["identity_score_mad_conf"], 0.0, places=4)
+        self.assertFalse(split_50_50["identity_passed"])
+        self.assertIn("bimodal score", split_50_50["rejection_reasons"])
+
+        peaked = run_with_score_probs(
+            2.60, {"0": 0.0, "1": 0.1, "2": 0.2, "3": 0.7}
+        )
+        self.assertGreaterEqual(peaked["identity_score_mad_conf"], 0.30)
+        self.assertTrue(peaked["identity_passed"])
+        self.assertTrue(peaked["accepted"])
+
+        # 3) locate_query(detect_multi=True) sends reversed multi_rev and averages probabilities.
+        seen_qs = {}
+
+        def mock_balanced_multi(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            seen_qs.update(questions)
+            return {
+                "answers": {
+                    "present": {"noul": 0.88},
+                    "locate": {"box": _norm_box(0.2, 0.2, 0.4, 0.4), "confidence": 0.9},
+                    # Order-biased forward leans "one" (0.52 vs 0.40); reversed strongly picks "several" (0.82).
+                    "multi": {
+                        "choice": "one",
+                        "probabilities": {"none": 0.08, "one": 0.52, "several": 0.40},
+                    },
+                    "multi_rev": {
+                        "choice": "several",
+                        "probabilities": {"several": 0.82, "one": 0.14, "none": 0.04},
+                    },
+                }
+            }
+
+        self.ask.side_effect = mock_balanced_multi
+        res = pyramid.locate_query(
+            client, board, "striped figure", (0, 0, 320, 320), detect_multi=True
+        )
+        self.assertEqual(list(seen_qs["multi"]["criteria"]), ["none", "one", "several"])
+        self.assertEqual(
+            list(seen_qs["multi_rev"]["criteria"]), ["several", "one", "none"]
+        )
+        self.assertEqual(res["multi"], "several")
+        self.assertAlmostEqual(res["multi_probabilities"]["several"], 0.61, places=4)
+
+        # Legacy mock returning only `multi` (without `multi_rev`) still works cleanly.
+        self.ask.side_effect = lambda s, q, a: {
+            "answers": {
+                "present": {"noul": 0.85},
+                "locate": {"box": _norm_box(0.2, 0.2, 0.4, 0.4)},
+                "multi": {"choice": "one"},
+            }
+        }
+        legacy = pyramid.locate_query(
+            client, board, "striped figure", (0, 0, 320, 320), detect_multi=True
+        )
+        self.assertEqual(legacy["multi"], "one")
+
+    def test_over_5k_find_all_frontier_keeps_all_four_hot_quadrants(self):
+        # 6000x3600 (>5K) board with 4 solid red targets in ALL 4 corners
+        # (solid blocks survive 3.3x coarse quadrant downscaling cleanly).
+        big_board = np.full((3600, 6000, 3), (45, 52, 60), dtype=np.uint8)
+        corners = [
+            (180, 180, 80, 100),
+            (5720, 180, 80, 100),
+            (180, 3300, 80, 100),
+            (5720, 3300, 80, 100),
+        ]
+        for cx, cy, cw, ch in corners:
+            big_board[cy : cy + ch, cx : cx + cw] = (25, 25, 235)
+
+        def mock_5k_screen(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            answers = {}
+            for qid, q in questions.items():
+                px = cv.imdecode(
+                    np.frombuffer(assets[q["instructions"]["tile"]].data, np.uint8),
+                    cv.IMREAD_COLOR,
+                )
+                answers[qid] = {"noul": 0.88 if _find_red_striped_target(px) else 0.02}
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_5k_screen
+        tiles, levels = pyramid.frontier_query(
+            finder.Jev("mock-key"),
+            big_board,
+            "red striped figure",
+            max_hot_tiles=pyramid.MAX_TILES_ALL,
+            min_screen_score=pyramid.MIN_SCREEN_SCORE_ALL,
+            find_all=True,
+        )
+        # Level 0 screened all 4 coarse quadrants; all 4 stayed hot (never truncated to [:2]).
+        self.assertEqual(len(levels[0]), 4)
+        self.assertEqual(len(levels[1]), 16)
+        # Returned hot tiles cover all 4 corner targets across the entire >5K board.
+        for cx, cy, cw, ch in corners:
+            self.assertTrue(
+                any(
+                    tx <= cx and ty <= cy and tx + tw >= cx + cw and ty + th >= cy + ch
+                    for tx, ty, tw, th in tiles
+                ),
+                f"Corner target {(cx, cy, cw, ch)} missed by find_all frontier tiles",
+            )
+
+    def test_find_all_budget_and_stop_reasons(self):
+        # 1) SearchBudget.exhausted covers requests, tokens, and elapsed seconds.
+        fake_client = Mock()
+        fake_client.metrics.return_value = {"requests": 5, "input_tokens": 25000}
+        now = time.monotonic()
+        self.assertFalse(
+            pyramid.SearchBudget(max_requests=6, max_tokens=30000, max_seconds=60.0).exhausted(
+                fake_client, now
+            )
+        )
+        self.assertTrue(pyramid.SearchBudget(max_requests=5).exhausted(fake_client, now))
+        self.assertTrue(pyramid.SearchBudget(max_tokens=25000).exhausted(fake_client, now))
+        self.assertTrue(pyramid.SearchBudget(max_seconds=0.0).exhausted(fake_client, now - 0.01))
+
+        # 2) budget_exhausted stops search cleanly with truncated=True, stop_reason="budget_exhausted".
+        scene = np.full((280, 280, 3), (45, 52, 60), dtype=np.uint8)
+        for box in ([24, 28, 26, 36], [126, 34, 26, 36], [208, 178, 26, 36]):
+            _draw_striped_figure(scene, box)
+
+        budget_client = Mock()
+        budget_state = {"requests": 0}
+        budget_client.metrics.side_effect = lambda: {
+            "requests": budget_state["requests"],
+            "input_tokens": budget_state["requests"] * 1000,
+        }
+
+        def counted_ask(state, questions, assets):
+            budget_state["requests"] += 1
+            if "tile" in state:
+                return {
+                    "answers": {
+                        "present": {"noul": 0.90},
+                        "locate": {"box": _norm_box(0.08, 0.10, 0.18, 0.23), "confidence": 0.9},
+                        "multi": {"choice": "several"},
+                    }
+                }
+            return {"answers": {}}
+
+        budget_client.ask.side_effect = counted_ask
+        budget_res = pyramid.search_query(
+            budget_client,
+            scene,
+            "striped figure",
+            find_all=True,
+            budget=pyramid.SearchBudget(max_requests=1),
+        )
+        self.assertTrue(budget_res["truncated"])
+        self.assertEqual(budget_res["stop_reason"], "budget_exhausted")
+        self.assertEqual(budget_state["requests"], 1)
+
+        # 3) max_matches caps a 3-target board at 2 -> truncated=True, stop_reason="max_matches".
+        def mock_3_targets(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                px = cv.imdecode(
+                    np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+                )
+                found = _find_all_red_striped_targets(px)
+                multi = (
+                    "several"
+                    if len(found) >= 2
+                    else ("one" if len(found) == 1 else "none")
+                )
+                return {
+                    "answers": {
+                        "present": {"noul": 0.91 if found else 0.04},
+                        "locate": {
+                            "box": found[0] if found else _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.9 if found else 0.1,
+                        },
+                        "multi": {"choice": multi},
+                    }
+                }
+            answers = {}
+            for qid, q in questions.items():
+                inst = q["instructions"]
+                tag = (
+                    inst.get("crop")
+                    or inst.get("closeup")
+                    or state.get("crop")
+                    or state.get("closeup")
+                )
+                px = cv.imdecode(
+                    np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                )
+                h, w = px.shape[:2]
+                sub = px[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
+                if qid.startswith("present"):
+                    answers[qid] = {"noul": 0.90 if _find_red_striped_target(px) else 0.04}
+                elif qid.startswith("box"):
+                    inner = _find_red_striped_target(sub)
+                    best = (
+                        _norm_box(
+                            0.25 + 0.5 * inner["left"],
+                            0.25 + 0.5 * inner["top"],
+                            0.25 + 0.5 * inner["right"],
+                            0.25 + 0.5 * inner["bottom"],
+                        )
+                        if inner
+                        else _norm_box(0.35, 0.35, 0.65, 0.65)
+                    )
+                    answers[qid] = {"box": best, "confidence": 0.92}
+                elif qid.startswith(("show", "hide")):
+                    answers[qid] = {"noul": 0.92 if _find_red_striped_target(sub) else 0.05}
+            answers.update(
+                _identity_answers(
+                    questions, assets, state=state, detect_fn=_find_red_striped_target
+                )
+            )
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_3_targets
+        capped = pyramid.search_query(
+            finder.Jev("mock-key"), scene, "striped figure", find_all=True, max_matches=2
+        )
+        self.assertEqual(capped["match_count"], 2)
+        self.assertTrue(capped["truncated"])
+        self.assertEqual(capped["stop_reason"], "max_matches")
+
+        complete = pyramid.search_query(
+            finder.Jev("mock-key"), scene, "striped figure", find_all=True, max_matches=10
+        )
+        self.assertEqual(complete["match_count"], 3)
+        self.assertFalse(complete["truncated"])
+        self.assertIsNone(complete["stop_reason"])
+
+        # 4) tile_ior_cap on an unsubdividable <420 px tile hitting IOR_MAX_PER_TILE.
+        crowded_small = np.full((360, 360, 3), (45, 52, 60), dtype=np.uint8)
+        for i in range(9):
+            _draw_striped_figure(
+                crowded_small, (18 + (i % 3) * 110, 20 + (i // 3) * 110, 24, 34)
+            )
+        with patch.object(pyramid, "MAX_GLOBAL_PASSES", 1):
+            ior_capped = pyramid.search_query(
+                finder.Jev("mock-key"),
+                crowded_small,
+                "striped figure",
+                find_all=True,
+                max_matches=64,
+            )
+        self.assertTrue(ior_capped["truncated"])
+        self.assertEqual(ior_capped["stop_reason"], "tile_ior_cap")
+
+        # 5) global_pass_cap when MAX_GLOBAL_PASSES ends while still_hot tiles yield new hits.
+        board_p2 = np.full((800, 1000, 3), (45, 52, 60), dtype=np.uint8)
+        _draw_striped_figure(board_p2, [232, 180, 24, 42])
+        _draw_striped_figure(board_p2, [285, 180, 22, 42])
+        saw_masked = {"flag": False}
+
+        def mock_global_cap(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if "tile" in state:
+                px = cv.imdecode(
+                    np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+                )
+                found = _find_all_red_striped_targets(px)
+                if not saw_masked["flag"]:
+                    picked = [found[0]] if len(found) >= 2 else found
+                    gray_px = int(np.all(np.abs(px.astype(int) - 128) <= 6, axis=2).sum())
+                    if gray_px > 200:
+                        picked = []
+                else:
+                    picked = found
+                return {
+                    "answers": {
+                        "present": {"noul": 0.90 if picked else 0.04},
+                        "locate": {
+                            "box": picked[0] if picked else _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.9 if picked else 0.1,
+                        },
+                        "multi": {"choice": "one" if picked else "none"},
+                    }
+                }
+            if all(qid.isdigit() for qid in questions):
+                out = {}
+                for qid, q in questions.items():
+                    if "Ignoring any solid gray" in q["instructions"]["question"]:
+                        saw_masked["flag"] = True
+                    px = cv.imdecode(
+                        np.frombuffer(assets[q["instructions"]["tile"]].data, np.uint8),
+                        cv.IMREAD_COLOR,
+                    )
+                    out[qid] = {"noul": 0.82 if _find_all_red_striped_targets(px) else 0.04}
+                return {"answers": out}
+            return mock_3_targets(state, questions, assets)
+
+        self.ask.side_effect = mock_global_cap
+        gp_res = pyramid.search_query(
+            finder.Jev("mock-key"), board_p2, "striped figure", find_all=True
+        )
+        self.assertEqual(gp_res["match_count"], 2)
+        self.assertTrue(gp_res["truncated"])
+        self.assertEqual(gp_res["stop_reason"], "global_pass_cap")
+
+    def test_tile_first_multi_category_screening_uploads_each_tile_once(self):
+        # 2560x1595 2K spread enters the 28-tile screening regime (MAX_TILES < 28 <= MAX_SCREEN_TILES).
+        board_2k = np.full((1595, 2560, 3), (45, 52, 60), dtype=np.uint8)
+        striped_box = [220, 240, 30, 44]
+        green_box = [1920, 1120, 34, 34]
+        _draw_striped_figure(board_2k, striped_box)
+        gx, gy, gw, gh = green_box
+        board_2k[gy : gy + gh, gx : gx + gw] = (30, 235, 30)
+
+        def detect_green(pixels):
+            b, g, r = cv.split(pixels)
+            mask = ((g > 190) & (r < 80) & (b < 80)).astype(np.uint8)
+            nz = cv.findNonZero(mask)
+            if nz is None:
+                return None
+            x, y, w, h = cv.boundingRect(nz)
+            if w < 4 or h < 4:
+                return None
+            ph, pw = pixels.shape[:2]
+            return _norm_box(x / pw, y / ph, (x + w) / pw, (y + h) / ph)
+
+        tile_first_calls = []
+        locate_targets = []
+        lock = threading.Lock()
+
+        def mock_tile_first(state, questions, assets):
+            self._validate_wire_contract(state, questions, assets)
+            if all(qid.startswith("cat_") for qid in questions):
+                self.assertEqual(state, {"tile": "img-tile"})
+                self.assertEqual(list(assets), ["img-tile"])
+                self.assertEqual(set(questions), {"cat_0", "cat_1", "cat_2"})
+                px = cv.imdecode(
+                    np.frombuffer(assets["img-tile"].data, np.uint8), cv.IMREAD_COLOR
+                )
+                with lock:
+                    tile_first_calls.append(len(questions))
+                answers = {}
+                for qid, q in questions.items():
+                    cat = q["instructions"]["target"]
+                    if cat == "striped figure":
+                        hit = _find_red_striped_target(px) is not None
+                    elif cat == "green cube":
+                        hit = detect_green(px) is not None
+                    else:
+                        hit = False
+                    answers[qid] = {"noul": 0.88 if hit else 0.03}
+                return {"answers": answers}
+
+            target = state["target"]
+            detect = _find_red_striped_target if target == "striped figure" else detect_green
+            if "tile" in state:
+                with lock:
+                    locate_targets.append(target)
+                px = cv.imdecode(
+                    np.frombuffer(assets[state["tile"]].data, np.uint8), cv.IMREAD_COLOR
+                )
+                det = detect(px)
+                return {
+                    "answers": {
+                        "present": {"noul": 0.90 if det else 0.04},
+                        "locate": {
+                            "box": det or _norm_box(0.1, 0.1, 0.2, 0.2),
+                            "confidence": 0.9 if det else 0.1,
+                        },
+                        "multi": {"choice": "one" if det else "none"},
+                    }
+                }
+            if all(qid.isdigit() for qid in questions):
+                answers = {}
+                for qid, q in questions.items():
+                    px = cv.imdecode(
+                        np.frombuffer(assets[q["instructions"]["tile"]].data, np.uint8),
+                        cv.IMREAD_COLOR,
+                    )
+                    answers[qid] = {"noul": 0.86 if detect(px) else 0.03}
+                return {"answers": answers}
+            answers = {}
+            for qid, q in questions.items():
+                inst = q["instructions"]
+                tag = (
+                    inst.get("crop")
+                    or inst.get("closeup")
+                    or state.get("crop")
+                    or state.get("closeup")
+                )
+                px = cv.imdecode(
+                    np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
+                )
+                if qid.startswith("present"):
+                    answers[qid] = {"noul": 0.90 if detect(px) else 0.04}
+                elif qid.startswith("box"):
+                    det = detect(px) or _norm_box(0.35, 0.35, 0.65, 0.65)
+                    answers[qid] = {"box": det, "confidence": 0.92}
+                elif qid.startswith(("show", "hide")):
+                    answers[qid] = {"noul": 0.92 if detect(px) else 0.05}
+            answers.update(
+                _identity_answers(questions, assets, state=state, detect_fn=detect)
+            )
+            return {"answers": answers}
+
+        self.ask.side_effect = mock_tile_first
+        res = pyramid.search_queries(
+            finder.Jev("mock-key"),
+            board_2k,
+            "striped figure, green cube, purple elephant",
+        )
+        # Exactly 28 shared tile uploads for ALL 3 categories (3x reduction vs 84!).
+        self.assertEqual(len(tile_first_calls), 28)
+        self.assertTrue(all(n == 3 for n in tile_first_calls))
+        # Absent category skipped Wave 1 completely!
+        self.assertNotIn("purple elephant", locate_targets)
+        self.assertEqual(res["status"], "found")
+        self.assertEqual(res["decision"], "causal_verified_batch")
+        self.assertEqual(
+            res["category_counts"],
+            {"striped figure": 1, "green cube": 1, "purple elephant": 0},
+        )
+        self.assertFalse(res["truncated"])
+        self.assertIsNone(res["stop_reason"])
+
+    def test_budget_exhaustion_fails_closed_on_unconfirmed_provisional_decoy(self):
+        # P1 #2 regression: an unconfirmed provisional candidate (identity_score < 2.5
+        # or exact_prob < STRONG_IDENTITY_MIN_EXACT_PROB) that context_review / relocation
+        # rejects without a budget MUST NEVER upgrade into status="found" when budget
+        # runs out before or partway through _review_in_context.
+        scene = np.full((280, 280, 3), (45, 52, 60), dtype=np.uint8)
+        _draw_striped_figure(scene, [110, 100, 26, 36])
+
+        def make_decoy_client(*, init_score=2.2, init_exact=0.91, wide_rejects=True):
+            client = Mock()
+            lock = threading.Lock()
+            counts = {"requests": 0}
+            client.metrics.side_effect = lambda: {
+                "requests": counts["requests"],
+                "input_tokens": counts["requests"] * 500,
+            }
+
+            def ask(state, questions, assets):
+                self._validate_wire_contract(state, questions, assets)
+                with lock:
+                    counts["requests"] += 1
+                if "tile" in state:
+                    px = cv.imdecode(
+                        np.frombuffer(assets[state["tile"]].data, np.uint8),
+                        cv.IMREAD_COLOR,
+                    )
+                    det = _find_red_striped_target(px)
+                    return {
+                        "answers": {
+                            "present": {"noul": 0.88 if det else 0.04},
+                            "locate": {
+                                "box": det or _norm_box(0.1, 0.1, 0.2, 0.2),
+                                "confidence": 0.9 if det else 0.1,
+                            },
+                            **(
+                                {"multi": {"choice": "one" if det else "none"}}
+                                if "multi" in questions
+                                else {}
+                            ),
+                        }
+                    }
+                if "present0" in questions:
+                    return {
+                        "answers": {
+                            "present0": {"noul": 0.88},
+                            "box0": {
+                                "box": _norm_box(0.35, 0.35, 0.65, 0.65),
+                                "confidence": 0.9,
+                            },
+                        }
+                    }
+                if set(questions) == {"hide0", "hide1"}:
+                    return {
+                        "answers": {"hide0": {"noul": 0.12}, "hide1": {"noul": 0.14}}
+                    }
+                if "detail0" in questions:
+                    return {
+                        "answers": {
+                            # Negative shifted views reject a centered lookalike.
+                            "show0": {"noul": 0.20},
+                            "detail0": {"noul": 0.18},
+                            "box0": {"box": _norm_box(0.35, 0.35, 0.65, 0.65)},
+                        }
+                    }
+                if all(q.startswith("hide") for q in questions):
+                    return {"answers": {q: {"noul": 0.04} for q in questions}}
+                is_context = "tight_box0" not in questions
+                if is_context:
+                    if wide_rejects:
+                        id_ans = _identity_answers(
+                            questions,
+                            state=state,
+                            choice="similar_decoy",
+                            exact_prob=0.12,
+                            score=1.1,
+                        )
+                    else:
+                        # Centered lookalike passes wide (2.3) and is only caught by relocation.
+                        id_ans = _identity_answers(
+                            questions, state=state, exact_prob=0.91, score=2.3
+                        )
+                else:
+                    id_ans = _identity_answers(
+                        questions, state=state, exact_prob=init_exact, score=init_score
+                    )
+                return {
+                    "answers": {
+                        "show0": {"noul": 0.90},
+                        "box0": {"box": _norm_box(0.30, 0.30, 0.70, 0.70)},
+                        **id_ans,
+                    }
+                }
+
+            client.ask.side_effect = ask
+            return client, counts
+
+        for find_all in (False, True):
+            # Baseline without budget: cleanly rejected by context_review.
+            base_client, _ = make_decoy_client(init_score=2.2, init_exact=0.91)
+            base_res = pyramid.search_query(
+                base_client, scene, "striped figure", find_all=find_all
+            )
+            self.assertEqual(base_res["status"], "uncertain")
+
+            # Sweep every budget cut-off point (pre-refine, mid-verify, pre-review, mid-review).
+            saw_budget_unconfirmed = False
+            for max_req in (1, 2, 3, 4, 5, 6, 7):
+                with self.subTest(find_all=find_all, max_requests=max_req):
+                    c, counts = make_decoy_client(init_score=2.2, init_exact=0.91)
+                    res = pyramid.search_query(
+                        c,
+                        scene,
+                        "striped figure",
+                        find_all=find_all,
+                        budget=pyramid.SearchBudget(max_requests=max_req),
+                    )
+                    self.assertLessEqual(counts["requests"], max_req)
+                    self.assertEqual(res["status"], "uncertain")
+                    self.assertIsNone(res["box_xywh"])
+                    if find_all:
+                        self.assertEqual(res["matches"], [])
+                    self.assertTrue(res["truncated"])
+                    self.assertEqual(res["stop_reason"], "budget_exhausted")
+                    for chk in res["checks"]:
+                        self.assertFalse(chk["accepted"])
+                        self.assertNotIn("estimate", chk)
+                        if "budget_unconfirmed" in chk["rejection_reasons"]:
+                            saw_budget_unconfirmed = True
+            # At the pre-review cut-off (locate + refine + verify, before _review_in_context),
+            # provisional candidate MUST explicitly fail closed with "budget_unconfirmed".
+            self.assertTrue(saw_budget_unconfirmed)
+
+        # Also fail closed on low exact_prob (< STRONG_IDENTITY_MIN_EXACT_PROB) even when score >= 2.5.
+        c_prob, _ = make_decoy_client(init_score=2.6, init_exact=0.60)
+        res_prob = pyramid.search_query(
+            c_prob,
+            scene,
+            "striped figure",
+            find_all=False,
+            budget=pyramid.SearchBudget(max_requests=4),
+        )
+        self.assertEqual(res_prob["status"], "uncertain")
+        self.assertIn("budget_unconfirmed", res_prob["checks"][0]["rejection_reasons"])
+
+        # Also fail closed when budget cuts off _relocate_query for a centered lookalike
+        # that passes context_review (wide_rejects=False) and would have been caught by relocation.
+        c_reloc, counts_reloc = make_decoy_client(
+            init_score=2.2, init_exact=0.91, wide_rejects=False
+        )
+        res_reloc = pyramid.search_query(
+            c_reloc,
+            scene,
+            "striped figure",
+            find_all=True,
+            budget=pyramid.SearchBudget(max_requests=6),
+        )
+        self.assertLessEqual(counts_reloc["requests"], 6)
+        self.assertEqual(res_reloc["status"], "uncertain")
+        self.assertEqual(res_reloc["matches"], [])
+        self.assertTrue(res_reloc["truncated"])
+        self.assertEqual(res_reloc["stop_reason"], "budget_exhausted")
+
+    def test_budgeted_client_atomic_concurrency_delta_reuse_and_retries(self):
+        # P1 #5 regression: atomic per-search _BudgetedClient enforces max_requests
+        # under heavy concurrency, computes deltas for reused clients, and counts retries.
+        # 1) 24 concurrent workers racing against max_requests=1 -> <= 1 actual call!
+        raw_concurrent = Mock()
+        call_lock = threading.Lock()
+        actual_calls = {"n": 0}
+        raw_concurrent.metrics.side_effect = lambda: {
+            "requests": actual_calls["n"],
+            "input_tokens": actual_calls["n"] * 1000,
+        }
+
+        def slow_ask(state, questions, assets):
+            time.sleep(0.015)
+            with call_lock:
+                actual_calls["n"] += 1
+            return {
+                "answers": {
+                    "present": {"noul": 0.9},
+                    "locate": {"box": _norm_box(0.2, 0.2, 0.4, 0.4)},
+                    "multi": {"choice": "one"},
+                }
+            }
+
+        raw_concurrent.ask.side_effect = slow_ask
+        board_24 = np.zeros((2160, 3840, 3), dtype=np.uint8)
+        # Feed 24 hot tiles directly into Wave 1 ThreadPoolExecutor(24).
+        tiles_24 = [(i * 120, 0, 400, 400) for i in range(24)]
+        res_conc = pyramid._search_single_query(
+            raw_concurrent,
+            board_24,
+            "striped figure",
+            find_all=True,
+            budget=pyramid.SearchBudget(max_requests=1),
+            precomputed_frontier=(tiles_24, []),
+        )
+        self.assertEqual(actual_calls["n"], 1)
+        self.assertTrue(res_conc["truncated"])
+        self.assertEqual(res_conc["stop_reason"], "budget_exhausted")
+
+        # 2) Multi-category search_queries enforces shared budget atomically across categories.
+        raw_multi = Mock()
+        multi_calls = {"n": 0}
+        raw_multi.metrics.side_effect = lambda: {
+            "requests": multi_calls["n"],
+            "input_tokens": multi_calls["n"] * 500,
+        }
+
+        def multi_ask(state, questions, assets):
+            time.sleep(0.01)
+            with call_lock:
+                multi_calls["n"] += 1
+            return {"answers": {q: {"noul": 0.85} for q in questions}}
+
+        raw_multi.ask.side_effect = multi_ask
+        board_2k = np.zeros((1595, 2560, 3), dtype=np.uint8)
+        res_multi = pyramid.search_queries(
+            raw_multi,
+            board_2k,
+            "cat a, cat b, cat c, cat d",
+            budget=pyramid.SearchBudget(max_requests=2),
+        )
+        self.assertLessEqual(multi_calls["n"], 2)
+        self.assertTrue(res_multi["truncated"])
+        self.assertEqual(res_multi["stop_reason"], "budget_exhausted")
+
+        # 3) Reused client with prior requests=10, input_tokens=50_000 gets full delta=3.
+        reused = Mock()
+        reused_state = {"requests": 10, "input_tokens": 50_000}
+        reused.metrics.side_effect = lambda: dict(reused_state)
+
+        def reused_ask(state, questions, assets):
+            with call_lock:
+                reused_state["requests"] += 1
+                reused_state["input_tokens"] += 1000
+            if "tile" in state:
+                return {
+                    "answers": {
+                        "present": {"noul": 0.9},
+                        "locate": {"box": _norm_box(0.3, 0.3, 0.5, 0.5)},
+                    }
+                }
+            if "present0" in questions:
+                return {
+                    "answers": {
+                        "present0": {"noul": 0.9},
+                        "box0": {"box": _norm_box(0.3, 0.3, 0.6, 0.6)},
+                    }
+                }
+            return {
+                "answers": {
+                    q: (
+                        {"noul": 0.05}
+                        if q.startswith("hide")
+                        else {"noul": 0.9}
+                    )
+                    for q in questions
+                }
+            }
+
+        reused.ask.side_effect = reused_ask
+        res_reused = pyramid.search_query(
+            reused,
+            np.zeros((280, 280, 3), dtype=np.uint8),
+            "striped figure",
+            budget=pyramid.SearchBudget(max_requests=3, max_tokens=10_000),
+        )
+        self.assertEqual(reused_state["requests"], 13)
+        self.assertTrue(res_reused["truncated"])
+        self.assertEqual(res_reused["stop_reason"], "budget_exhausted")
+
+        # 4) Underlying client retry (+2 requests on a single ask) is accounted on next call.
+        retry_client = Mock()
+        retry_state = {"requests": 0, "input_tokens": 0, "invocations": 0}
+        retry_client.metrics.side_effect = lambda: {
+            "requests": retry_state["requests"],
+            "input_tokens": retry_state["input_tokens"],
+        }
+
+        def retry_ask(state, questions, assets):
+            retry_state["invocations"] += 1
+            retry_state["requests"] += 2  # Simulates 1 initial attempt + 1 HTTP retry.
+            return {"answers": {}}
+
+        retry_client.ask.side_effect = retry_ask
+        wrapped = pyramid._wrap_budget_client(
+            retry_client, pyramid.SearchBudget(max_requests=2)
+        )
+        wrapped.ask({}, {}, {})
+        self.assertEqual(retry_state["invocations"], 1)
+        with self.assertRaises(pyramid._BudgetExhausted):
+            wrapped.ask({}, {}, {})
+        self.assertEqual(retry_state["invocations"], 1)
+
+    def test_truncation_telemetry_and_spatial_stratification_for_frontier_subdivision_and_beam(
+        self,
+    ):
+        # P1 #6 regression:
+        # 1) All-hot 8192x8192 find_all search sets truncated=True, stop_reason="frontier_cap"
+        # AND selects tiles spanning ALL 4 board quadrants instead of top-left bias!
+        board_8k = np.zeros((8192, 8192, 3), dtype=np.uint8)
+        located_tiles = []
+        loc_lock = threading.Lock()
+
+        def mock_all_hot_8k(state, questions, assets):
+            if "tile" in state:
+                return {
+                    "answers": {
+                        "present": {"noul": 0.05},
+                        "locate": {"box": _norm_box(0.1, 0.1, 0.2, 0.2)},
+                        "multi": {"choice": "none"},
+                    }
+                }
+            # Every coarse node & leaf tile scores identically hot (0.90).
+            return {"answers": {qid: {"noul": 0.90} for qid in questions}}
+
+        orig_locate = pyramid._locate_tile_with_ior
+
+        def spy_locate(client, board, query, region, **kwargs):
+            with loc_lock:
+                located_tiles.append(region)
+            return orig_locate(client, board, query, region, **kwargs)
+
+        self.ask.side_effect = mock_all_hot_8k
+        with patch.object(pyramid, "_locate_tile_with_ior", side_effect=spy_locate):
+            res_8k = pyramid.search_query(
+                finder.Jev("mock-key"), board_8k, "striped figure", find_all=True
+            )
+        self.assertTrue(res_8k["truncated"])
+        self.assertEqual(res_8k["stop_reason"], "frontier_cap")
+        self.assertEqual(len(located_tiles), pyramid.MAX_TILES_ALL)
+        centers = [(x + w / 2, y + h / 2) for x, y, w, h in located_tiles]
+        self.assertTrue(any(cx < 4096 and cy < 4096 for cx, cy in centers))
+        self.assertTrue(any(cx >= 4096 and cy < 4096 for cx, cy in centers))
+        self.assertTrue(any(cx < 4096 and cy >= 4096 for cx, cy in centers))
+        self.assertTrue(any(cx >= 4096 and cy >= 4096 for cx, cy in centers))
+
+        # 2) subdivision_cap propagated cleanly when hot sub-tiles exceed SUBDIVIDE_MAX_LOCATE_ALL.
+        # 1200x1200 tiles into 3x3 480px tiles (>= SUBDIVIDE_MIN_TILE_SIDE=420) that subdivide cleanly.
+        board_sub = np.zeros((1200, 1200, 3), dtype=np.uint8)
+
+        def mock_sub_cap(state, questions, assets):
+            if "tile" in state:
+                return {
+                    "answers": {
+                        "present": {"noul": 0.85},
+                        "locate": {"box": _norm_box(0.2, 0.2, 0.3, 0.3)},
+                        "multi": {"choice": "several"},
+                    }
+                }
+            if all(qid.isdigit() for qid in questions):
+                return {"answers": {qid: {"noul": 0.85} for qid in questions}}
+            if "present0" in questions:
+                return {
+                    "answers": {
+                        "present0": {"noul": 0.05},
+                        "box0": {"box": _norm_box(0.3, 0.3, 0.6, 0.6)},
+                    }
+                }
+            if all(q.startswith("hide") for q in questions):
+                return {"answers": {q: {"noul": 0.80} for q in questions}}
+            return {
+                "answers": {
+                    "show0": {"noul": 0.10},
+                    "box0": {"box": _norm_box(0.3, 0.3, 0.6, 0.6)},
+                    **_identity_answers(questions, state=state, exact_prob=0.1, score=0.5),
+                }
+            }
+
+        self.ask.side_effect = mock_sub_cap
+        with (
+            patch.object(pyramid, "SUBDIVIDE_MAX_LOCATE_ALL", 2),
+            patch.object(pyramid, "IOR_MAX_PER_TILE", 1),
+        ):
+            res_sub = pyramid.search_query(
+                finder.Jev("mock-key"), board_sub, "striped figure", find_all=True
+            )
+        self.assertTrue(res_sub["truncated"])
+        self.assertEqual(res_sub["stop_reason"], "subdivision_cap")
+
+        # 3) beam_cap propagated cleanly when clustered coarse proposals exceed coarse_limit.
+        board_beam = np.zeros((280, 280, 3), dtype=np.uint8)
+        fake_clusters = [((i * 2, 0, 12, 12), 1) for i in range(105)]
+
+        def mock_beam(state, questions, assets):
+            if "tile" in state:
+                return {
+                    "answers": {
+                        "present": {"noul": 0.85},
+                        "locate": {"box": _norm_box(0.1, 0.1, 0.2, 0.2)},
+                        "multi": {"choice": "one"},
+                    }
+                }
+            if "present0" in questions:
+                return {
+                    "answers": {
+                        "present0": {"noul": 0.05},
+                        "box0": {"box": _norm_box(0.3, 0.3, 0.6, 0.6)},
+                    }
+                }
+            if all(q.startswith("hide") for q in questions):
+                return {"answers": {q: {"noul": 0.80} for q in questions}}
+            return {
+                "answers": {
+                    "show0": {"noul": 0.10},
+                    "box0": {"box": _norm_box(0.3, 0.3, 0.6, 0.6)},
+                    **_identity_answers(questions, state=state, exact_prob=0.1, score=0.5),
+                }
+            }
+
+        self.ask.side_effect = mock_beam
+        with (
+            patch.object(pyramid, "cluster", side_effect=[fake_clusters, []]),
+            patch.object(pyramid, "refine_query", return_value=[]),
+        ):
+            res_beam = pyramid.search_query(
+                finder.Jev("mock-key"),
+                board_beam,
+                "striped figure",
+                find_all=True,
+                max_matches=2,
+            )
+        self.assertTrue(res_beam["truncated"])
+        self.assertEqual(res_beam["stop_reason"], "beam_cap")
 
 
 if __name__ == "__main__":

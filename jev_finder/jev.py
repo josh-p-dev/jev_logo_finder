@@ -33,7 +33,7 @@ import time
 import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from threading import Lock
 from typing import Any
@@ -65,7 +65,9 @@ MAX_CHOICE_OPTIONS = 255
 MAX_SCORE_LEVELS = 10
 MIN_ZSTD_WINDOW_LOG = 10
 MAX_ZSTD_WINDOW_LOG = 23  # 2^23 = 8 MiB server cap
-PRICE_PER_1M_INPUT_TOKENS = 0.021  # Jev 1.16 launch promo (50% off through 2026-12-31 UTC; $0.042 std)
+PRICE_PER_1M_INPUT_TOKENS_PROMO = 0.021  # Jev 1.16 launch promo (50% off through 2026-12-31 UTC)
+PRICE_PER_1M_INPUT_TOKENS_STANDARD = 0.042  # Standard Jev System One input-token price
+PRICE_PER_1M_INPUT_TOKENS = PRICE_PER_1M_INPUT_TOKENS_PROMO
 DEFAULT_TIMEOUT = (4.0, 15.0)
 MAX_RETRY_DELAY = 10.0
 
@@ -76,6 +78,99 @@ _JPEG_SOF_REJECT = frozenset(
 )
 _VALID_COMPRESS_MODES = frozenset({"none", "auto", "zstd", "gzip"})
 _UTC = timezone(timedelta(0))
+PROMO_END_UTC = datetime(2027, 1, 1, tzinfo=_UTC)
+
+
+def price_per_1m_input_tokens(
+    *, model: str | None = None, as_of: datetime | None = None
+) -> float:
+    """Return USD per 1M input tokens for `model`, respecting Jev 1.16's 2026 promo window."""
+    eff_model = MODEL if model is None else str(model)
+    if not eff_model.startswith("jev-1.16"):
+        return PRICE_PER_1M_INPUT_TOKENS_STANDARD
+    now = datetime.now(_UTC) if as_of is None else as_of
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=_UTC)
+    if now < PROMO_END_UTC:
+        return PRICE_PER_1M_INPUT_TOKENS_PROMO
+    return PRICE_PER_1M_INPUT_TOKENS_STANDARD
+
+
+def estimate_cost_usd(
+    input_tokens: int | None,
+    *,
+    model: str | None = None,
+    as_of: datetime | None = None,
+) -> float | None:
+    """Estimate USD cost for `input_tokens` (output tokens are free on System One)."""
+    if input_tokens is None:
+        return None
+    rate = price_per_1m_input_tokens(model=model, as_of=as_of)
+    return round(float(input_tokens) * rate / 1_000_000.0, 10)
+
+
+def score_mad_confidence(
+    probabilities: Sequence[float] | Mapping[str, Any],
+) -> float:
+    """Official Jev `score` MAD confidence: max(0, 1 - sum p_i |i - mode| / MAD_unif).
+
+    Breaks exact modal ties conservatively (maximum MAD / minimum confidence across
+    tied modes) so confidence is symmetric under level reversal.
+    """
+    if isinstance(probabilities, Mapping):
+        prob_map = probabilities.get("probabilities", probabilities)
+        if not isinstance(prob_map, Mapping) or not prob_map:
+            raise ValueError("Score answer missing 'probabilities' mapping")
+        ordered = [float(prob_map[str(i)]) for i in range(len(prob_map))]
+    else:
+        ordered = [float(v) for v in probabilities]
+    n = len(ordered)
+    if n < 2:
+        raise ValueError("Score probability distribution requires at least 2 levels")
+    if any(not math.isfinite(p) or p < 0.0 for p in ordered):
+        raise ValueError(f"Invalid score probabilities: {ordered!r}")
+    total = sum(ordered)
+    if total <= 0.0:
+        raise ValueError("Score probabilities must sum to a positive value")
+    probs = [p / total for p in ordered]
+    center = (n - 1) / 2.0
+    mad_unif = sum(abs(i - center) for i in range(n)) / n
+    max_p = max(probs)
+    tied_modes = [
+        i for i, p in enumerate(probs) if math.isclose(p, max_p, rel_tol=0.0, abs_tol=1e-12)
+    ]
+    worst_mad = max(
+        sum(probs[i] * abs(i - mode) for i in range(n)) for mode in tied_modes
+    )
+    return max(0.0, 1.0 - worst_mad / mad_unif)
+
+
+def choice_probabilities(
+    choice_ans: Mapping[str, Any], options: Sequence[str]
+) -> dict[str, float]:
+    """Extract calibrated option probabilities, inverting Jev's choice.confidence formula if needed.
+
+    Jev defines choice confidence as ``(K * p_max - 1) / (K - 1)``, so when only
+    ``choice`` and ``confidence`` are present, ``p_max = (1 + (K - 1) * conf) / K``.
+    """
+    opts = tuple(options)
+    if len(opts) < 2:
+        raise ValueError("Choice requires at least 2 options")
+    probs = choice_ans.get("probabilities")
+    if isinstance(probs, Mapping) and all(k in probs for k in opts):
+        raw = {k: max(0.0, float(probs[k])) for k in opts}
+        total = sum(raw.values())
+        if total > 0.0:
+            return {k: v / total for k, v in raw.items()}
+    chosen = choice_ans.get("choice")
+    conf = choice_ans.get("confidence")
+    conf_val = max(0.0, min(1.0, float(conf))) if conf is not None else 0.0
+    k = len(opts)
+    if chosen not in opts:
+        return {opt: 1.0 / k for opt in opts}
+    p_max = (1.0 + (k - 1) * conf_val) / k
+    p_other = max(0.0, 1.0 - p_max) / (k - 1)
+    return {opt: (p_max if opt == chosen else p_other) for opt in opts}
 
 
 @dataclass(frozen=True)
@@ -674,8 +769,8 @@ class Jev:
         endpoint: str | None = None,
         model: str | None = None,
         compress: str = "none",
-        pool_connections: int = 16,
-        pool_maxsize: int = 16,
+        pool_connections: int = 32,
+        pool_maxsize: int = 32,
         timeout: tuple[float, float] = DEFAULT_TIMEOUT,
         max_retries: int = 2,
         long_context: bool = False,
@@ -731,6 +826,7 @@ class Jev:
         self.expanded_bytes_max = 0
         self.wire_violations = 0
         self.transport = "multipart"
+        self._cost_usd = 0.0
         self._missing_usage = False
         self._missing_output_usage = False
 
@@ -768,9 +864,7 @@ class Jev:
         with self._lock:
             if self._missing_usage:
                 return None
-            return round(
-                self.input_tokens * PRICE_PER_1M_INPUT_TOKENS / 1_000_000.0, 10
-            )
+            return round(self._cost_usd, 10)
 
     @property
     def base64_equiv_bytes(self) -> int:
@@ -804,7 +898,6 @@ class Jev:
             }
             if not detailed:
                 return base
-            in_tok = base["input_tokens"]
             up = self.upload_bytes
             b64_eq = 4 * math.ceil(up / 3) if up > 0 else 0
             base.update(
@@ -812,9 +905,7 @@ class Jev:
                     None if self._missing_output_usage else self.output_tokens
                 ),
                 cost_usd_est=(
-                    round(in_tok * PRICE_PER_1M_INPUT_TOKENS / 1_000_000.0, 10)
-                    if in_tok is not None
-                    else None
+                    None if self._missing_usage else round(self._cost_usd, 10)
                 ),
                 base64_equiv_bytes=b64_eq,
                 bytes_saved_vs_base64=b64_eq - up,
@@ -926,7 +1017,10 @@ class Jev:
 
         with self._lock:
             self._missing_usage |= in_tok is None
-            self.input_tokens += in_tok or 0
+            if in_tok is not None:
+                self.input_tokens += in_tok
+                rate = price_per_1m_input_tokens(model=eff_model)
+                self._cost_usd += float(in_tok) * rate / 1_000_000.0
             if out_tok is None:
                 self._missing_output_usage = True
             else:
@@ -991,6 +1085,7 @@ class TypeSafeSDKAdapter:
         self.expanded_bytes_max = 0
         self.wire_violations = 0
         self.transport = "multipart"
+        self._cost_usd = 0.0
         self._missing_usage = False
         self._missing_output_usage = False
 
@@ -1030,7 +1125,10 @@ class TypeSafeSDKAdapter:
                 self.expanded_bytes_max, info["expanded_bytes"]
             )
             self._missing_usage |= in_tok is None
-            self.input_tokens += in_tok or 0
+            if in_tok is not None:
+                self.input_tokens += in_tok
+                rate = price_per_1m_input_tokens(model=eff_model)
+                self._cost_usd += float(in_tok) * rate / 1_000_000.0
             if out_tok is None:
                 self._missing_output_usage = True
             else:
@@ -1047,7 +1145,6 @@ class TypeSafeSDKAdapter:
             }
             if not detailed:
                 return base
-            in_tok = base["input_tokens"]
             b64_eq = (
                 4 * math.ceil(self.upload_bytes / 3) if self.upload_bytes > 0 else 0
             )
@@ -1056,9 +1153,7 @@ class TypeSafeSDKAdapter:
                     None if self._missing_output_usage else self.output_tokens
                 ),
                 cost_usd_est=(
-                    round(in_tok * PRICE_PER_1M_INPUT_TOKENS / 1_000_000.0, 10)
-                    if in_tok is not None
-                    else None
+                    None if self._missing_usage else round(self._cost_usd, 10)
                 ),
                 base64_equiv_bytes=b64_eq,
                 bytes_saved_vs_base64=b64_eq - self.upload_bytes,

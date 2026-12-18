@@ -1,10 +1,13 @@
 """One wave. Jev orders the candidates and a stroke test verifies presence."""
 
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+
 import cv2 as cv
 import numpy as np
 
 from jev_finder import jev_fast
-from jev_finder.jev import encode
+from jev_finder.jev import choice_probabilities, encode, score_mad_confidence
 
 CANVAS = 64
 MAX_DISTANCE = CANVAS / 16
@@ -14,6 +17,15 @@ CONTEXT_SIDE = 280
 CONTEXT_SCALE = 5.4
 CONTEXT_MAX_ASPECT = 1.5
 ELIGIBLE_THRESHOLD = 0.5
+AUTO_MIN_SCORE = 0.25
+COMPARATIVE_MAX_FINALISTS = 4
+COMPARATIVE_TRIGGER_MARGIN = 0.25
+COMPARATIVE_MIN_MARGIN_NONE = 0.15
+COMPARATIVE_MIN_NONE_RATIO = 1.5
+COMPARATIVE_MIN_MARGIN_SECOND = 0.10
+COMPARATIVE_MIN_ANY_EXACT = 0.55
+COMPARATIVE_MIN_GRADE = 1.5
+COMPARATIVE_MIN_MAD_CONF = 0.25
 
 
 _MIN_REF_CC_AREA = 9
@@ -239,6 +251,16 @@ def _encode_jpeg(image):
     return encode(rgb, jpeg=True, quality=90)
 
 
+def _position_question_key(pos):
+    if isinstance(pos, str):
+        return "pos_" + pos.replace(" ", "_")
+    quadrant = pos["quadrant"]
+    region = pos.get("region")
+    if region:
+        return "pos_" + quadrant.replace(" ", "_") + "__" + region.replace(" ", "_")
+    return "pos_" + quadrant.replace(" ", "_")
+
+
 def ask(client, reference, tiles, *, positions=None, where=None, contexts=None):
     """Ask Jev one visual Noul per crop, plus parallel context/position Nouls when `where` is set."""
     use_context = bool(where and contexts is not None)
@@ -247,14 +269,15 @@ def ask(client, reference, tiles, *, positions=None, where=None, contexts=None):
             raise ValueError("Expected one context crop per candidate tile")
         if positions is None or len(positions) != len(tiles):
             raise ValueError("Expected one board position per candidate tile")
-    enc = _encode_jpeg if use_context else encode
-    assets = {"img-target": enc(reference)}
+    # Always encode visual-identity tiles as lossless PNG so `--where` causes
+    # zero compression perturbation on visual match scores.
+    assets = {"img-target": encode(reference)}
     # Keep shared state strictly to `reference` so `--where` never perturbs visual scores.
     state = {"reference": "img-target"}
     questions = {}
     for i, image in enumerate(tiles):
         name = f"img-option-{i:02d}"
-        assets[name] = enc(image)
+        assets[name] = encode(image)
         questions[str(i)] = {
             "type": "noul",
             "instructions": (
@@ -263,34 +286,50 @@ def ask(client, reference, tiles, *, positions=None, where=None, contexts=None):
             ),
         }
     if use_context:
-        quadrants = [p if isinstance(p, str) else p["quadrant"] for p in positions]
+        pos_specs = {}
+        for p in positions:
+            key = _position_question_key(p)
+            if key not in pos_specs:
+                if isinstance(p, str):
+                    pos_specs[key] = (p, None)
+                else:
+                    pos_specs[key] = (p["quadrant"], p.get("region"))
         questions["need_visual"] = {
             "type": "noul",
             "instructions": (
                 f'User filter: "{where}". '
                 "Does this filter refer to visual surroundings, colors, cards, text, labels, "
-                "badges, stamps, or nearby objects (rather than only a board side, half, or quadrant)?"
+                "badges, stamps, or nearby objects (rather than only a board center, middle, "
+                "edge, side, half, corner, or quadrant)?"
             ),
         }
         questions["need_position"] = {
             "type": "noul",
             "instructions": (
                 f'User filter: "{where}". '
-                "Does this filter restrict which side, half, corner, or quadrant of the board "
-                "the target is located in (such as left, right, top, bottom, upper, or lower)?"
+                "Does this filter restrict where on the board the target is located, such as a "
+                "center, middle, edge, side, half, corner, or quadrant "
+                "(e.g., left, right, top, bottom, upper, lower, center, or middle)?"
             ),
         }
-        for quadrant in sorted(set(quadrants)):
-            questions["pos_" + quadrant.replace(" ", "_")] = {
+        for key in sorted(pos_specs):
+            quadrant, region = pos_specs[key]
+            if region:
+                pos_desc = (
+                    f"the {quadrant} quadrant and the {region} 3x3 region of the board"
+                )
+            else:
+                pos_desc = f"the {quadrant} quadrant of the board"
+            questions[key] = {
                 "type": "noul",
                 "instructions": (
-                    f'A candidate is in the {quadrant} quadrant of the board. '
+                    f"A candidate is in {pos_desc}. "
                     f'Does its board position match the user request "{where}"?'
                 ),
             }
         for i, ctx_image in enumerate(contexts):
             ctx_name = f"img-context-{i:02d}"
-            assets[ctx_name] = enc(ctx_image)
+            assets[ctx_name] = _encode_jpeg(ctx_image)
             questions[f"w{i}"] = {
                 "type": "noul",
                 "instructions": (
@@ -319,6 +358,231 @@ def ask(client, reference, tiles, *, positions=None, where=None, contexts=None):
                 ),
             }
     return client.ask(state, questions, assets)["answers"]
+
+
+def _has_complete_choice_probabilities(choice_ans, options):
+    probs = choice_ans.get("probabilities")
+    if not isinstance(probs, Mapping) or not all(k in probs for k in options):
+        return False
+    return sum(max(0.0, float(probs[k])) for k in options) > 0.0
+
+
+def comparative_verify(
+    client,
+    ref_tile,
+    cand_tiles,
+    valid_indices,
+    *,
+    screen,
+):
+    """Tier-2A dual-axis balanced comparative choice + presence/rubric verifier.
+
+    Runs parallel shared-state requests using fixed-point-free cyclic shifts
+    (2 passes for K=2 or K=4; 3 Latin-square cyclic passes for K=3), each
+    asking forward- and reversed-key `choice` questions plus a companion
+    `noul` (`any_exact`) and 4-level `score` (`best_grade`).
+    """
+    seen = set()
+    unique_valid = []
+    for raw_idx in valid_indices:
+        idx = int(raw_idx)
+        if idx not in seen and 0 <= idx < len(screen):
+            seen.add(idx)
+            unique_valid.append(idx)
+    if len(unique_valid) < 2:
+        raise ValueError("comparative_verify requires at least 2 valid candidate indices")
+
+    ordered = sorted(
+        unique_valid,
+        key=lambda i: (-float(screen[i]["score"]), int(screen[i].get("rank", i)), i),
+    )
+    k = min(COMPARATIVE_MAX_FINALISTS, len(ordered))
+    finalists = list(ordered[:k])
+
+    letters = [chr(ord("A") + slot) for slot in range(k)]
+    fwd_options = [*letters, "none"]
+    rev_options = list(reversed(fwd_options))
+
+    choice_instructions = (
+        "Compare each candidate in `candidates` side-by-side against `reference`. "
+        "Which single candidate is an exact stroke-for-stroke match to `reference` "
+        "(same strokes, junctions, and layout, ignoring blur or brightness)? "
+        "Choose `none` if all candidates are lookalikes with any altered, missing, "
+        "shifted, or extra stroke."
+    )
+    fwd_criteria = {
+        letter: (
+            f"Candidate {letter} (`candidates.{letter}`) is an exact "
+            "stroke-for-stroke match to `reference`."
+        )
+        for letter in letters
+    }
+    fwd_criteria["none"] = (
+        "None of the candidates is an exact stroke-for-stroke match; all are "
+        "lookalikes with altered, missing, shifted, or extra strokes."
+    )
+    rev_criteria = {opt: fwd_criteria[opt] for opt in rev_options}
+
+    questions = {
+        "pick_fwd": {
+            "type": "choice",
+            "instructions": choice_instructions,
+            "criteria": fwd_criteria,
+        },
+        "pick_rev": {
+            "type": "choice",
+            "instructions": choice_instructions,
+            "criteria": rev_criteria,
+        },
+        "any_exact": {
+            "type": "noul",
+            "instructions": (
+                "Is at least one candidate in `candidates` an exact stroke-for-stroke "
+                "match to `reference` (not merely a lookalike)?"
+            ),
+            "criteria": {
+                "true": (
+                    "At least one candidate in `candidates` matches every stroke, "
+                    "junction, and gap of `reference` apart from blur or compression."
+                ),
+                "false": (
+                    "Every candidate in `candidates` is a lookalike or unrelated "
+                    "symbol with at least one altered, missing, shifted, or extra stroke."
+                ),
+            },
+        },
+        "best_grade": {
+            "type": "score",
+            "instructions": (
+                "Rate the single closest candidate in `candidates` as a visual match "
+                "to `reference`."
+            ),
+            "criteria": [
+                "All candidates are unrelated shapes with a different outer structure or topology from `reference`.",
+                "Only similar lookalikes appear: the closest candidate shares an overall silhouette with `reference` but has subtle stroke, junction, gap, or proportion differences.",
+                "An exact stroke-for-stroke match to `reference` is present, with every stroke and junction matching cleanly apart from blur, noise, or compression.",
+                "A crisp, unmistakable exact stroke-for-stroke match to `reference` is present with every stroke, junction, and gap matching cleanly.",
+            ],
+        },
+    }
+
+    ref_img = encode(ref_tile)
+    cand_imgs = {idx: encode(cand_tiles[idx]) for idx in finalists}
+
+    def _run_pass(order):
+        state = {
+            "reference": "img-ref",
+            "candidates": {
+                letter: f"img-{slot}" for slot, letter in enumerate(letters)
+            },
+        }
+        assets = {"img-ref": ref_img}
+        for slot, idx in enumerate(order):
+            assets[f"img-{slot}"] = cand_imgs[idx]
+        answers = client.ask(state, questions, assets)["answers"]
+        slot_to_idx = dict(zip(letters, order, strict=True))
+        return answers, slot_to_idx
+
+    # Use fixed-point-free cyclic shifts so NO candidate stays stationary in any
+    # slot (3 Latin-square passes for K=3; 2 half-shifted passes for K=2 or K=4).
+    if k == 3:
+        pass_orders = [finalists[shift:] + finalists[:shift] for shift in range(3)]
+    else:
+        half = k // 2
+        pass_orders = [list(finalists), finalists[half:] + finalists[:half]]
+
+    with ThreadPoolExecutor(max_workers=len(pass_orders)) as pool:
+        futures = [pool.submit(_run_pass, order) for order in pass_orders]
+        passes = tuple(fut.result() for fut in futures)
+
+    p_cand_sum = dict.fromkeys(finalists, 0.0)
+    p_none_sum = 0.0
+    any_exact_scores = []
+    grade_scores = []
+    mad_confs = []
+    missing_probabilities = False
+
+    for answers, slot_to_idx in passes:
+        if not (
+            _has_complete_choice_probabilities(answers["pick_fwd"], fwd_options)
+            and _has_complete_choice_probabilities(answers["pick_rev"], rev_options)
+        ):
+            missing_probabilities = True
+        pf = choice_probabilities(answers["pick_fwd"], fwd_options)
+        pr = choice_probabilities(answers["pick_rev"], rev_options)
+        for letter, idx in slot_to_idx.items():
+            p_cand_sum[idx] += pf[letter] + pr[letter]
+        p_none_sum += pf["none"] + pr["none"]
+        any_exact_scores.append(float(answers["any_exact"]["noul"]))
+        grade_ans = answers["best_grade"]
+        grade_scores.append(float(grade_ans["score"]))
+        grade_probs = grade_ans.get("probabilities")
+        if grade_probs is not None:
+            if isinstance(grade_probs, Mapping):
+                norm_probs = {str(lvl): val for lvl, val in grade_probs.items()}
+                mad_confs.append(float(score_mad_confidence(norm_probs)))
+            else:
+                mad_confs.append(float(score_mad_confidence(grade_probs)))
+
+    n_choice_evals = 2.0 * len(passes)
+    p_cand = {idx: p_cand_sum[idx] / n_choice_evals for idx in finalists}
+    p_none = p_none_sum / n_choice_evals
+    p_any_exact = sum(any_exact_scores) / len(any_exact_scores)
+    grade_mean = sum(grade_scores) / len(grade_scores)
+    min_mad_conf = min(mad_confs) if mad_confs else None
+
+    ranked_finalists = sorted(
+        finalists,
+        key=lambda i: (-p_cand[i], -float(screen[i]["score"]), i),
+    )
+    best_idx = ranked_finalists[0]
+    p_best = p_cand[best_idx]
+    p_second = p_cand[ranked_finalists[1]] if len(ranked_finalists) >= 2 else 0.0
+    margin_none = p_best - p_none
+    margin_second = p_best - p_second
+    none_ratio = (p_best / p_none) if p_none > 0.0 else None
+
+    reasons = []
+    if missing_probabilities:
+        reasons.append("missing_probabilities")
+    if not (p_best > p_none and round(margin_none, 9) >= COMPARATIVE_MIN_MARGIN_NONE):
+        reasons.append("margin_vs_none")
+    if p_none > 0.0 and round(p_best - COMPARATIVE_MIN_NONE_RATIO * p_none, 9) < 0.0:
+        reasons.append("none_ratio")
+    if p_second != 0.0 and round(margin_second, 9) < COMPARATIVE_MIN_MARGIN_SECOND:
+        reasons.append("margin_vs_second")
+    if p_any_exact < COMPARATIVE_MIN_ANY_EXACT:
+        reasons.append("any_exact")
+    if grade_mean < COMPARATIVE_MIN_GRADE:
+        reasons.append("grade_mean")
+    if min_mad_conf is not None and min_mad_conf < COMPARATIVE_MIN_MAD_CONF:
+        reasons.append("bimodal_grade")
+    if float(screen[best_idx]["score"]) < AUTO_MIN_SCORE:
+        reasons.append("screen_score")
+    if float(screen[best_idx]["stroke_distance"]) > MAX_DISTANCE:
+        reasons.append("stroke_distance")
+
+    accepted = not reasons
+    return {
+        "accepted": accepted,
+        "selected_index": best_idx if accepted else None,
+        "top_index": best_idx,
+        "finalist_indices": finalists,
+        "passes": len(passes),
+        "candidate_probs": {str(idx): round(p_cand[idx], 4) for idx in finalists},
+        "p_best": round(p_best, 4),
+        "p_second": round(p_second, 4),
+        "p_none": round(p_none, 4),
+        "margin_vs_none": round(margin_none, 4),
+        "none_ratio": round(none_ratio, 4) if none_ratio is not None else None,
+        "margin_vs_second": round(margin_second, 4),
+        "p_any_exact": round(p_any_exact, 4),
+        "grade_mean": round(grade_mean, 4),
+        "min_mad_confidence": (
+            round(min_mad_conf, 4) if min_mad_conf is not None else None
+        ),
+        "reasons": reasons,
+    }
 
 
 def decide(screen):
@@ -430,7 +694,7 @@ def search(
         if use_context:
             quadrant = pos_details[i]["quadrant"]
             vis_score = answers[f"w{i}"]["noul"]
-            pos_score = answers["pos_" + quadrant.replace(" ", "_")]["noul"]
+            pos_score = answers[_position_question_key(pos_details[i])]["noul"]
             if use_visual_gate and use_position_gate:
                 elig = min(vis_score, pos_score)
             elif use_visual_gate:
