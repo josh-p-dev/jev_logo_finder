@@ -20,7 +20,7 @@ Generalizable, ultra-fast visual logo & object finder powered by **TypeSafe AI's
 6. **Batch questions over shared `state`:** Output tokens are free; parallel questions in one call pay for `state` once.
 7. **Zero overfitting & honest evals:** Never hardcode colors, coordinates, scales, or fixture quirks; evaluate on blind boards and absent controls.
 8. **Secret hygiene:** Never read, print, log, or commit `typesafeAPI_key.txt`, `.env*`, or `.local/saved_api_key.txt`.
-9. **Issues, feature-branch PRs & green CI only:** Track every `main` change in a GitHub Issue, open a PR (`gh pr create --base main`), pass all CI + `python -m jev_finder.jev_gate --base origin/main` + peer review, and land via `gh pr merge`.
+9. **Continuous GitHub Issues, Project `#2`, feature-branch PRs & green CI only:** Track & continuously sync every change in GitHub Issues & Project `#2` via `.agents/plugins/megaultraswarm/scripts/gh_board.py` (`board` + `sync` on wake-up; `--epic`/`--issue` auto-claim on `org_bus.py`; `create` for deferred findings; `transition --status in-review` on PR open; `transition --status done` + `sync` on merge), open a PR (`gh pr create --base main`), pass all CI + `python -m jev_finder.jev_gate --base origin/main` + peer review, and land via `gh pr merge`.
 
 ## Build, Test & Progressive-Disclosure Docs
 - **Fast Checks:** `ruff check .` · `python scripts/check_docs.py` · `python scripts/check_repo_hygiene.py` · `python -m unittest discover -s tests` · `cargo fmt --manifest-path rust/jev_fast/Cargo.toml --check` · `cargo test --manifest-path rust/jev_fast/Cargo.toml`.

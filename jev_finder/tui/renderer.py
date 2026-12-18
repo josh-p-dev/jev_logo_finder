@@ -668,7 +668,7 @@ class TerminalDisplay:
         self.stream.write(console_ansi)
         self.stream.flush()
 
-    def __enter__(self) -> TerminalDisplay:  # noqa: PYI034
+    def __enter__(self) -> TerminalDisplay:
         self.enter()
         return self
 

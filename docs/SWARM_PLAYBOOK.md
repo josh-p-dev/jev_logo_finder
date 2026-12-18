@@ -66,7 +66,12 @@ flowchart TD
 
 ## GitHub Jira-Style Board & PR Governance
 
-1. **Track Every `main` Change via `gh_board.py`:** Master Epics (e.g., `#129` `v1.3.0`, `#130` `v2.0.0`) decompose into Domain Epics (`#125`–`#128`, `#132`) and native Sub-Issues (`#134`–`#143`), synced to GitHub Project `#2`.
+1. **Track & Continuously Sync Every `main` Change via `gh_board.py` (Zero Manual Reminders!):** Master Epics (e.g., `#129` `v1.3.0`, `#130` `v2.0.0`) decompose into Domain Epics (`#125`–`#128`, `#132`) and native Sub-Issues (`#134`–`#143`), auto-synced to GitHub Project `#2` (`PVT_kwHODwXw0s4BwRAj`) via `.ops/ORG_CONFIG.json`:
+   - **Wake-Up:** Run `gh_board.py sync` + `gh_board.py board`.
+   - **Spawn (Auto-Claim):** Always pass `--epic <E> --issue <M>` to `org_bus.py launch-one` (`org_bus.py` automatically marks the GitHub Issue `status:in-progress`, moves Project `#2` to `In Progress`, and posts the shift CID comment).
+   - **Triage:** File any deferred P2/P3 finding immediately via `gh_board.py create --epic <E> ...`.
+   - **PR Open:** Run `gh_board.py transition --issue <M> --status in-review --comment "PR #<N> opened"`.
+   - **PR Merge / Closeout:** Run `gh_board.py transition --issue <M> --status done --close --comment "Merged in PR #<N> (<sha>): <receipts>"` + `gh_board.py sync` (strips lingering `status:*` labels and moves issues + merged PRs to `Done` on Project `#2`).
 2. **Feature-Branch PRs Only:** Branch from `origin/main` -> commit on feature branch -> pass all local checks + CI + `jev_gate.py` + peer review -> merge via `gh pr merge` -> `git pull --ff-only origin main`.
 3. **Absolute Git Prohibitions:** Never push directly to `main`, never force-push or rewrite history, never pass `--no-verify`, never pile new commits onto an already-merged branch, and never stage blobs `> 50 MB`.
 4. **L2 Worktree Mutating Rule:** When an L1 spawns sibling L2s into a shared feature worktree on disjoint file sets, L2s save edits cleanly on disk without running `git commit`/`checkout`/`stash`/`reset`; L1 owns integration, combined verification, Astra audit, and git commit.

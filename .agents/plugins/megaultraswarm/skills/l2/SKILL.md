@@ -41,7 +41,7 @@ Before writing `deliverable.md`:
 ---
 
 ## 4. Mandatory Closeout Sequence (Exact Order!)
-1. **Write all artifacts & `<output_dir>/deliverable.md` FIRST** and verify every file exists and parses cleanly.
+1. **Write all artifacts & `<output_dir>/deliverable.md` FIRST** (explicitly citing your bound GitHub Ticket `#<M>` and listing any out-of-scope P2/P3 findings so L1 can file them via `gh_board.py create`) and verify every file exists and parses cleanly.
 2. **Retire any `/swarm` helpers** you added (`swarm{action:"kill"}`).
 3. **Write `<output_dir>/DONE.json` SECOND** (because parent `org_bus.py watch` treats `DONE.json` as the atomic completion wake signal!):
    ```json

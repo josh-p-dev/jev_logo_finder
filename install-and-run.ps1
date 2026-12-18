@@ -199,6 +199,36 @@ function Resolve-ExpectedSha256FromManifest {
     return $foundHash
 }
 
+function Get-Sha256Hex {
+    param([string]$LiteralPath)
+    $resolved = (Resolve-Path -LiteralPath $LiteralPath).Path
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($resolved)
+        try {
+            $hashBytes = $sha.ComputeHash($stream)
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($hashBytes).Replace('-', '').ToLowerInvariant())
+}
+
+function Resolve-VenvPython {
+    param([string]$VenvDir)
+    $winCandidate = Join-Path $VenvDir 'Scripts\python.exe'
+    if (Test-Path -LiteralPath $winCandidate -PathType Leaf) {
+        return $winCandidate
+    }
+    $posixCandidate = Join-Path $VenvDir 'bin/python'
+    if (Test-Path -LiteralPath $posixCandidate -PathType Leaf) {
+        return $posixCandidate
+    }
+    return $winCandidate
+}
+
 function Install-RepoBundle {
     param([string]$TargetDir)
 
@@ -351,7 +381,7 @@ function Install-RepoBundle {
             }
 
             if (-not $usingUnverifiedMain) {
-                $actualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipFile).Hash.ToLowerInvariant()
+                $actualSha = Get-Sha256Hex -LiteralPath $zipFile
                 if (-not [string]::Equals($actualSha, $expectedSha, [System.StringComparison]::Ordinal)) {
                     Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
                     throw "SHA-256 verification failed for '$archiveFileName'! Expected: $expectedSha | Actual: $actualSha. Deleted unverified archive and aborted before extraction."
@@ -502,7 +532,7 @@ function Invoke-TypesafeInstaller {
     }
 
     $venvDir = Join-Path $repoRoot '.venv'
-    $venvPython = Join-Path $venvDir 'Scripts\python.exe'
+    $venvPython = Resolve-VenvPython -VenvDir $venvDir
     $reqFile = Join-Path $repoRoot 'requirements.txt'
     $stampFile = Join-Path $venvDir '.deps.sha256'
 
@@ -521,6 +551,7 @@ function Invoke-TypesafeInstaller {
             } finally {
                 $ErrorActionPreference = $prevPref
             }
+            $venvPython = Resolve-VenvPython -VenvDir $venvDir
             if ($uvCode -ne 0 -or -not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
                 Write-WarnLine 'uv venv did not succeed; falling back to local Python 3.10+...'
                 $uvExe = $null
@@ -537,6 +568,7 @@ function Invoke-TypesafeInstaller {
             Write-Step '2/3' "Creating isolated .venv with Python $($pyInfo.Version) (global Python stays untouched)..."
             $pyPrefix = @($pyInfo.Prefix)
             & $pyInfo.Exe @pyPrefix -m venv $venvDir
+            $venvPython = Resolve-VenvPython -VenvDir $venvDir
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
                 Write-FailLine "Failed to create virtual environment at $venvDir."
                 $script:InstallerExitCode = 1
@@ -548,7 +580,7 @@ function Invoke-TypesafeInstaller {
         Write-Step '2/3' "Reusing isolated .venv at $venvDir"
     }
 
-    $reqHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $reqFile).Hash.ToLowerInvariant()
+    $reqHash = Get-Sha256Hex -LiteralPath $reqFile
     $existingHash = ''
     if (Test-Path -LiteralPath $stampFile -PathType Leaf) {
         $existingHash = (Get-Content -LiteralPath $stampFile -Raw -ErrorAction SilentlyContinue).Trim().ToLowerInvariant()

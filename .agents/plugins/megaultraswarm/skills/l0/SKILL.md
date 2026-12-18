@@ -16,7 +16,7 @@ You are **L0** (ideally running on **`Gemini 4 Carbon High`**). You own **strate
 
 ## 1. Wake-Up Ground-Truth Sequence (Never Trust Stale Prose!)
 Before proposing plans or dispatching leads:
-1. Check **live repository truth** (`git status --short`, `git log -n 10 --oneline`, `gh pr list --state open --limit 15`, active worktrees).
+1. Check **live repository & GitHub Board truth** (`git status --short`, `git log -n 10 --oneline`, `gh pr list --state open --limit 15`, active worktrees, `python -X utf8 "<PLUGIN_ROOT>/scripts/gh_board.py" sync`, and `python -X utf8 "<PLUGIN_ROOT>/scripts/gh_board.py" board`).
 2. Read `<repo>/.ops/CURRENT.md` and `.ops/ORG_CONFIG.json` (if present; `SessionStart` injects `CURRENT.md` automatically when `.ops/MISSION.json` is valid).
 3. Check for any active L1 manifests/handoffs under `<ops_runtime_dir>` (`org_bus.py status --manifest <path>`).
 4. **Never bulk-read massive historical indexes (`> 50 KB`) at turn 0.** Read only targeted slices or delegate deep archaeology to an L1 recon lead.
@@ -42,7 +42,7 @@ When work splits across 2+ independent domains (architecture, infra, runtime, QA
    - Hard Rules: Neon/Hydrogen ONLY below L0, `workspace:"inherit"`, non-overlapping file ownership, Honesty Ladder.
    - Deliverables: Write `<output_dir>/deliverable.md` FIRST, retire workers, write atomic `<output_dir>/DONE.json` SECOND, then `send_message` L0.
    ```
-2. Write `<ops_runtime_dir>/MANIFEST_L1.json` listing every L1 slot (`slot`, `title`, `model`, `tags`, `brief_path`, `output_dir`, `deliverable_path`, `done_sentinel`).
+2. Write `<ops_runtime_dir>/MANIFEST_L1.json` listing every L1 slot (`slot`, `title`, `model`, `tags`, `brief_path`, `output_dir`, `deliverable_path`, `done_sentinel`, **`epic_issue`**, **`ticket_issue`** — always bind GitHub Epic/Ticket numbers so `org_bus.py` auto-claims `status:in-progress` + Project v2 `In Progress` on GitHub!).
 3. Launch all L1s in one command:
    ```powershell
    python -X utf8 "<PLUGIN_ROOT>/scripts/org_bus.py" launch --manifest "<ops_runtime_dir>/MANIFEST_L1.json"
@@ -73,4 +73,4 @@ When an L1 hits Yellow/Red staleness, completes a phase boundary, or shifts scop
    ```powershell
    python -X utf8 "<PLUGIN_ROOT>/scripts/org_bus.py" retire --conversation-id "<OLD_L1_CID>" --archive
    ```
-5. Update `<repo>/.ops/CURRENT.md` and `.ops/MISSION.json` whenever the campaign's north star or active fronts advance so future sessions wake up aligned.
+5. Run `python -X utf8 "<PLUGIN_ROOT>/scripts/gh_board.py" sync` (and `transition --status done --close` + Epic checklist updates) after every merged PR/wave, and update `<repo>/.ops/CURRENT.md` and `.ops/MISSION.json` whenever the campaign's north star or active fronts advance so future sessions wake up aligned.

@@ -236,7 +236,7 @@ def _serve_directory(directory: Path):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(directory), **kwargs)
 
-        def log_message(self, format: str, *args) -> None:  # noqa: A002
+        def log_message(self, format: str, *args) -> None:
             return
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), _QuietHandler)
@@ -1444,10 +1444,11 @@ class InstallerTests(unittest.TestCase):
                 # 10. Positive: BOM-less UTF-8 manifest + non-ASCII filename ("café.zip") passes in PS 5.1+.
                 utf8_dir = tmp_path / "utf8_local"
                 utf8_zip = utf8_dir / "caf\u00e9.zip"
-                _, utf8_sha = _make_synthetic_bundle_zip(utf8_zip)
+                req_utf8, utf8_sha = _make_synthetic_bundle_zip(utf8_zip)
                 utf8_sums = utf8_dir / "SHA256SUMS.txt"
                 utf8_sums.write_bytes(f"{utf8_sha}  caf\u00e9.zip\n".encode())
                 install_utf8 = tmp_path / "install_utf8"
+                _preseed_venv(install_utf8, req_utf8, windows=True)
                 tmp_utf8 = tmp_path / "tmp_utf8"
                 tmp_utf8.mkdir()
                 proc_utf8 = self._run_ps1_installer(
