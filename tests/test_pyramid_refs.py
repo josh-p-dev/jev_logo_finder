@@ -58,7 +58,7 @@ def _make_ref_patch(color_bgr=(25, 25, 235), size=(48, 36)):
     return patch
 
 
-def _identity_answers(questions, assets=None, detect_fn=None):
+def _identity_answers(questions, assets=None, detect_fn=None, *, state=None):
     out = {}
     probs = {"wrong_object": 0.04, "similar_decoy": 0.04, "exact_match": 0.92}
     for qid, q in questions.items():
@@ -75,7 +75,9 @@ def _identity_answers(questions, assets=None, detect_fn=None):
         elif qid.startswith("tight_box"):
             box = None
             if detect_fn is not None and assets is not None:
-                tag = q["instructions"]["specimen"]
+                tag = q["instructions"].get("specimen") or (
+                    (state or {}).get("specimen") or (state or {}).get("closeup")
+                )
                 px = cv.imdecode(
                     np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                 )
@@ -96,7 +98,23 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
         parts = jev.multipart(state, questions, assets)
         self.assertEqual(parts[0][0], "request")
         ref_counts = jev.count_asset_references(state, questions, list(assets.keys()))
+        for tag, count in ref_counts.items():
+            self.assertEqual(count, 1, f"asset {tag} referenced {count} times")
         self.assertIn("target", state)
+        if any(qid.startswith("hide") for qid in questions):
+            self.assertNotIn("closeup", state)
+            self.assertNotIn("specimen", state)
+            self.assertNotIn("view", state)
+            self.assertFalse(
+                any(k.startswith(("img-view-", "img-tight-")) for k in assets),
+                f"unmasked asset leaked into isolated hide call: {sorted(assets)}",
+            )
+            for qid, q in questions.items():
+                if qid.startswith("hide"):
+                    self.assertNotIn(
+                        "ignoring any images",
+                        q["instructions"]["question"].lower(),
+                    )
         if expected_ref_count == 0:
             self.assertNotIn("reference_image", state)
             self.assertNotIn("reference_images", state)
@@ -164,6 +182,26 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
         )
         self.assertEqual(len(imgs6), 6)
 
+    def test_bgra_transparent_black_silhouette_preserves_full_contrast(self):
+        # Black silhouette strokes (0, 0, 0, 255) on transparent black (0, 0, 0, 0).
+        dark_bgra = np.zeros((64, 64, 4), dtype=np.uint8)
+        dark_bgra[16:48, 20:44, 3] = 255
+        (dark_bgr,) = pyramid._extract_valid_reference_arrays([dark_bgra])
+        self.assertEqual(dark_bgr.shape, (64, 64, 3))
+        self.assertEqual(int(dark_bgr[32, 32].max()), 0)
+        self.assertEqual(int(dark_bgr[0, 0].min()), 255)
+        self.assertEqual(int(dark_bgr.min()), 0)
+        self.assertEqual(int(dark_bgr.max()), 255)
+
+        # Bright white silhouette strokes (255, 255, 255, 255) on transparent white (255, 255, 255, 0).
+        light_bgra = np.full((64, 64, 4), (255, 255, 255, 0), dtype=np.uint8)
+        light_bgra[16:48, 20:44, 3] = 255
+        (light_bgr,) = pyramid._extract_valid_reference_arrays([light_bgra])
+        self.assertEqual(int(light_bgr[32, 32].min()), 255)
+        self.assertEqual(int(light_bgr[0, 0].max()), 0)
+        self.assertEqual(int(light_bgr.min()), 0)
+        self.assertEqual(int(light_bgr.max()), 255)
+
     def test_single_reference_with_text_injects_into_all_four_waves_and_encodes_once(self):
         # 4K board exercises Wave 0 (screen), Wave 1 (locate), Wave 2 (refine), and Wave 3 (verify).
         board_4k = np.full((2160, 3840, 3), (45, 52, 60), dtype=np.uint8)
@@ -212,15 +250,21 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                 elif qid.startswith("present"):
                     seen_waves.add("wave2_refine")
                     seen_prompts.append(q["instructions"]["question"])
+                    tag = q["instructions"].get("crop") or state["crop"]
                     px = cv.imdecode(
-                        np.frombuffer(assets[q["instructions"]["crop"]].data, np.uint8),
+                        np.frombuffer(assets[tag].data, np.uint8),
                         cv.IMREAD_COLOR,
                     )
                     answers[qid] = {"noul": 0.90 if _find_red_striped(px) else 0.04}
                 elif qid.startswith("box"):
                     inst = q["instructions"]
                     seen_prompts.append(inst["task"])
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     px = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -229,8 +273,9 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                 elif qid.startswith(("show", "hide")):
                     seen_waves.add("wave3_verify")
                     seen_prompts.append(q["instructions"]["question"])
+                    tag = q["instructions"].get("closeup") or state["closeup"]
                     px = cv.imdecode(
-                        np.frombuffer(assets[q["instructions"]["closeup"]].data, np.uint8),
+                        np.frombuffer(assets[tag].data, np.uint8),
                         cv.IMREAD_COLOR,
                     )
                     answers[qid] = {"noul": 0.92 if _find_red_striped(px) else 0.05}
@@ -239,7 +284,9 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                 elif qid.startswith("tight_box"):
                     seen_prompts.append(q["instructions"]["task"])
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped)
+                _identity_answers(
+                    questions, assets, detect_fn=_find_red_striped, state=state
+                )
             )
             return {"answers": answers}
 
@@ -325,25 +372,34 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                 if "task" in inst:
                     seen_prompts.append(inst["task"])
                 if qid.startswith("present"):
+                    tag = inst.get("crop") or state["crop"]
                     px = cv.imdecode(
-                        np.frombuffer(assets[inst["crop"]].data, np.uint8),
+                        np.frombuffer(assets[tag].data, np.uint8),
                         cv.IMREAD_COLOR,
                     )
                     answers[qid] = {"noul": 0.90 if detect(px) else 0.04}
                 elif qid.startswith("box"):
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     px = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
                     det = detect(px) or _norm_box(0.35, 0.35, 0.65, 0.65)
                     answers[qid] = {"box": det, "confidence": 0.92}
                 elif qid.startswith(("show", "hide")):
+                    tag = inst.get("closeup") or state["closeup"]
                     px = cv.imdecode(
-                        np.frombuffer(assets[inst["closeup"]].data, np.uint8),
+                        np.frombuffer(assets[tag].data, np.uint8),
                         cv.IMREAD_COLOR,
                     )
                     answers[qid] = {"noul": 0.91 if detect(px) else 0.05}
-            answers.update(_identity_answers(questions, assets, detect_fn=detect))
+            answers.update(
+                _identity_answers(questions, assets, detect_fn=detect, state=state)
+            )
             return {"answers": answers}
 
         self.ask.side_effect = mock_multi_ref
@@ -446,13 +502,19 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                 for qid, q in questions.items():
                     inst = q["instructions"]
                     if qid.startswith("present"):
+                        tag = inst.get("crop") or state["crop"]
                         px = cv.imdecode(
-                            np.frombuffer(assets[inst["crop"]].data, np.uint8),
+                            np.frombuffer(assets[tag].data, np.uint8),
                             cv.IMREAD_COLOR,
                         )
                         answers[qid] = {"noul": 0.90 if _find_red_striped(px) else 0.04}
                     elif qid.startswith("box"):
-                        tag = inst.get("crop") or inst.get("closeup")
+                        tag = (
+                            inst.get("crop")
+                            or inst.get("closeup")
+                            or state.get("crop")
+                            or state.get("closeup")
+                        )
                         px = cv.imdecode(
                             np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                         )
@@ -461,13 +523,16 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                             "confidence": 0.92,
                         }
                     elif qid.startswith(("show", "hide")):
+                        tag = inst.get("closeup") or state["closeup"]
                         px = cv.imdecode(
-                            np.frombuffer(assets[inst["closeup"]].data, np.uint8),
+                            np.frombuffer(assets[tag].data, np.uint8),
                             cv.IMREAD_COLOR,
                         )
                         answers[qid] = {"noul": 0.92 if _find_red_striped(px) else 0.05}
                 answers.update(
-                    _identity_answers(questions, assets, detect_fn=_find_red_striped)
+                    _identity_answers(
+                        questions, assets, detect_fn=_find_red_striped, state=state
+                    )
                 )
                 return {"answers": answers}
 
@@ -571,7 +636,13 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
 
     def test_identity_rubric_does_not_require_clothing(self):
         self._verify_one()
-        questions = self.ask.call_args.args[1]
+        unmasked_calls = [
+            call.args[1]
+            for call in self.ask.call_args_list
+            if "id_score0" in call.args[1]
+        ]
+        self.assertTrue(unmasked_calls)
+        questions = unmasked_calls[-1]
         levels = questions["id_score0"]["criteria"]
         self.assertEqual(len(levels), 4)
         self.assertNotIn("attire or body", levels[3])
@@ -643,11 +714,13 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                 client, board, "red striped figure", reference_images=[]
             )
         )
-        self.assertEqual(full_none, full_empty)
+        self.assertEqual(sorted(full_none), sorted(full_empty))
         self.assertNotIn("reference_count", res_none)
         self.assertNotIn("reference_count", res_empty)
         # Confirm exact legacy prompt wording is untouched.
-        locate_q = json.loads(full_none[0][1])
+        locate_q = next(
+            json.loads(c[1]) for c in full_none if "locate" in json.loads(c[1])
+        )
         self.assertEqual(
             locate_q["locate"]["instructions"],
             "Tightly bound `target` inside `tile`.",
@@ -707,13 +780,19 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
             for qid, q in questions.items():
                 inst = q["instructions"]
                 if qid.startswith("present"):
+                    tag = inst.get("crop") or state["crop"]
                     px = cv.imdecode(
-                        np.frombuffer(assets[inst["crop"]].data, np.uint8),
+                        np.frombuffer(assets[tag].data, np.uint8),
                         cv.IMREAD_COLOR,
                     )
                     answers[qid] = {"noul": 0.90 if _find_red_striped(px) else 0.04}
                 elif qid.startswith("box"):
-                    tag = inst.get("crop") or inst.get("closeup")
+                    tag = (
+                        inst.get("crop")
+                        or inst.get("closeup")
+                        or state.get("crop")
+                        or state.get("closeup")
+                    )
                     px = cv.imdecode(
                         np.frombuffer(assets[tag].data, np.uint8), cv.IMREAD_COLOR
                     )
@@ -722,13 +801,16 @@ class PyramidReferenceAssetsTests(unittest.TestCase):
                         "confidence": 0.92,
                     }
                 elif qid.startswith(("show", "hide")):
+                    tag = inst.get("closeup") or state["closeup"]
                     px = cv.imdecode(
-                        np.frombuffer(assets[inst["closeup"]].data, np.uint8),
+                        np.frombuffer(assets[tag].data, np.uint8),
                         cv.IMREAD_COLOR,
                     )
                     answers[qid] = {"noul": 0.92 if _find_red_striped(px) else 0.05}
             answers.update(
-                _identity_answers(questions, assets, detect_fn=_find_red_striped)
+                _identity_answers(
+                    questions, assets, detect_fn=_find_red_striped, state=state
+                )
             )
             return {"answers": answers}
 

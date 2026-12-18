@@ -1,5 +1,6 @@
 """Offline checks for disagreement between tight and contextual views."""
 
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -15,6 +16,7 @@ def _answer(
     hide=0.03,
     exact=0.91,
     grade=2.7,
+    score_probs=None,
     subject=0.92,
     literal=0.9,
     pattern=0.94,
@@ -27,6 +29,9 @@ def _answer(
     }
     choice = {"choice": max(probs, key=probs.get), "probabilities": probs}
     box = dict(zip(("left", "top", "right", "bottom"), span))
+    id_score = {"score": grade}
+    if score_probs is not None:
+        id_score["probabilities"] = score_probs
     return {
         "show": {"noul": show},
         "hide": {"noul": hide},
@@ -34,7 +39,7 @@ def _answer(
         "tight_box": {"box": box},
         "id_choice_fwd": choice,
         "id_choice_rev": choice,
-        "id_score": {"score": grade},
+        "id_score": id_score,
         "id_subject": {"noul": subject},
         "id_literal": {"noul": literal},
         "id_pattern": {"noul": pattern},
@@ -61,41 +66,97 @@ class ContextVerificationTests(unittest.TestCase):
         shifted=None,
     ):
         initial_views = iter([first] if recentered is None else [first, recentered])
+        hide_replies = iter([r for r in (first, recentered, wide) if r is not None])
+        ask_lock = threading.Lock()
 
         def ask(state, questions, images):
             jev.multipart(state, questions, images)
-            if "detail0" in questions:
+            ref_counts = jev.count_asset_references(state, questions, list(images))
+            self.assertTrue(
+                all(count == 1 for count in ref_counts.values()),
+                f"Expected every image referenced once, got {ref_counts}",
+            )
+
+            def decode(tag):
+                return cv.imdecode(
+                    np.frombuffer(images[tag].data, np.uint8),
+                    cv.IMREAD_GRAYSCALE,
+                )
+
+            if set(questions) == {"hide0", "hide1"}:
+                # Isolated causal deletion batch for _relocate_query.
                 self.assertIsNotNone(shifted, "unexpected shifted search")
                 self.assertEqual(state, {"target": "a rider on a bicycle"})
+                self.assertEqual(set(images), {"img-mask-0", "img-mask-1"})
                 answers = {}
-                for i, (show, hide, detail) in enumerate(shifted):
-
-                    def decode(tag):
-                        return cv.imdecode(
-                            np.frombuffer(images[tag].data, np.uint8),
-                            cv.IMREAD_GRAYSCALE,
-                        )
-
-                    visible = decode(f"img-view-{i}")
-                    erased = decode(f"img-mask-{i}")
+                for k in (0, 1):
+                    q = questions[f"hide{k}"]
+                    self.assertEqual(q["instructions"]["view"], f"img-mask-{k}")
+                    self.assertNotIn(
+                        "ignoring any images", q["instructions"]["question"].lower()
+                    )
+                    erased = decode(f"img-mask-{k}")
                     self.assertLess(int(erased.max()), 175)
-                    x, y, w, h = cv.boundingRect(cv.inRange(visible, 195, 255))
-                    height, width = visible.shape
-                    answers[f"show{i}"] = {"noul": show}
-                    answers[f"hide{i}"] = {"noul": hide}
-                    answers[f"detail{i}"] = {"noul": detail}
-                    answers[f"box{i}"] = {
+                    answers[f"hide{k}"] = {"noul": shifted[k][1]}
+                return {"answers": answers}
+
+            if "detail0" in questions:
+                self.assertIsNotNone(shifted, "unexpected shifted search")
+                self.assertEqual(
+                    state, {"target": "a rider on a bicycle", "view": "img-view-0"}
+                )
+                self.assertEqual(set(images), {"img-view-0"})
+                self.assertNotIn("hide0", questions)
+                self.assertNotIn("view", questions["show0"]["instructions"])
+                self.assertNotIn("view", questions["detail0"]["instructions"])
+                self.assertNotIn("view", questions["box0"]["instructions"])
+
+                visible = decode("img-view-0")
+                x, y, w, h = cv.boundingRect(cv.inRange(visible, 195, 255))
+                height, width = visible.shape
+                # Scale-4 view makes the 50x50 anchor ~25% of width; scale-6 makes it ~16.7%.
+                view_idx = 0 if (w / width) >= 0.20 else 1
+                show, _hide, detail = shifted[view_idx]
+                answers = {
+                    "show0": {"noul": show},
+                    "detail0": {"noul": detail},
+                    "box0": {
                         "box": {
                             "left": x / width,
                             "top": y / height,
                             "right": (x + w) / width,
                             "bottom": (y + h) / height,
                         }
-                    }
+                    },
+                }
                 self.assertEqual(set(answers), set(questions))
                 return {"answers": answers}
+
+            if set(questions) == {"hide0"}:
+                # Isolated causal deletion batch for verify_query.
+                self.assertNotIn("closeup", state)
+                self.assertNotIn("specimen", state)
+                self.assertNotIn("view", state)
+                self.assertEqual(
+                    questions["hide0"]["instructions"]["closeup"], "img-hide-0"
+                )
+                self.assertNotIn(
+                    "ignoring any images",
+                    questions["hide0"]["instructions"]["question"].lower(),
+                )
+                expected = {"img-hide-0"}
+                if references:
+                    self.assertEqual(state["reference_image"], "img-ref-0")
+                    expected.add("img-ref-0")
+                self.assertEqual(set(images), expected)
+                with ask_lock:
+                    reply = next(hide_replies, None)
+                self.assertIsNotNone(reply, "unexpected extra hide request")
+                return {"answers": {"hide0": reply["hide"]}}
+
             context = "tight_box0" not in questions
-            reply = wide if context else next(initial_views)
+            with ask_lock:
+                reply = wide if context else next(initial_views)
             self.assertIsNotNone(reply, "unexpected extra request")
             if references:
                 self.assertEqual(state["reference_image"], "img-ref-0")
@@ -103,24 +164,31 @@ class ContextVerificationTests(unittest.TestCase):
                     "`reference_image`",
                     questions["id_subject0"]["instructions"]["question"],
                 )
-            self.assertEqual(
-                questions["id_literal0"]["instructions"]["specimen"], "img-view-0"
-            )
+            self.assertEqual(state["closeup"], "img-view-0")
+            self.assertNotIn("hide0", questions)
+            self.assertFalse(any(k.startswith("img-hide-") for k in images))
+            for q in questions.values():
+                self.assertNotIn("closeup", q["instructions"])
+                self.assertNotIn("specimen", q["instructions"])
             if context:
-                expected = {"img-view-0", "img-hide-0"}
+                expected = {"img-view-0"}
                 if references:
                     expected.add("img-ref-0")
                 self.assertEqual(set(images), expected)
-                self.assertEqual(
-                    questions["id_subject0"]["instructions"]["specimen"], "img-view-0"
+                self.assertNotIn("specimen", state)
+                self.assertIn(
+                    "`closeup`",
+                    questions["id_subject0"]["instructions"]["question"],
                 )
                 self.assertEqual(
                     list(questions["id_choice_fwd0"]["criteria"]),
                     list(reversed(questions["id_choice_rev0"]["criteria"])),
                 )
             else:
-                self.assertEqual(
-                    questions["id_subject0"]["instructions"]["specimen"], "img-tight-0"
+                self.assertEqual(state["specimen"], "img-tight-0")
+                self.assertIn(
+                    "`specimen`",
+                    questions["id_subject0"]["instructions"]["question"],
                 )
             return {"answers": {name: reply[name[:-1]] for name in questions}}
 
@@ -169,10 +237,12 @@ class ContextVerificationTests(unittest.TestCase):
         self.assertEqual(event["first_check"]["identity_subject"], 0.43)
         self.assertEqual(result["coarse"], result["first_check"]["coarse"])
         self.assertGreater(result["box_xywh"][2], result["first_check"]["box_xywh"][2])
-        images = self.client.ask.call_args.args[2]
+        calls = self.client.ask.call_args_list
+        show_img = [c.args[2]["img-view-0"] for c in calls if "img-view-0" in c.args[2]][-1]
+        hide_img = [c.args[2]["img-hide-0"] for c in calls if "img-hide-0" in c.args[2]][-1]
         show, hide = [
-            cv.imdecode(np.frombuffer(images[tag].data, np.uint8), cv.IMREAD_COLOR)
-            for tag in ("img-view-0", "img-hide-0")
+            cv.imdecode(np.frombuffer(img.data, np.uint8), cv.IMREAD_COLOR)
+            for img in (show_img, hide_img)
         ]
         self.assertGreater(show[224, 224, 0], 200)
         self.assertLess(abs(int(hide[224, 224, 0]) - pyramid.NEUTRAL_MASK_VALUE), 4)
@@ -257,7 +327,8 @@ class ContextVerificationTests(unittest.TestCase):
         self.assertFalse(
             self.wave(_answer(show=0.15, exact=0.2, grade=1.2))["accepted"]
         )
-        self.assertEqual(self.client.ask.call_count, 2)
+        # 2 candidates x (1 unmasked + 1 isolated hide) = 4 calls; zero context/relocate calls.
+        self.assertEqual(self.client.ask.call_count, 4)
 
     def test_reference_is_reused_on_review_and_cannot_be_voted_away(self):
         result = self.wave(
@@ -268,7 +339,10 @@ class ContextVerificationTests(unittest.TestCase):
         )
         self.assertFalse(result["accepted"])
         calls = self.client.ask.call_args_list
-        self.assertIs(calls[0].args[2]["img-ref-0"], calls[1].args[2]["img-ref-0"])
+        self.assertGreaterEqual(len(calls), 4)
+        ref0 = calls[0].args[2]["img-ref-0"]
+        for call in calls[1:]:
+            self.assertIs(ref0, call.args[2]["img-ref-0"])
 
     def test_low_visibility_can_be_rechecked_without_changing_the_query(self):
         check = self.wave(
@@ -593,3 +667,335 @@ class ContextVerificationTests(unittest.TestCase):
         ]:
             runner = hit(170, 0.78, drop, source, detail)
             self.assertIs(pyramid._select_dominant_hit([leader, runner]), expected)
+
+    def test_oversized_parent_votes_capped_to_one_rejects_similar_decoy_detail(self):
+        # Regression (Issue #126 / PR #112): a 250x250 parent scene with two tile
+        # votes (0.91, 0.86) refined down to a 50x50 detail (IoU = 0.04) MUST cap
+        # inherited parent-scene votes to at most ONE so full_context cannot rescue
+        # a similar_decoy detail whose centered views both failed identity.
+        parent = (60, 60, 250, 250)
+        detail = self.anchor  # (151, 176, 50, 50), IoU(parent, detail) == 0.04
+        self.assertAlmostEqual(pyramid.iou(parent, detail), 0.04, places=4)
+        parent_regions = [
+            {
+                "box_xywh": [0, 0, 400, 400],
+                "proposal": parent,
+                "score": 0.91,
+                "confidence": 0.9,
+            },
+            {
+                "box_xywh": [40, 0, 400, 400],
+                "proposal": parent,
+                "score": 0.86,
+                "confidence": 0.9,
+            },
+        ]
+        refined = [
+            {
+                "coarse": parent,
+                "proposal": detail,
+                "score": 0.85,
+                "confidence": 0.9,
+                "support": 2,
+            }
+        ]
+        self.assertEqual(
+            pyramid._source_scores(detail, parent_regions, refined), [0.91]
+        )
+
+        # End-to-end: both centered views vote similar_decoy (exact=0.02, literal=0.02, grade=1/3).
+        decoy_centered = _answer(
+            show=0.80, hide=0.04, exact=0.02, grade=1.0 / 3.0, subject=0.85, literal=0.02
+        )
+
+        def ask(state, questions, images):
+            jev.multipart(state, questions, images)
+            if set(questions) == {"hide0", "hide1"}:
+                self.assertEqual(state, {"target": "a rider on a bicycle"})
+                self.assertEqual(set(images), {"img-mask-0", "img-mask-1"})
+                return {"answers": {"hide0": {"noul": 0.04}, "hide1": {"noul": 0.04}}}
+            if "detail0" in questions:
+                self.assertEqual(set(images), {"img-view-0"})
+                visible = cv.imdecode(
+                    np.frombuffer(images["img-view-0"].data, np.uint8),
+                    cv.IMREAD_GRAYSCALE,
+                )
+                x, y, w, h = cv.boundingRect(cv.inRange(visible, 195, 255))
+                height, width = visible.shape
+                return {
+                    "answers": {
+                        "show0": {"noul": 0.90},
+                        "detail0": {"noul": 0.88},
+                        "box0": {
+                            "box": {
+                                "left": x / width,
+                                "top": y / height,
+                                "right": (x + w) / width,
+                                "bottom": (y + h) / height,
+                            }
+                        },
+                    }
+                }
+            if set(questions) == {"hide0"}:
+                self.assertNotIn("closeup", state)
+                self.assertNotIn("specimen", state)
+                self.assertEqual(set(images), {"img-hide-0"})
+                return {"answers": {"hide0": decoy_centered["hide"]}}
+            return {"answers": {name: decoy_centered[name[:-1]] for name in questions}}
+
+        self.client.ask.side_effect = ask
+        with patch.object(pyramid, "refine_query", return_value=refined):
+            _, checks, hits, _ = pyramid._run_refine_and_verify_wave(
+                self.client,
+                self.board,
+                "a rider on a bicycle",
+                parent_regions,
+                find_all=False,
+                max_matches=12,
+                emit=self.events.append,
+            )
+        self.assertEqual(hits, [])
+        self.assertFalse(checks[-1]["accepted"])
+        self.assertEqual(checks[-1]["source_scores"], [0.91])
+        self.assertEqual(checks[-1]["identity_choice"], "similar_decoy")
+
+    def test_relocated_acceptance_never_leaves_similar_decoy_with_identity_passed(self):
+        # Genuine 2 direct source tiles + 2 clear shifted views + shifted deletion:
+        # when centered views voted similar_decoy, relocated acceptance records
+        # centered_identity_choice="similar_decoy" and updates identity_choice="relocated_match".
+        decoy_view = _answer(
+            show=0.16, hide=0.03, exact=0.20, grade=1.2, subject=0.85, literal=0.31
+        )
+        check = self.wave(
+            decoy_view,
+            decoy_view,
+            sources=[0.91, 0.86],
+            shifted=[(0.87, 0.07, 0.82), (0.90, 0.23, 0.95)],
+        )
+        self.assertTrue(check["accepted"])
+        self.assertTrue(check["identity_passed"])
+        self.assertEqual(check["verification_method"], "relocated")
+        self.assertEqual(check["centered_identity_choice"], "similar_decoy")
+        self.assertEqual(check["identity_choice"], "relocated_match")
+        self.assertEqual(
+            pyramid._format_match(check)["centered_identity_choice"], "similar_decoy"
+        )
+        self.assertEqual(
+            pyramid._format_match(check)["identity_choice"], "relocated_match"
+        )
+        # When wide already voted exact_match, identity_choice stays exact_match.
+        self.events.clear()
+        exact_relocated = self.wave(
+            _answer(show=0.16, exact=0.25, grade=1.2),
+            _answer(literal=0.31, show=0.43),
+            sources=[0.86, 0.91],
+            shifted=[(0.87, 0.07, 0.82), (0.90, 0.23, 0.95)],
+        )
+        self.assertTrue(exact_relocated["accepted"])
+        self.assertEqual(exact_relocated["centered_identity_choice"], "exact_match")
+        self.assertEqual(exact_relocated["identity_choice"], "exact_match")
+
+    def test_physically_disjoint_tile_cannot_supply_source_vote_or_rescue_decoy(self):
+        # P1 #3 regression: anchor (151, 176, 50, 50) ends at x=201; a physically
+        # disjoint tile [210, 0, 400, 400] (zero intersection with anchor) must NEVER
+        # supply a direct OR inherited source tile vote.
+        detail = self.anchor  # (151, 176, 50, 50)
+        parent = (60, 60, 250, 250)
+        disjoint_tile = [210, 0, 400, 400]
+        covering_tile = [0, 0, 400, 400]
+        self.assertEqual(pyramid.iou(disjoint_tile, detail), 0.0)
+
+        # 1) Direct disjoint tile proposing detail -> rejected.
+        self.assertEqual(
+            pyramid._source_scores(
+                detail,
+                [{"box_xywh": disjoint_tile, "proposal": detail, "score": 0.90}],
+                [],
+            ),
+            [],
+        )
+        # 2) Inherited disjoint tile proposing oversized parent -> rejected.
+        refined = [
+            {
+                "coarse": parent,
+                "proposal": detail,
+                "score": 0.85,
+                "confidence": 0.9,
+                "support": 2,
+            }
+        ]
+        self.assertEqual(
+            pyramid._source_scores(
+                detail,
+                [{"box_xywh": disjoint_tile, "proposal": parent, "score": 0.90}],
+                refined,
+            ),
+            [],
+        )
+        # 3) One genuinely covering tile + one physically disjoint tile -> ONLY 1 vote,
+        # so full_context cannot rescue a similar_decoy into relocated_match!
+        mixed_regions = [
+            {
+                "box_xywh": covering_tile,
+                "proposal": detail,
+                "score": 0.91,
+                "confidence": 0.9,
+            },
+            {
+                "box_xywh": disjoint_tile,
+                "proposal": detail,
+                "score": 0.90,
+                "confidence": 0.9,
+            },
+        ]
+        self.assertEqual(pyramid._source_scores(detail, mixed_regions, []), [0.91])
+        decoy = _answer(
+            show=0.16, hide=0.03, exact=0.20, grade=1.2, subject=0.85, literal=0.31
+        )
+        direct_refined = [
+            {
+                "coarse": detail,
+                "proposal": detail,
+                "score": 0.85,
+                "confidence": 0.9,
+                "support": 2,
+            }
+        ]
+
+        def ask(state, questions, images):
+            jev.multipart(state, questions, images)
+            if set(questions) == {"hide0", "hide1"}:
+                return {"answers": {"hide0": {"noul": 0.05}, "hide1": {"noul": 0.06}}}
+            if "detail0" in questions:
+                visible = cv.imdecode(
+                    np.frombuffer(images["img-view-0"].data, np.uint8),
+                    cv.IMREAD_GRAYSCALE,
+                )
+                x, y, w, h = cv.boundingRect(cv.inRange(visible, 195, 255))
+                height, width = visible.shape
+                return {
+                    "answers": {
+                        "show0": {"noul": 0.90},
+                        "detail0": {"noul": 0.88},
+                        "box0": {
+                            "box": {
+                                "left": x / width,
+                                "top": y / height,
+                                "right": (x + w) / width,
+                                "bottom": (y + h) / height,
+                            }
+                        },
+                    }
+                }
+            if set(questions) == {"hide0"}:
+                return {"answers": {"hide0": decoy["hide"]}}
+            return {"answers": {name: decoy[name[:-1]] for name in questions}}
+
+        self.client.ask.side_effect = ask
+        with patch.object(pyramid, "refine_query", return_value=direct_refined):
+            _, checks, hits, _ = pyramid._run_refine_and_verify_wave(
+                self.client,
+                self.board,
+                "a rider on a bicycle",
+                mixed_regions,
+                find_all=False,
+                max_matches=12,
+                emit=self.events.append,
+            )
+        self.assertEqual(hits, [])
+        self.assertFalse(checks[-1]["accepted"])
+        self.assertEqual(checks[-1]["source_scores"], [0.91])
+        self.assertEqual(checks[-1]["identity_choice"], "similar_decoy")
+
+    def test_dual_bimodal_score_veto_blocks_relocation_and_subject_proof(self):
+        # P2 #7 regression: when BOTH centered views trigger MAD bimodal score veto
+        # ([0.30, 0.0, 0.0, 0.70] -> score=2.10, MAD conf=0.10 < 0.30), neither
+        # _relocation_proof nor _subject_proof may rescue the candidate.
+        bimodal_probs = {"0": 0.30, "1": 0.0, "2": 0.0, "3": 0.70}
+        self.assertAlmostEqual(jev.score_mad_confidence(bimodal_probs), 0.10, places=4)
+        bimodal_view = _answer(
+            show=0.90,
+            hide=0.04,
+            exact=0.90,
+            grade=2.10,
+            score_probs=bimodal_probs,
+            subject=0.92,
+            literal=0.90,
+            pattern=0.94,
+        )
+        check = self.wave(
+            bimodal_view,
+            bimodal_view,
+            sources=[0.92, 0.89],
+            shifted=[(0.92, 0.04, 0.90), (0.90, 0.05, 0.88)],
+        )
+        self.assertFalse(check["accepted"])
+        self.assertIn("bimodal score", check["first_check"]["rejection_reasons"])
+        self.assertIn("bimodal score", check["rejection_reasons"])
+        self.assertIsNone(
+            pyramid._relocation_proof(
+                check["first_check"],
+                check,
+                check["relocations"],
+                1.0,
+            )
+        )
+        self.assertIsNone(
+            pyramid._subject_proof(
+                check["first_check"],
+                check,
+                check["relocations"],
+            )
+        )
+
+        # Direct unit check on _subject_proof with nested boxes + dual bimodal veto.
+        nested_first = dict(
+            check["first_check"],
+            coarse=(20, 20, 100, 65),
+            proposal=(51, 31, 35, 28),
+            box_xywh=[0, 0, 200, 200],
+            source_scores=[0.92, 0.89],
+            causal_passed=True,
+        )
+        nested_wide = dict(nested_first)
+        nested_views = [
+            {
+                "proposal": (51, 31, 35, 28),
+                "show": 0.92,
+                "hide": 0.03,
+                "detail": 0.90,
+                "overlap": pyramid.iou((20, 20, 100, 65), (51, 31, 35, 28)),
+                "region": [0, 0, 200, 200],
+            },
+            {
+                "proposal": (24, 22, 90, 63),
+                "show": 0.90,
+                "hide": 0.04,
+                "detail": 0.88,
+                "overlap": pyramid.iou((20, 20, 100, 65), (24, 22, 90, 63)),
+                "region": [0, 0, 200, 200],
+            },
+        ]
+        self.assertIsNone(
+            pyramid._subject_proof(nested_first, nested_wide, nested_views)
+        )
+
+        # Positive control: if wide is peaked (not bimodal), recovery still works.
+        self.events.clear()
+        peaked_wide = _answer(
+            show=0.90,
+            hide=0.04,
+            exact=0.90,
+            grade=2.70,
+            score_probs={"0": 0.0, "1": 0.05, "2": 0.20, "3": 0.75},
+            subject=0.92,
+            literal=0.90,
+            pattern=0.94,
+        )
+        recovered = self.wave(
+            bimodal_view,
+            peaked_wide,
+            sources=[0.92, 0.89],
+            shifted=[(0.92, 0.04, 0.90), (0.90, 0.05, 0.88)],
+        )
+        self.assertTrue(recovered["accepted"])

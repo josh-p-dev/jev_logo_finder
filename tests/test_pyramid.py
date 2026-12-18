@@ -118,6 +118,7 @@ class PyramidTests(unittest.TestCase):
         for visible, hidden, prediction in (
             (0.1, 0.0, centered),
             (0.9, 0.9, centered),
+            (0.55, 0.45, centered),
             (0.9, 0.1, box(0, 0, 0.15, 0.15)),
         ):
             client = Mock()
@@ -130,3 +131,28 @@ class PyramidTests(unittest.TestCase):
             }
             checks = p.verify(client, board, None, [((40, 40, 20, 20), 1)])
             self.assertFalse(checks[0]["accepted"])
+            self.assertAlmostEqual(
+                checks[0]["causal_drop"], round(visible - hidden, 4)
+            )
+
+    def test_pure_verify_accepts_when_causal_drop_meets_minimum_threshold(self):
+        board = np.zeros((100, 100), np.uint8)
+        centered = box(0.2, 0.2, 0.8, 0.8)
+        for visible, hidden, expected in (
+            (0.70, 0.46, False),
+            (0.70, 0.45, True),
+            (0.75, 0.45, True),
+        ):
+            client = Mock()
+            client.ask.return_value = {
+                "answers": {
+                    "show0": {"noul": visible},
+                    "hide0": {"noul": hidden},
+                    "box0": {"box": centered},
+                }
+            }
+            checks = p.verify(client, board, None, [((40, 40, 20, 20), 1)])
+            self.assertEqual(checks[0]["accepted"], expected)
+            self.assertAlmostEqual(
+                checks[0]["causal_drop"], round(visible - hidden, 4)
+            )

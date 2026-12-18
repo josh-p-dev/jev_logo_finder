@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 import cv2 as cv
@@ -50,11 +51,10 @@ class RankTests(unittest.TestCase):
                 if key.startswith("img-context-"):
                     self.assertGreaterEqual(min(w, h), 280)
                     self.assertLessEqual(max(w, h), 1568)
-                else:
-                    self.assertEqual((w, h), (280, 280))
-                if where:
                     self.assertEqual(mime, "image/jpeg")
                 else:
+                    self.assertEqual((w, h), (280, 280))
+                    # Reference and candidate identity tiles stay lossless PNG even with `--where`.
                     self.assertEqual(mime, "image/png")
 
             answers = {}
@@ -62,19 +62,31 @@ class RankTests(unittest.TestCase):
                 self.assertEqual(len(assets), 25)
                 self.assertIn("need_visual", questions)
                 self.assertIn("need_position", questions)
+                self.assertIn(
+                    "center, middle, edge, side, half, corner, or quadrant",
+                    questions["need_position"]["instructions"],
+                )
                 answers["need_visual"] = {"noul": needs_visual}
                 answers["need_position"] = {"noul": needs_position}
                 pos_keys = [k for k in questions if k.startswith("pos_")]
                 self.assertGreaterEqual(len(pos_keys), 1)
-                self.assertLessEqual(len(pos_keys), 4)
+                self.assertLessEqual(len(pos_keys), len(scores))
                 for pk in pos_keys:
                     q = questions[pk]
                     self.assertEqual(q["type"], "noul")
-                    quad = pk.removeprefix("pos_").replace("_", " ")
+                    body = pk.removeprefix("pos_")
+                    quad_part, sep, region_part = body.partition("__")
+                    self.assertTrue(sep)
+                    quad = quad_part.replace("_", " ")
+                    region = region_part.replace("_", " ")
                     self.assertIn(quad, q["instructions"])
+                    self.assertIn(region, q["instructions"])
                     self.assertIn(where, q["instructions"])
                     if pos_elig is not None:
-                        val = pos_elig(quad)
+                        try:
+                            val = pos_elig(quad, region)
+                        except TypeError:
+                            val = pos_elig(quad)
                     else:
                         val = 0.99 if quad.endswith("right") else 0.01
                     answers[pk] = {"noul": val}
@@ -520,3 +532,435 @@ class RankTests(unittest.TestCase):
             d_inner_py = ranking._stroke_distances(sq_empty, [single_inner], fast_cv.fit)[0]
         self.assertGreater(d_inner_active, 15.0)
         self.assertLess(abs(d_inner_active - d_inner_py), 1e-4)
+
+    def test_where_identity_tiles_stay_bit_identical_png_and_route_3x3_regions(self):
+        # Place two copies of ref BOTH inside the top-left quadrant:
+        # one in the corner (`top left` 3x3 region) and one near the middle (`middle center` 3x3).
+        board = np.zeros((240, 240, 3), dtype=np.uint8)
+        for x in range(20, 240, 40):
+            for y in range(20, 240, 40):
+                cv.circle(board, (x, y), 10, (255, 255, 255), 3)
+        board[0:40, 0:40] = self.ref  # center (20, 20) -> top left / top left
+        board[80:120, 80:120] = self.ref  # center (100, 100) -> top left / middle center
+
+        captured = []
+
+        def capture_reply(state, questions, assets):
+            jev.multipart(state, questions, assets)
+            captured.append((state, questions, assets))
+            answers = {}
+            for qid in questions:
+                if qid.isdigit():
+                    answers[qid] = {"noul": 0.95 if int(qid) < 2 else 0.02}
+                elif qid == "need_visual":
+                    answers[qid] = {"noul": 0.08}
+                elif qid == "need_position":
+                    answers[qid] = {"noul": 0.94}
+                elif qid.startswith("pos_"):
+                    answers[qid] = {
+                        "noul": 0.96 if qid.endswith("__middle_center") else 0.04
+                    }
+                elif qid.startswith("w"):
+                    answers[qid] = {"noul": 0.10}
+            return {"answers": answers}
+
+        self.ask.side_effect = capture_reply
+        plain = finder.find(board, self.ref, "mock", mode="rank")
+        routed = finder.find(board, self.ref, "mock", mode="rank", where="near the middle")
+        self.assertEqual(len(captured), 2)
+        self.assertEqual(plain["decision"], "ambiguous_rank")
+        self.assertEqual(routed["status"], "found")
+        self.assertEqual(routed["center_xy"], [100, 100])
+        self.assertEqual(routed["where_routing"]["active_gates"], ["board_position"])
+
+        _, _, plain_assets = captured[0]
+        _, where_questions, where_assets = captured[1]
+        self.assertIn("pos_top_left__top_left", where_questions)
+        self.assertIn("pos_top_left__middle_center", where_questions)
+        self.assertIn(
+            "center, middle, edge, side, half, corner, or quadrant",
+            where_questions["need_position"]["instructions"],
+        )
+        # Identity tiles must have zero compression perturbation vs plain rank.
+        for key, plain_img in plain_assets.items():
+            self.assertEqual(where_assets[key].mime, "image/png")
+            self.assertEqual(where_assets[key].data, plain_img.data)
+        for key, img in where_assets.items():
+            if key.startswith("img-context-"):
+                self.assertEqual(img.mime, "image/jpeg")
+
+    def test_ask_preserves_plain_string_position_fallback_with_contexts(self):
+        tile_img = np.zeros((280, 280), dtype=np.uint8)
+        ctx_img = np.zeros((280, 280, 3), dtype=np.uint8)
+        seen_questions = {}
+
+        def reply(state, questions, assets):
+            jev.multipart(state, questions, assets)
+            seen_questions.update(questions)
+            for key, img in assets.items():
+                expected_mime = "image/jpeg" if key.startswith("img-context-") else "image/png"
+                self.assertEqual(img.mime, expected_mime)
+            return {"answers": {qid: {"noul": 0.5} for qid in questions}}
+
+        self.ask.side_effect = reply
+        ranking.ask(
+            finder.Jev("mock"),
+            tile_img,
+            [tile_img, tile_img],
+            positions=["top left", "top right"],
+            where="right half",
+            contexts=[ctx_img, ctx_img],
+        )
+        self.assertIn("pos_top_left", seen_questions)
+        self.assertIn("pos_top_right", seen_questions)
+        self.assertNotIn("pos_top_left__top_left", seen_questions)
+
+    def _make_comparative_tiles(self, count=3):
+        ref_tile = np.zeros((280, 280), dtype=np.uint8)
+        cv.rectangle(ref_tile, (80, 80), (200, 200), 255, -1)
+        tiles = []
+        for idx in range(count):
+            t = np.zeros((280, 280), dtype=np.uint8)
+            # Encode candidate index into unique white pixel count so tests can
+            # verify Pass B actually reversed image order in `state`.
+            cv.rectangle(t, (40, 40), (40 + 30 * (idx + 1), 120), 255, -1)
+            tiles.append(t)
+        return ref_tile, tiles
+
+    def test_comparative_verify_accepts_winner_across_parallel_flipped_passes(self):
+        ref_tile, tiles = self._make_comparative_tiles(3)
+        screen = [
+            {"rank": 1, "score": 0.85, "stroke_distance": 1.2, "box_xywh": [0, 0, 20, 20]},
+            {"rank": 2, "score": 0.80, "stroke_distance": 1.4, "box_xywh": [40, 0, 20, 20]},
+            {"rank": 3, "score": 0.72, "stroke_distance": 1.8, "box_xywh": [80, 0, 20, 20]},
+        ]
+        # Candidate 1 (medium rectangle) is the true exact match despite Wave-1 rank 2.
+        target_pixels = int(np.count_nonzero(tiles[1]))
+        # K=3 runs 3 parallel Latin-square cyclic shifts so every candidate visits every slot.
+        barrier = Barrier(3, timeout=5)
+        seen_slot_orders = []
+
+        def reply(state, questions, assets):
+            barrier.wait()
+            jev.multipart(state, questions, assets)
+            for img in assets.values():
+                mime, w, h = jev.validate_image_bytes(img.data)
+                self.assertEqual((mime, w, h), ("image/png", 280, 280))
+            self.assertEqual(list(questions["pick_fwd"]["criteria"]), ["A", "B", "C", "none"])
+            self.assertEqual(list(questions["pick_rev"]["criteria"]), ["none", "C", "B", "A"])
+            # Decode each candidate PNG to locate which slot holds candidate 1.
+            slot_areas = {}
+            target_letter = None
+            for letter, asset_key in state["candidates"].items():
+                decoded = cv.imdecode(np.frombuffer(assets[asset_key].data, np.uint8), 0)
+                area = int(np.count_nonzero(decoded))
+                slot_areas[letter] = area
+                if area == target_pixels:
+                    target_letter = letter
+            seen_slot_orders.append(tuple(slot_areas[k] for k in ("A", "B", "C")))
+            self.assertIsNotNone(target_letter)
+            fwd_probs = {k: (0.84 if k == target_letter else 0.05) for k in ("A", "B", "C")}
+            fwd_probs["none"] = 0.06
+            rev_probs = {k: (0.80 if k == target_letter else 0.07) for k in ("A", "B", "C")}
+            rev_probs["none"] = 0.06
+            return {
+                "answers": {
+                    "pick_fwd": {"choice": target_letter, "probabilities": fwd_probs},
+                    "pick_rev": {"choice": target_letter, "probabilities": rev_probs},
+                    "any_exact": {"noul": 0.90},
+                    "best_grade": {
+                        "score": 2.75,
+                        "probabilities": {"0": 0.0, "1": 0.05, "2": 0.15, "3": 0.80},
+                    },
+                }
+            }
+
+        self.ask.side_effect = reply
+        comp = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [0, 1, 2], screen=screen
+        )
+        self.assertEqual(self.ask.call_count, 3)
+        self.assertEqual(comp["passes"], 3)
+        self.assertEqual(len(seen_slot_orders), 3)
+        # Every slot (A, B, C) must see all 3 distinct candidate tiles exactly once.
+        for slot_pos in range(3):
+            self.assertEqual(len({order[slot_pos] for order in seen_slot_orders}), 3)
+        self.assertTrue(comp["accepted"])
+        self.assertEqual(comp["selected_index"], 1)
+        self.assertGreater(comp["p_best"], 0.80)
+        self.assertGreaterEqual(comp["min_mad_confidence"], 0.25)
+        self.assertEqual(comp["reasons"], [])
+
+    def test_comparative_verify_abstains_on_slot_order_bias_and_absent_crowded_board(self):
+        ref_tile, tiles = self._make_comparative_tiles(3)
+        screen = [
+            {"rank": 1, "score": 0.82, "stroke_distance": 1.5, "box_xywh": [0, 0, 20, 20]},
+            {"rank": 2, "score": 0.79, "stroke_distance": 1.6, "box_xywh": [40, 0, 20, 20]},
+            {"rank": 3, "score": 0.75, "stroke_distance": 1.7, "box_xywh": [80, 0, 20, 20]},
+        ]
+        # 1. Pure slot-A order bias on an absent board cancels out across forward & reversed passes.
+        self.ask.side_effect = lambda state, questions, assets: {
+            "answers": {
+                "pick_fwd": {
+                    "choice": "A",
+                    "probabilities": {"A": 0.74, "B": 0.10, "C": 0.08, "none": 0.08},
+                },
+                "pick_rev": {
+                    "choice": "A",
+                    "probabilities": {"A": 0.74, "B": 0.10, "C": 0.08, "none": 0.08},
+                },
+                "any_exact": {"noul": 0.70},
+                "best_grade": {
+                    "score": 2.2,
+                    "probabilities": {"0": 0.0, "1": 0.2, "2": 0.4, "3": 0.4},
+                },
+            }
+        }
+        bias_res = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [0, 1, 2], screen=screen
+        )
+        self.assertFalse(bias_res["accepted"])
+        self.assertIsNone(bias_res["selected_index"])
+        self.assertIn("margin_vs_second", bias_res["reasons"])
+
+        # 2. Absent crowded board with flat probabilities / near-tie with `none`.
+        self.ask.reset_mock()
+        self.ask.side_effect = lambda state, questions, assets: {
+            "answers": {
+                "pick_fwd": {
+                    "choice": "none",
+                    "probabilities": {"A": 0.28, "B": 0.22, "C": 0.18, "none": 0.32},
+                },
+                "pick_rev": {
+                    "choice": "none",
+                    "probabilities": {"A": 0.24, "B": 0.22, "C": 0.20, "none": 0.34},
+                },
+                "any_exact": {"noul": 0.22},
+                "best_grade": {
+                    "score": 1.05,
+                    "probabilities": {"0": 0.15, "1": 0.65, "2": 0.20, "3": 0.0},
+                },
+            }
+        }
+        absent_res = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [0, 1, 2], screen=screen
+        )
+        self.assertFalse(absent_res["accepted"])
+        self.assertIsNone(absent_res["selected_index"])
+        self.assertIn("margin_vs_none", absent_res["reasons"])
+        self.assertIn("any_exact", absent_res["reasons"])
+        self.assertIn("grade_mean", absent_res["reasons"])
+
+    def test_comparative_verify_vetoes_bimodal_best_grade_and_caps_4_finalists(self):
+        ref_tile, tiles = self._make_comparative_tiles(6)
+        screen = [
+            {
+                "rank": i + 1,
+                "score": round(0.90 - 0.03 * i, 2),
+                "stroke_distance": 1.0,
+                "box_xywh": [i * 20, 0, 20, 20],
+            }
+            for i in range(6)
+        ]
+        target_area = int(np.count_nonzero(tiles[0]))
+
+        def bimodal_reply(state, questions, assets):
+            self.assertEqual(len(state["candidates"]), 4)
+            self.assertEqual(
+                list(questions["pick_fwd"]["criteria"]), ["A", "B", "C", "D", "none"]
+            )
+            winner_letter = next(
+                letter
+                for letter, asset_key in state["candidates"].items()
+                if int(
+                    np.count_nonzero(
+                        cv.imdecode(np.frombuffer(assets[asset_key].data, np.uint8), 0)
+                    )
+                )
+                == target_area
+            )
+            probs = {k: (0.86 if k == winner_letter else 0.03) for k in ("A", "B", "C", "D")}
+            probs["none"] = 0.05
+            return {
+                "answers": {
+                    "pick_fwd": {"choice": winner_letter, "probabilities": probs},
+                    "pick_rev": {"choice": winner_letter, "probabilities": probs},
+                    "any_exact": {"noul": 0.85},
+                    "best_grade": {
+                        "score": 1.5,
+                        "probabilities": {"0": 0.5, "1": 0.0, "2": 0.0, "3": 0.5},
+                    },
+                }
+            }
+
+        self.ask.side_effect = bimodal_reply
+        comp = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [5, 4, 3, 2, 1, 0], screen=screen
+        )
+        self.assertEqual(comp["finalist_indices"], [0, 1, 2, 3])
+        self.assertFalse(comp["accepted"])
+        self.assertIsNone(comp["selected_index"])
+        self.assertAlmostEqual(comp["min_mad_confidence"], 0.0)
+        self.assertIn("bimodal_grade", comp["reasons"])
+
+    def test_comparative_verify_odds_ratio_vetoes_absent_8k_lookalike_and_accepts_present(self):
+        ref_tile, tiles = self._make_comparative_tiles(3)
+        screen = [
+            {"rank": 1, "score": 0.78, "stroke_distance": 1.4, "box_xywh": [0, 0, 20, 20]},
+            {"rank": 2, "score": 0.71, "stroke_distance": 1.8, "box_xywh": [40, 0, 20, 20]},
+            {"rank": 3, "score": 0.65, "stroke_distance": 2.1, "box_xywh": [80, 0, 20, 20]},
+        ]
+        target_area = int(np.count_nonzero(tiles[0]))
+        second_area = int(np.count_nonzero(tiles[1]))
+
+        def _make_reply(p_best, p_none, p_any_exact, p_second=0.10):
+            def _reply(state, questions, assets):
+                areas = {
+                    letter: int(
+                        np.count_nonzero(
+                            cv.imdecode(np.frombuffer(assets[asset_key].data, np.uint8), 0)
+                        )
+                    )
+                    for letter, asset_key in state["candidates"].items()
+                }
+                winner_letter = next(k for k, a in areas.items() if a == target_area)
+                second_letter = next(k for k, a in areas.items() if a == second_area)
+                third_letter = next(
+                    k for k in areas if k not in (winner_letter, second_letter)
+                )
+                rem = max(0.0, 1.0 - p_best - p_none - p_second)
+                probs = {
+                    winner_letter: p_best,
+                    second_letter: p_second,
+                    third_letter: rem,
+                    "none": p_none,
+                }
+                return {
+                    "answers": {
+                        "pick_fwd": {"choice": winner_letter, "probabilities": probs},
+                        "pick_rev": {"choice": winner_letter, "probabilities": probs},
+                        "any_exact": {"noul": p_any_exact},
+                        "best_grade": {
+                            "score": 2.3,
+                            "probabilities": {"0": 0.0, "1": 0.1, "2": 0.5, "3": 0.4},
+                        },
+                    }
+                }
+
+            return _reply
+
+        # 1. Exact erased absent-8K stress case: 0.4575 vs 0.3650 (1.25x odds, +0.0925 margin) -> veto.
+        self.ask.side_effect = _make_reply(
+            p_best=0.4575, p_none=0.3650, p_any_exact=0.655, p_second=0.10
+        )
+        absent = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [0, 1, 2], screen=screen
+        )
+        self.assertFalse(absent["accepted"])
+        self.assertIsNone(absent["selected_index"])
+        self.assertAlmostEqual(absent["margin_vs_none"], 0.0925, places=4)
+        self.assertAlmostEqual(absent["none_ratio"], round(0.4575 / 0.3650, 4), places=4)
+        self.assertIn("margin_vs_none", absent["reasons"])
+        self.assertIn("none_ratio", absent["reasons"])
+
+        # 2. Clear present target: 0.48 vs 0.19 (2.53x odds, +0.29 margin) -> accept.
+        self.ask.reset_mock()
+        self.ask.side_effect = _make_reply(
+            p_best=0.48, p_none=0.19, p_any_exact=0.76, p_second=0.20
+        )
+        present = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [0, 1, 2], screen=screen
+        )
+        self.assertTrue(present["accepted"])
+        self.assertEqual(present["selected_index"], 0)
+        self.assertAlmostEqual(present["margin_vs_none"], 0.29, places=4)
+        self.assertAlmostEqual(present["none_ratio"], round(0.48 / 0.19, 4), places=4)
+        self.assertEqual(present["reasons"], [])
+
+        # 3. Tight runner-up (< 0.10) or weak any_exact (< 0.55) also vetoes cleanly.
+        self.ask.reset_mock()
+        self.ask.side_effect = _make_reply(
+            p_best=0.48, p_none=0.10, p_any_exact=0.50, p_second=0.40
+        )
+        tight = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [0, 1, 2], screen=screen
+        )
+        self.assertFalse(tight["accepted"])
+        self.assertIn("margin_vs_second", tight["reasons"])
+        self.assertIn("any_exact", tight["reasons"])
+
+    def test_comparative_verify_cancels_slot_b_bias_across_three_finalists(self):
+        ref_tile, tiles = self._make_comparative_tiles(3)
+        screen = [
+            {"rank": 1, "score": 0.84, "stroke_distance": 1.2, "box_xywh": [0, 0, 20, 20]},
+            {"rank": 2, "score": 0.80, "stroke_distance": 1.3, "box_xywh": [40, 0, 20, 20]},
+            {"rank": 3, "score": 0.76, "stroke_distance": 1.4, "box_xywh": [80, 0, 20, 20]},
+        ]
+        # Fixed slot-B bias (0.85 on B with passing any_exact & MAD) MUST NOT lock candidate 1.
+        self.ask.side_effect = lambda state, questions, assets: {
+            "answers": {
+                "pick_fwd": {
+                    "choice": "B",
+                    "probabilities": {"A": 0.05, "B": 0.85, "C": 0.05, "none": 0.05},
+                },
+                "pick_rev": {
+                    "choice": "B",
+                    "probabilities": {"A": 0.05, "B": 0.85, "C": 0.05, "none": 0.05},
+                },
+                "any_exact": {"noul": 0.88},
+                "best_grade": {
+                    "score": 2.7,
+                    "probabilities": {"0": 0.0, "1": 0.05, "2": 0.20, "3": 0.75},
+                },
+            }
+        }
+        res = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [0, 1, 2], screen=screen
+        )
+        self.assertEqual(self.ask.call_count, 3)
+        self.assertEqual(res["passes"], 3)
+        self.assertFalse(res["accepted"])
+        self.assertIsNone(res["selected_index"])
+        self.assertAlmostEqual(res["margin_vs_second"], 0.0, places=4)
+        self.assertIn("margin_vs_second", res["reasons"])
+
+    def test_comparative_verify_vetoes_missing_choice_probabilities_dict(self):
+        ref_tile, tiles = self._make_comparative_tiles(2)
+        screen = [
+            {"rank": 1, "score": 0.86, "stroke_distance": 1.1, "box_xywh": [0, 0, 20, 20]},
+            {"rank": 2, "score": 0.81, "stroke_distance": 1.2, "box_xywh": [40, 0, 20, 20]},
+        ]
+        target_area = int(np.count_nonzero(tiles[0]))
+
+        def _missing_probs_reply(state, questions, assets):
+            winner_letter = next(
+                letter
+                for letter, asset_key in state["candidates"].items()
+                if int(
+                    np.count_nonzero(
+                        cv.imdecode(np.frombuffer(assets[asset_key].data, np.uint8), 0)
+                    )
+                )
+                == target_area
+            )
+            # Equivalent to [0.55, 0.01, 0.44] (confidence=0.325 for K=3 options)
+            # with `probabilities` omitted — must NOT invent P(none)=0.225 and accept!
+            return {
+                "answers": {
+                    "pick_fwd": {"choice": winner_letter, "confidence": 0.325},
+                    "pick_rev": {"choice": winner_letter, "confidence": 0.325},
+                    "any_exact": {"noul": 0.80},
+                    "best_grade": {
+                        "score": 2.4,
+                        "probabilities": {"0": 0.0, "1": 0.1, "2": 0.4, "3": 0.5},
+                    },
+                }
+            }
+
+        self.ask.side_effect = _missing_probs_reply
+        res = ranking.comparative_verify(
+            finder.Jev("mock"), ref_tile, tiles, [0, 1], screen=screen
+        )
+        self.assertFalse(res["accepted"])
+        self.assertIsNone(res["selected_index"])
+        self.assertIn("missing_probabilities", res["reasons"])

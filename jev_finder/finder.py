@@ -34,6 +34,8 @@ from jev_finder.pyramid import parse_find_queries
 
 SLOTS = ("upper_left", "upper_right", "lower_left", "lower_right")
 COMPRESS_MODES = ("none", "auto", "zstd", "gzip")
+AUTO_PYRAMID_FALLBACK_MAX_SIDE = 4096
+AUTO_PYRAMID_FALLBACK_MAX_NCC = 0.72
 CATEGORY_PALETTE_BGR = (
     (255, 240, 0),    # #00F0FF cyan
     (138, 30, 255),   # #FF1E8A hot pink
@@ -373,10 +375,11 @@ def hybrid(
     if rank or adaptive:
         result["mode"] = "rank"
         if items:
+            patches = patches_for(layers, items)
             ranked = ranking.search(
                 client,
                 ref,
-                patches_for(layers, items),
+                patches,
                 items,
                 board.shape,
                 where,
@@ -390,13 +393,70 @@ def hybrid(
                 rows = result["screen"]
                 # Auto keeps its negative-screen veto even when one crop is
                 # a relative leader. Standalone Rank permits a weak winner.
-                if max(row["score"] for row in rows) < 0.25:
-                    result.update(status="uncertain", decision="no_screen_support", box_xywh=None)
+                if max(row["score"] for row in rows) < ranking.AUTO_MIN_SCORE:
+                    result.update(
+                        status="uncertain",
+                        decision="no_screen_support",
+                        box_xywh=None,
+                    )
                     result.pop("selected_rank", None)
                 elif result["status"] == "found":
-                    result["presence"] = next(
-                        row["score"] for row in rows if row["rank"] == result["selected_rank"]
+                    winner_idx = next(
+                        i
+                        for i, row in enumerate(rows)
+                        if row["rank"] == result["selected_rank"]
                     )
+                    winner = rows[winner_idx]
+                    if winner["score"] < ranking.AUTO_MIN_SCORE:
+                        result.update(
+                            status="uncertain",
+                            decision="no_winner_support",
+                            box_xywh=None,
+                        )
+                        result.pop("selected_rank", None)
+                    else:
+                        valid_indices = [
+                            i
+                            for i, row in enumerate(rows)
+                            if row["stroke_distance"] <= ranking.MAX_DISTANCE
+                        ]
+                        other_valid_scores = [
+                            rows[i]["score"]
+                            for i in valid_indices
+                            if i != winner_idx
+                        ]
+                        if (
+                            len(valid_indices) >= 2
+                            and round(winner["score"] - max(other_valid_scores), 9)
+                            < ranking.COMPARATIVE_TRIGGER_MARGIN
+                        ):
+                            comp = ranking.comparative_verify(
+                                client,
+                                tile(ref),
+                                [tile(p) for p in patches],
+                                valid_indices,
+                                screen=rows,
+                            )
+                            result["waves"] += 1
+                            result["comparative"] = comp
+                            if comp["accepted"]:
+                                chosen = rows[comp["selected_index"]]
+                                result.update(
+                                    status="found",
+                                    decision="verified_comparative",
+                                    selected_rank=chosen["rank"],
+                                    box_xywh=chosen["box_xywh"],
+                                    presence=chosen["score"],
+                                )
+                            else:
+                                result.update(
+                                    status="uncertain",
+                                    decision="comparative_veto",
+                                    box_xywh=None,
+                                )
+                                result.pop("selected_rank", None)
+                        else:
+                            result["presence"] = winner["score"]
         return result
     if not items:
         return result
@@ -559,6 +619,28 @@ def validate_options(
     return screen
 
 
+def _should_fallback_to_pyramid(board, result):
+    """Escalate Auto to pyramid only on empty proposals or bounded <=4K retrieval failure."""
+    if result["status"] == "no_candidates":
+        return True
+    if result["status"] != "uncertain":
+        return False
+    if result.get("decision") in ("comparative_veto", "ambiguous_rank"):
+        return False
+    if max(board.shape[:2]) > AUTO_PYRAMID_FALLBACK_MAX_SIDE:
+        return False
+    screen_rows = result.get("screen")
+    if not screen_rows:
+        return False
+    if any(row["stroke_distance"] <= ranking.MAX_DISTANCE for row in screen_rows):
+        return False
+    max_corr = max(
+        (float(c.get("correlation", 0.0)) for c in result.get("candidates", [])),
+        default=0.0,
+    )
+    return max_corr < AUTO_PYRAMID_FALLBACK_MAX_NCC
+
+
 def find(
     board,
     reference=None,
@@ -622,9 +704,11 @@ def find(
                 any_angle=any_angle,
                 proposal_cache=proposal_cache,
             )
-            # A stroke veto or a tie is an abstention. Only missing local
-            # proposals warrant switching to an independent tile search.
-            if effective_mode == "auto" and result["status"] == "no_candidates":
+            # Escalate Auto to independent tile search when local proposals are
+            # empty (`no_candidates`), or when retrieval completely failed on a
+            # <=4K board (`uncertain`, 0/12 stroke passes, max local NCC < 0.72);
+            # never escalate `uncertain` results on lookalike vetoes or >4K boards.
+            if effective_mode == "auto" and _should_fallback_to_pyramid(board, result):
                 first = result
                 result = pyramid.search(client, board, reference)
                 result["fallback_from"] = first
