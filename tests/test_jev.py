@@ -166,10 +166,10 @@ class JevTests(unittest.TestCase):
 
         class _FakeResponse:
             status_code = 200
-            headers = {}
 
             def __init__(self, tokens):
                 self._tokens = tokens
+                self.headers = {}
 
             def json(self):
                 return {
@@ -189,8 +189,11 @@ class JevTests(unittest.TestCase):
         img = jev.encode(np.zeros((280, 280), dtype=np.uint8))
         questions = {"q": {"type": "noul", "instructions": "Is the image blank?"}}
 
-        with patch.object(jev, "datetime", _FakeDatetime), jev.Jev("mock") as client:
-            with patch.object(client, "_session", return_value=_FakeSession()):
+        with (
+            patch.object(jev, "datetime", _FakeDatetime),
+            jev.Jev("mock") as client,
+            patch.object(client, "_session", return_value=_FakeSession()),
+        ):
                 # 600 tokens on jev-1.14.0 ($0.042/1M -> $0.0000252)
                 client.ask({"img": "img-0"}, questions, {"img-0": img}, model="jev-1.14.0")
                 # 600 tokens on jev-1.16.0 pre-2027 ($0.021/1M -> $0.0000126)
