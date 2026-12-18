@@ -416,6 +416,7 @@ def render_text_console(
     metrics_line: str,
     candidates_lines: list[str],
     audio_line: str,
+    model_label: str = "",
     web_url: str = "",
     paused: bool = False,
     cols: int = 100,
@@ -447,11 +448,18 @@ def render_text_console(
     )
     play_state = "PAUSED ([SPACE] resume)" if paused else "PLAYING ([SPACE] pause · [<-/->] step)"
 
+    model_txt = model_label.strip().upper() if model_label else ""
+    banner_line = (
+        f"*typesafe logo finder  //  {model_txt}  ·  {status_badge}"
+        if model_txt
+        else f"*typesafe logo finder  //  {status_badge}"
+    )
+
     lines: list[str] = [
         SYNC_START,
         CLEAR_SCREEN,
         top,
-        _row(f"*typesafe logo finder  //  JEV-1.16.0  ·  {status_badge}", _FG_WHITE, bold=True),
+        _row(banner_line, _FG_WHITE, bold=True),
         _row(canvas_line, _FG_CYAN, bold=True),
         mid,
         _row(f"ACTIVE VIEW  ::  {scene_title}    [{play_state}]", _FG_LIME, bold=True),

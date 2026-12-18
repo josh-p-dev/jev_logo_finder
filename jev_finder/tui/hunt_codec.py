@@ -7,6 +7,7 @@ import json
 import mimetypes
 import re
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,33 @@ import cv2
 import numpy as np
 
 from jev_finder import jev
+from jev_finder.evidence import (
+    EPISTEMIC_STATUSES,
+    classify_epistemic_status,
+    normalize_epistemic_status,
+)
 from jev_finder.imaging import decode_image_bytes
+
+__all__ = [
+    "EPISTEMIC_STATUSES",
+    "classify_epistemic_status",
+    "decode_data_url",
+    "decode_data_url_bytes",
+    "decode_image_bgr",
+    "enrich_metrics",
+    "epistemic_status",
+    "extract_result_evidence",
+    "logo_rank_check_events",
+    "logo_screen",
+    "lookup_hidden_from_checks",
+    "match_audit",
+    "normalize_categories_and_matches",
+    "normalize_epistemic_status",
+    "normalize_matches",
+    "sanitize_hunt_event",
+    "scrub_error_message",
+    "scrub_secret",
+]
 
 _WIN_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s'\"<>|]+")
 _POSIX_PATH_RE = re.compile(
@@ -166,74 +193,119 @@ def sanitize_hunt_event(event: Mapping[str, Any], secret: str = "") -> dict[str,
 
 
 def epistemic_status(result: Mapping[str, Any], *, offline: bool = False) -> str:
-    """Map any solver result into one of 6 honest canonical epistemic states."""
-    status = str(result.get("status") or "").strip().lower()
-    decision = str(result.get("decision") or "").strip().lower()
-    has_hit = bool(result.get("box_xywh") or result.get("matches"))
-    if offline or status == "proposal":
-        return "proposal" if has_hit else "abstained"
-    if status in ("error", "cancelled") or decision == "cancelled":
-        return "failed"
-    if bool(result.get("truncated")):
-        return "incomplete"
-    if decision in ("ambiguous_rank", "ambiguous_match"):
-        return "ambiguous"
-    if status == "found" and has_hit:
-        return "verified_match"
-    return "abstained"
+    """Map any solver result into one of 6 canonical epistemic states via `jev_finder.evidence`."""
+    return classify_epistemic_status(result, offline=True if offline else None)
 
 
 def enrich_metrics(
     metrics: dict[str, Any] | None,
     *,
     model: str | None = None,
+    as_of: datetime | None = None,
 ) -> dict[str, Any]:
     """Return canonical metrics dict with requests, input_tokens, and model-aware cost_usd.
 
-    Preserves explicit archived `cost_usd` values; otherwise delegates to
-    `jev.estimate_cost_usd(input_tokens, model=model)` so archived `jev-1.14.0`
-    receipts keep their historical `$0.042/1M` rate (e.g. `$0.119531` on
-    `toys_batch.json`) while live `jev-1.16.0` runs use the live promo pricing.
+    Preserves explicit archived `cost_usd` values and keeps unknown usage (`input_tokens`
+    absent/None) as `cost_usd=None` instead of fabricating `$0.000000`.
     """
     m = dict(metrics) if isinstance(metrics, dict) else {}
     reqs = int(m.get("requests") or 0)
-    toks = int(m.get("input_tokens") or 0)
+    raw_toks = m.get("input_tokens")
+    toks: int | None = int(raw_toks) if raw_toks is not None else None
+    cost: float | None
     if m.get("cost_usd") is not None:
         cost = float(m["cost_usd"])
+    elif toks is not None:
+        estimated = jev.estimate_cost_usd(toks, model=model or jev.MODEL, as_of=as_of)
+        cost = round(float(estimated), 6) if estimated is not None else None
     else:
-        estimated = jev.estimate_cost_usd(toks, model=model or jev.MODEL)
-        cost = round(float(estimated or 0.0), 6)
+        cost = None
     m["requests"] = reqs
     m["input_tokens"] = toks
     m["cost_usd"] = cost
     return m
 
 
+def _box_eq(raw: Any, target: list[int]) -> bool:
+    return (
+        isinstance(raw, (list, tuple))
+        and len(raw) == 4
+        and [int(v) for v in raw] == target
+    )
+
+
+def _check_rank_key(ck: Mapping[str, Any]) -> tuple[float, float]:
+    """Match pyramid.search winner ordering: highest causal drop (score - hidden), then score."""
+    raw_sc = ck.get("score")
+    raw_hi = ck.get("hidden")
+    raw_dr = ck.get("causal_drop")
+    sc = float(raw_sc) if isinstance(raw_sc, (int, float)) and not isinstance(raw_sc, bool) else float("-inf")
+    if isinstance(raw_dr, (int, float)) and not isinstance(raw_dr, bool):
+        drop = float(raw_dr)
+    elif (
+        isinstance(raw_sc, (int, float))
+        and not isinstance(raw_sc, bool)
+        and isinstance(raw_hi, (int, float))
+        and not isinstance(raw_hi, bool)
+    ):
+        drop = float(raw_sc) - float(raw_hi)
+    else:
+        drop = float("-inf")
+    return (drop, sc)
+
+
+def _find_matching_check(
+    box: list[int],
+    checks: list[Any],
+    *,
+    require_hidden: bool = False,
+) -> dict[str, Any] | None:
+    """Find the best non-rejected check matching `box`, prioritizing max-drop accepted estimates."""
+    valid = [
+        ck
+        for ck in checks
+        if isinstance(ck, dict)
+        and ck.get("accepted") is not False
+        and (not require_hidden or ck.get("hidden") is not None)
+    ]
+    tiers = (
+        [ck for ck in valid if ck.get("accepted") is True and _box_eq(ck.get("estimate"), box)],
+        [
+            ck
+            for ck in valid
+            if ck.get("accepted") is True and ck.get("estimate") is None and _box_eq(ck.get("box_xywh"), box)
+        ],
+        [
+            ck
+            for ck in valid
+            if ck.get("accepted") is True and _box_eq(ck.get("estimate") or ck.get("box_xywh"), box)
+        ],
+        [
+            ck
+            for ck in valid
+            if ck.get("accepted") is None and _box_eq(ck.get("estimate") or ck.get("box_xywh"), box)
+        ],
+    )
+    for group in tiers:
+        if group:
+            return max(group, key=_check_rank_key)
+    return None
+
+
 def lookup_hidden_from_checks(
     box: list[int],
     checks: list[Any],
     *,
-    score: float,
+    score: float | None,
     causal_drop: float | None,
-) -> float:
-    """Recover real causal `hidden` score from checks when omitted on a match entry."""
-    for ck in checks:
-        if not isinstance(ck, dict):
-            continue
-        cbox = ck.get("estimate") or ck.get("box_xywh")
-        if (
-            isinstance(cbox, (list, tuple))
-            and len(cbox) == 4
-            and [int(v) for v in cbox] == box
-            and ck.get("hidden") is not None
-        ):
-            return float(ck["hidden"])
-    accepted = [ck for ck in checks if isinstance(ck, dict) and ck.get("accepted") and ck.get("hidden") is not None]
-    if accepted:
-        return float(accepted[0]["hidden"])
-    if causal_drop is not None:
-        return max(0.0, round(score - float(causal_drop), 4))
-    return 0.0
+) -> float | None:
+    """Recover real causal `hidden` score from non-rejected box-matching checks, else None."""
+    matched = _find_matching_check(box, checks, require_hidden=True)
+    if matched is not None and matched.get("hidden") is not None:
+        return float(matched["hidden"])
+    if causal_drop is not None and score is not None:
+        return max(0.0, round(float(score) - float(causal_drop), 4))
+    return None
 
 
 def match_audit(match: Mapping[str, Any], check: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -250,7 +322,12 @@ def match_audit(match: Mapping[str, Any], check: Mapping[str, Any] | None = None
 
 def logo_screen(result: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Show the verified crop first, then Jev rank, without changing proposal order on disk."""
-    box = list(result.get("box_xywh") or [])
+    raw_box = result.get("box_xywh")
+    box = (
+        [int(v) for v in raw_box]
+        if isinstance(raw_box, (list, tuple)) and len(raw_box) == 4
+        else []
+    )
     rank = result.get("selected_rank")
     rows = [
         row
@@ -261,7 +338,7 @@ def logo_screen(result: Mapping[str, Any]) -> list[dict[str, Any]]:
     ]
 
     def order(row: dict[str, Any]) -> tuple[bool, Any]:
-        selected = list(row["box_xywh"]) == box and (rank is None or row.get("rank") == rank)
+        selected = [int(v) for v in row["box_xywh"]] == box and (rank is None or row.get("rank") == rank)
         return (not selected, row.get("rank", 0))
 
     return sorted(rows, key=order)
@@ -289,8 +366,11 @@ def logo_rank_check_events(
             "category_index": 0,
             "region_xywh": sc_box,
             "box_xywh": sc_box,
-            "score": float(sc.get("score", 0.0)),
+            "score": float(sc["score"]) if sc.get("score") is not None else None,
+            "hidden": None,
+            "causal_drop": None,
             "accepted": accepted,
+            "match_kind": "rank",
             "verification_method": "logo_rank",
         }
         for key in (
@@ -365,6 +445,26 @@ def normalize_matches(
 ) -> list[dict[str, Any]]:
     """Normalize single-target, multi-target (`--all`), or multi-category result dicts."""
     checks = result.get("checks") or []
+    check_list = checks if isinstance(checks, list) else []
+    res_mode = str(result.get("mode") or "").strip().lower()
+    req_mode = str(result.get("requested_mode") or "").strip().lower()
+    res_status = str(result.get("status") or "").strip().lower()
+    res_decision = str(result.get("decision") or "").strip().lower()
+    res_verif = str(result.get("verification_method") or "").strip().lower()
+    rank_decisions = (
+        "verified_rank",
+        "verified_comparative",
+        "clear_pair",
+        "ambiguous_rank",
+        "comparative_veto",
+    )
+    res_is_rank = (
+        res_mode == "rank"
+        or res_verif == "logo_rank"
+        or res_decision in rank_decisions
+        or (not check_list and req_mode == "rank")
+    )
+    res_is_proposal = res_mode == "offline" or res_status == "proposal"
     raw_matches = result.get("matches")
     if isinstance(raw_matches, list) and raw_matches:
         out: list[dict[str, Any]] = []
@@ -375,18 +475,36 @@ def normalize_matches(
             if isinstance(box, (list, tuple)) and len(box) == 4:
                 bx, by, bw, bh = (int(v) for v in box)
                 box_i = [bx, by, bw, bh]
-                sc = float(m.get("score", 0.0))
+                raw_sc = m.get("score")
+                sc = float(raw_sc) if raw_sc is not None else None
                 raw_drop = m.get("causal_drop")
-                if m.get("hidden") is not None:
-                    hi = float(m["hidden"])
+                raw_hidden = m.get("hidden")
+                raw_kind = str(m.get("match_kind") or result.get("match_kind") or "").strip().lower()
+                raw_m_verif = str(m.get("verification_method") or res_verif or "").strip().lower()
+                is_rank_entry = raw_kind in ("rank", "logo_rank") or raw_m_verif == "logo_rank" or res_is_rank
+                is_proposal_entry = raw_kind in ("proposal", "offline_proposal") or res_is_proposal
+                if is_rank_entry:
+                    hi: float | None = None
+                    drop: float | None = None
+                elif is_proposal_entry:
+                    hi = None
+                    drop = None
                 else:
-                    hi = lookup_hidden_from_checks(
-                        box_i,
-                        checks if isinstance(checks, list) else [],
-                        score=sc,
-                        causal_drop=float(raw_drop) if raw_drop is not None else None,
-                    )
-                drop = float(raw_drop) if raw_drop is not None else round(sc - hi, 4)
+                    if raw_hidden is not None:
+                        hi = float(raw_hidden)
+                    else:
+                        hi = lookup_hidden_from_checks(
+                            box_i,
+                            check_list,
+                            score=sc,
+                            causal_drop=float(raw_drop) if raw_drop is not None else None,
+                        )
+                    if raw_drop is not None:
+                        drop = float(raw_drop)
+                    elif sc is not None and hi is not None:
+                        drop = round(sc - hi, 4)
+                    else:
+                        drop = None
                 entry: dict[str, Any] = {
                     "box_xywh": box_i,
                     "center_xy": [bx + bw // 2, by + bh // 2],
@@ -399,8 +517,14 @@ def normalize_matches(
                 }
                 if m.get("support") is not None:
                     entry["support"] = int(m["support"])
-                if m.get("match_kind"):
+                if is_rank_entry:
+                    entry["match_kind"] = raw_kind if raw_kind in ("rank", "logo_rank") else "rank"
+                elif m.get("match_kind"):
                     entry["match_kind"] = str(m["match_kind"])
+                elif is_proposal_entry:
+                    entry["match_kind"] = raw_kind if raw_kind in ("proposal", "offline_proposal") else "proposal"
+                elif hi is not None and drop is not None:
+                    entry["match_kind"] = "causal"
                 entry.update(match_audit(m))
                 if isinstance(m.get("tight_box"), (list, tuple)) and len(m["tight_box"]) == 4:
                     entry["tight_box"] = [int(v) for v in m["tight_box"]]
@@ -412,45 +536,69 @@ def normalize_matches(
     if isinstance(box, (list, tuple)) and len(box) == 4:
         bx, by, bw, bh = (int(v) for v in box)
         box_i = [bx, by, bw, bh]
-        check_list = checks if isinstance(checks, list) else []
         screen_list = logo_screen(result)
-        pool = check_list or screen_list
-        accepted = [c for c in check_list if isinstance(c, dict) and c.get("accepted")]
-        top = next(
-            (c for c in accepted if list(c.get("estimate") or c.get("box_xywh") or []) == box_i),
-            accepted[0] if accepted else pool[0] if pool else {},
+        box_matched_check = _find_matching_check(box_i, check_list)
+        screen_top = next(
+            (
+                s
+                for s in screen_list
+                if isinstance(s.get("box_xywh"), (list, tuple))
+                and len(s["box_xywh"]) == 4
+                and [int(v) for v in s["box_xywh"]] == box_i
+            ),
+            None,
         )
-        sc = float(result.get("presence", top.get("score", 0.90) if isinstance(top, dict) else 0.90))
+        top: dict[str, Any] | None = box_matched_check if box_matched_check is not None else screen_top
+        raw_sc = result.get("presence")
+        if raw_sc is None:
+            raw_sc = result.get("score")
+        if raw_sc is None and isinstance(top, dict):
+            raw_sc = top.get("score")
+        sc = float(raw_sc) if raw_sc is not None else None
+        is_proposal_res = res_is_proposal
+        is_rank_res = (not check_list and bool(screen_list)) or res_is_rank
         single: dict[str, Any] = {
             "box_xywh": box_i,
             "center_xy": [bx + bw // 2, by + bh // 2],
             "score": sc,
+            "hidden": None,
+            "causal_drop": None,
             "category": str(default_category or ""),
             "category_index": int(default_category_index),
             "category_rank": 1,
         }
-        if not check_list and screen_list:
-            single["match_kind"] = "logo_rank"
-            if isinstance(top, dict):
-                if "score" in top and "rank" in top:
-                    single["score"] = float(top["score"])
-                    single["rank"] = int(top["rank"])
-                if "stroke_distance" in top:
-                    single["stroke_distance"] = float(top["stroke_distance"])
+        if is_proposal_res:
+            single["match_kind"] = str(result.get("match_kind") or "proposal")
+        elif is_rank_res:
+            single["match_kind"] = "logo_rank" if screen_list else "rank"
+            if isinstance(screen_top, dict):
+                if screen_top.get("score") is not None and "rank" in screen_top:
+                    single["score"] = float(screen_top["score"])
+                    single["rank"] = int(screen_top["rank"])
+                if screen_top.get("stroke_distance") is not None:
+                    single["stroke_distance"] = float(screen_top["stroke_distance"])
                 for opt_k in ("eligible_score", "visual_context_score", "position_score", "position"):
-                    if top.get(opt_k) is not None:
-                        single[opt_k] = top[opt_k]
+                    if screen_top.get(opt_k) is not None:
+                        single[opt_k] = screen_top[opt_k]
             runner_scores = [
-                float(s.get("score", 0.0)) for s in screen_list if list(s["box_xywh"]) != box_i
+                float(s["score"])
+                for s in screen_list
+                if isinstance(s.get("box_xywh"), (list, tuple))
+                and len(s["box_xywh"]) == 4
+                and [int(v) for v in s["box_xywh"]] != box_i
+                and s.get("score") is not None
             ]
             if runner_scores:
                 single["runner_up"] = round(max(runner_scores), 4)
         else:
-            raw_drop = result.get("causal_drop", top.get("causal_drop") if isinstance(top, dict) else None)
+            raw_drop = result.get(
+                "causal_drop",
+                box_matched_check.get("causal_drop") if isinstance(box_matched_check, dict) else None,
+            )
             if result.get("hidden") is not None:
                 hi = float(result["hidden"])
-            elif isinstance(top, dict) and top.get("hidden") is not None:
-                hi = float(top["hidden"])
+            elif isinstance(box_matched_check, dict) and box_matched_check.get("hidden") is not None:
+                hi = float(box_matched_check["hidden"])
             else:
                 hi = lookup_hidden_from_checks(
                     box_i,
@@ -458,8 +606,18 @@ def normalize_matches(
                     score=sc,
                     causal_drop=float(raw_drop) if raw_drop is not None else None,
                 )
+            if raw_drop is not None:
+                drop = float(raw_drop)
+            elif sc is not None and hi is not None:
+                drop = round(sc - hi, 4)
+            else:
+                drop = None
             single["hidden"] = hi
-            single["causal_drop"] = float(raw_drop) if raw_drop is not None else round(sc - hi, 4)
+            single["causal_drop"] = drop
+            if result.get("match_kind"):
+                single["match_kind"] = str(result["match_kind"])
+            elif hi is not None and drop is not None:
+                single["match_kind"] = "causal"
         single.update(match_audit(result, top if isinstance(top, dict) else None))
         return [single]
     return []
@@ -491,7 +649,12 @@ def normalize_categories_and_matches(
                 "status": "found" if cat_matches else "uncertain",
                 "decision": str(cat.get("decision") or ("causal_verified" if cat_matches else "no_verified_match")),
                 "count": len(cat_matches),
-                "peak_visible": float(cat.get("peak_visible", max((m["score"] for m in cat_matches), default=0.0))),
+                "peak_visible": float(
+                    cat.get(
+                        "peak_visible",
+                        max((float(m["score"]) for m in cat_matches if m.get("score") is not None), default=0.0),
+                    )
+                ),
                 "matches": cat_matches,
             }
             if cat.get("truncated") is not None:
@@ -516,7 +679,12 @@ def normalize_categories_and_matches(
         "status": "found" if matches else "uncertain",
         "decision": str(result.get("decision") or ("causal_verified" if matches else "no_verified_match")),
         "count": len(matches),
-        "peak_visible": float(result.get("peak_visible", max((m["score"] for m in matches), default=0.0))),
+        "peak_visible": float(
+            result.get(
+                "peak_visible",
+                max((float(m["score"]) for m in matches if m.get("score") is not None), default=0.0),
+            )
+        ),
         "matches": matches,
     }
     if result.get("truncated") is not None:

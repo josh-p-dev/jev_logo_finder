@@ -4,6 +4,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 from pathlib import Path
 
 import cv2 as cv
@@ -11,10 +12,10 @@ import numpy as np
 
 from jev_finder import jev
 from jev_finder.evidence import (
+    classify_epistemic_status,
     compute_board_sha256,
     copy_audit_fields,
     copy_screen_rank_fields,
-    epistemic_status,
     is_truncated,
     normalize_comparative,
     normalize_where_routing,
@@ -23,8 +24,14 @@ from jev_finder.imaging import read_image
 
 SMALL_BOARD_MAX_SIDE = 2048
 DEFAULT_MAX_OVERVIEW_SIDE = 3840
+MIN_OVERVIEW_SIDE = 320
 DEFAULT_OVERVIEW_JPEG_QUALITY = 90
-DEFAULT_MAX_OVERVIEW_BYTES = 1_650_000  # ~2.20 MB base64 -> total replay ~1.5-2.5 MB
+MIN_OVERVIEW_JPEG_QUALITY = 90
+DEFAULT_MAX_OVERVIEW_BYTES = 1_550_000  # ~2.07 MB base64 -> total replay strictly < 3.0 MB
+DEFAULT_MAX_REF_BYTES = 180_000  # bound high-entropy references inside < 3.0 MB HTML budget
+DEFAULT_MAX_REF_SIDE = 512
+MIN_REF_SIDE = 64
+MAX_REPLAY_HTML_BYTES = 2_950_000  # hard total HTML budget (< 3,000,000 bytes)
 MAX_NATIVE_CROPS = 12
 MAX_NATIVE_CROP_SIDE = 512
 
@@ -57,6 +64,9 @@ def _encode_picture(
             raise ValueError("Failed to encode PNG board overview")
         return b64(encoded), orig_dims, "image/png", orig_dims
 
+    # Never drop JPEG overview quality below Q=90; adaptively scale dimensions instead.
+    effective_quality = max(MIN_OVERVIEW_JPEG_QUALITY, overview_jpeg_quality)
+
     def _encode_jpeg_at(side_cap, quality):
         if max(orig_w, orig_h) > side_cap:
             scale = side_cap / max(orig_w, orig_h)
@@ -80,23 +90,84 @@ def _encode_picture(
             raise ValueError("Failed to encode JPEG board overview")
         return buf, [int(ov_w), int(ov_h)]
 
-    encoded, ov_dims = _encode_jpeg_at(max_overview_side, overview_jpeg_quality)
+    side_cap = min(max_overview_side, max(orig_w, orig_h))
+    encoded, ov_dims = _encode_jpeg_at(side_cap, effective_quality)
     if max_overview_bytes is not None and encoded.nbytes > max_overview_bytes:
-        # High-entropy 8K scenes step down cleanly to keep portable replays ~1.5-2.5 MB
-        # while native 1:1 lossless PNG crops preserve full detail on every finalist.
-        ladder = [
-            (max_overview_side, min(overview_jpeg_quality, 84)),
-            (min(max_overview_side, 2560), min(overview_jpeg_quality, 86)),
-            (min(max_overview_side, 2560), min(overview_jpeg_quality, 80)),
-            (min(max_overview_side, 2048), min(overview_jpeg_quality, 80)),
-        ]
-        for step_side, step_q in ladder:
-            if encoded.nbytes <= max_overview_bytes:
+        # High-entropy 8K scenes scale overview dimensions cleanly while holding Q>=90,
+        # leaving headroom for native 1:1 lossless PNG crops within the <3.0 MB HTML budget.
+        for _ in range(10):
+            if encoded.nbytes <= max_overview_bytes or side_cap <= MIN_OVERVIEW_SIDE:
                 break
-            cand_buf, cand_dims = _encode_jpeg_at(step_side, step_q)
+            ratio = math.sqrt(max_overview_bytes / max(1, encoded.nbytes)) * 0.92
+            next_side = max(
+                MIN_OVERVIEW_SIDE,
+                min(int(side_cap * 0.85), round(side_cap * ratio)),
+            )
+            if next_side >= side_cap:
+                next_side = max(MIN_OVERVIEW_SIDE, side_cap - 128)
+            cand_buf, cand_dims = _encode_jpeg_at(next_side, effective_quality)
+            side_cap = next_side
             if cand_buf.nbytes < encoded.nbytes:
                 encoded, ov_dims = cand_buf, cand_dims
     return b64(encoded), orig_dims, "image/jpeg", ov_dims
+
+
+def _encode_reference(
+    pixels,
+    *,
+    max_ref_bytes=DEFAULT_MAX_REF_BYTES,
+    max_ref_side=DEFAULT_MAX_REF_SIDE,
+    jpeg_quality=DEFAULT_OVERVIEW_JPEG_QUALITY,
+):
+    """Encode reference image as lossless PNG when compact, else Q>=90 baseline JPEG."""
+    orig_h, orig_w = pixels.shape[:2]
+    if max(orig_w, orig_h) <= SMALL_BOARD_MAX_SIDE:
+        ok, png_buf = cv.imencode(".png", pixels, [cv.IMWRITE_PNG_COMPRESSION, 9])
+        if ok and (max_ref_bytes is None or png_buf.nbytes <= max_ref_bytes):
+            return b64(png_buf), "image/png"
+
+    effective_quality = max(MIN_OVERVIEW_JPEG_QUALITY, jpeg_quality)
+
+    def _encode_ref_jpeg(side_cap):
+        if max(orig_w, orig_h) > side_cap:
+            scale = side_cap / max(orig_w, orig_h)
+            rw = max(1, round(orig_w * scale))
+            rh = max(1, round(orig_h * scale))
+            resized = cv.resize(pixels, (rw, rh), interpolation=cv.INTER_AREA)
+        else:
+            resized = pixels
+        ok, buf = cv.imencode(
+            ".jpg",
+            resized,
+            [
+                cv.IMWRITE_JPEG_QUALITY,
+                effective_quality,
+                cv.IMWRITE_JPEG_PROGRESSIVE,
+                0,
+            ],
+        )
+        if not ok:
+            raise ValueError("Failed to encode JPEG reference image")
+        return buf
+
+    side_cap = min(max_ref_side, max(orig_w, orig_h))
+    encoded = _encode_ref_jpeg(side_cap)
+    if max_ref_bytes is not None and encoded.nbytes > max_ref_bytes:
+        for _ in range(10):
+            if encoded.nbytes <= max_ref_bytes or side_cap <= MIN_REF_SIDE:
+                break
+            ratio = math.sqrt(max_ref_bytes / max(1, encoded.nbytes)) * 0.90
+            next_side = max(
+                MIN_REF_SIDE,
+                min(int(side_cap * 0.85), round(side_cap * ratio)),
+            )
+            if next_side >= side_cap:
+                next_side = max(MIN_REF_SIDE, side_cap - 32)
+            cand_buf = _encode_ref_jpeg(next_side)
+            side_cap = next_side
+            if cand_buf.nbytes < encoded.nbytes:
+                encoded = cand_buf
+    return b64(encoded), "image/jpeg"
 
 
 def picture(
@@ -129,8 +200,35 @@ def _valid_box(box):
     )
 
 
-def _extract_native_crops(pixels, data, *, max_crops=MAX_NATIVE_CROPS):
-    """Extract up to `max_crops` native 1:1 lossless PNG crops for large-board inspection."""
+def _encode_crop_patch(pixels, bx, by, bw, bh, *, pad, min_side=64):
+    orig_h, orig_w = pixels.shape[:2]
+    crop_w = min(orig_w, MAX_NATIVE_CROP_SIDE, max(bw + 2 * pad, min_side))
+    crop_h = min(orig_h, MAX_NATIVE_CROP_SIDE, max(bh + 2 * pad, min_side))
+    cx = bx + bw / 2.0
+    cy = by + bh / 2.0
+    x0 = max(0, min(orig_w - crop_w, round(cx - crop_w / 2.0)))
+    y0 = max(0, min(orig_h - crop_h, round(cy - crop_h / 2.0)))
+    x1 = min(orig_w, x0 + crop_w)
+    y1 = min(orig_h, y0 + crop_h)
+    patch = pixels[y0:y1, x0:x1]
+    if patch.size == 0:
+        return None
+    ok, encoded = cv.imencode(".png", patch, [cv.IMWRITE_PNG_COMPRESSION, 9])
+    if not ok:
+        return None
+    uri = "data:image/png;base64," + b64(encoded)
+    rect = [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
+    return uri, rect
+
+
+def _extract_native_crops(
+    pixels,
+    data,
+    *,
+    max_crops=MAX_NATIVE_CROPS,
+    max_total_b64_bytes=None,
+):
+    """Extract prioritized native 1:1 lossless PNG crops within an optional byte budget."""
     orig_h, orig_w = pixels.shape[:2]
     targets = []
     if _valid_box(data.get("box_xywh")):
@@ -138,12 +236,17 @@ def _extract_native_crops(pixels, data, *, max_crops=MAX_NATIVE_CROPS):
     for row in data.get("matches") or ():
         if _valid_box(row.get("box_xywh")):
             targets.append(row["box_xywh"])
-    for row in data.get("checks") or ():
-        focus = row.get("estimate") or row.get("proposal")
-        if _valid_box(focus):
-            targets.append(focus)
-        if _valid_box(row.get("box_xywh")):
-            targets.append(row["box_xywh"])
+    checks = data.get("checks") or ()
+    for group in (
+        (r for r in checks if r.get("accepted")),
+        (r for r in checks if not r.get("accepted")),
+    ):
+        for row in group:
+            focus = row.get("estimate") or row.get("proposal")
+            if _valid_box(focus):
+                targets.append(focus)
+            if _valid_box(row.get("box_xywh")):
+                targets.append(row["box_xywh"])
     for row in data.get("screen") or ():
         if _valid_box(row.get("box_xywh")):
             targets.append(row["box_xywh"])
@@ -157,6 +260,7 @@ def _extract_native_crops(pixels, data, *, max_crops=MAX_NATIVE_CROPS):
     crops = {}
     crop_boxes = {}
     recorded_rects = []
+    used_bytes = 0
     for raw_box in targets:
         if len(crops) >= max_crops:
             break
@@ -177,26 +281,68 @@ def _extract_native_crops(pixels, data, *, max_crops=MAX_NATIVE_CROPS):
             continue
 
         pad = max(16, round(max(bw, bh) * 0.45))
-        crop_w = min(orig_w, MAX_NATIVE_CROP_SIDE, max(bw + 2 * pad, 64))
-        crop_h = min(orig_h, MAX_NATIVE_CROP_SIDE, max(bh + 2 * pad, 64))
-        cx = bx + bw / 2.0
-        cy = by + bh / 2.0
-        x0 = max(0, min(orig_w - crop_w, round(cx - crop_w / 2.0)))
-        y0 = max(0, min(orig_h - crop_h, round(cy - crop_h / 2.0)))
-        x1 = min(orig_w, x0 + crop_w)
-        y1 = min(orig_h, y0 + crop_h)
-        patch = pixels[y0:y1, x0:x1]
-        if patch.size == 0:
+        encoded_crop = _encode_crop_patch(pixels, bx, by, bw, bh, pad=pad, min_side=64)
+        if encoded_crop is None:
             continue
-        ok, encoded = cv.imencode(".png", patch, [cv.IMWRITE_PNG_COMPRESSION, 6])
-        if not ok:
-            continue
+        uri, rect = encoded_crop
+        entry_cost = len(uri) + 64
+
+        if max_total_b64_bytes is not None and used_bytes + entry_cost > max_total_b64_bytes:
+            # Try tighter 1:1 native padding around the target before dropping.
+            fitted = False
+            for tight_pad, tight_min in ((8, 32), (0, 1)):
+                if tight_pad >= pad:
+                    continue
+                tight = _encode_crop_patch(
+                    pixels, bx, by, bw, bh, pad=tight_pad, min_side=tight_min
+                )
+                if tight is None:
+                    continue
+                t_uri, t_rect = tight
+                t_cost = len(t_uri) + 64
+                if used_bytes + t_cost <= max_total_b64_bytes or not crops:
+                    uri, rect, entry_cost = t_uri, t_rect, t_cost
+                    if used_bytes + t_cost <= max_total_b64_bytes:
+                        fitted = True
+                        break
+            if not fitted and crops:
+                if max_total_b64_bytes - used_bytes < 4096:
+                    break
+                continue
+
         key = str(len(crops))
-        rect = [int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
-        crops[key] = "data:image/png;base64," + b64(encoded)
+        crops[key] = uri
         crop_boxes[key] = rect
         recorded_rects.append(rect)
+        used_bytes += entry_cost
     return crops, crop_boxes
+
+
+def _remap_comparative_indices(comparative, index_map):
+    """Remap comparative indices after sorting `screen` rows by rank."""
+    for key in ("selected_index", "top_index"):
+        val = comparative.get(key)
+        if isinstance(val, int) and not isinstance(val, bool) and val in index_map:
+            comparative[key] = index_map[val]
+    finalists = comparative.get("finalist_indices")
+    if isinstance(finalists, list):
+        comparative["finalist_indices"] = [
+            index_map.get(idx, idx)
+            if isinstance(idx, int) and not isinstance(idx, bool)
+            else idx
+            for idx in finalists
+        ]
+    probs = comparative.get("candidate_probs")
+    if isinstance(probs, dict):
+        remapped = {}
+        for k, v in probs.items():
+            try:
+                orig_idx = int(k)
+            except (TypeError, ValueError):
+                remapped[str(k)] = v
+            else:
+                remapped[str(index_map.get(orig_idx, orig_idx))] = v
+        comparative["candidate_probs"] = remapped
 
 
 def evidence(result, *, include_where=False):
@@ -226,7 +372,7 @@ def evidence(result, *, include_where=False):
         "individual_presence",
     )
     data = {k: result.get(k) for k in fields}
-    data["epistemic_status"] = epistemic_status(result)
+    data["epistemic_status"] = classify_epistemic_status(result)
     truncated = is_truncated(result)
     stop_reason = result.get("stop_reason")
     if stop_reason is None and truncated:
@@ -236,8 +382,36 @@ def evidence(result, *, include_where=False):
                 break
     data["truncated"] = truncated
     data["stop_reason"] = stop_reason
-    if result.get("board_sha256") is not None:
-        data["board_sha256"] = str(result["board_sha256"])
+    if "board_sha256" in result:
+        raw_sha = result["board_sha256"]
+        data["board_sha256"] = (
+            raw_sha.strip().lower()
+            if isinstance(raw_sha, str) and raw_sha.strip()
+            else raw_sha
+        )
+    if result.get("match_kind") is not None:
+        data["match_kind"] = str(result["match_kind"])
+    res_mode_low = str(result.get("mode") or "").strip().lower()
+    res_dec_low = str(result.get("decision") or "").strip().lower()
+    res_mk_low = str(result.get("match_kind") or "").strip().lower()
+    _non_causal_decisions = (
+        "verified_rank",
+        "verified_comparative",
+        "ambiguous_rank",
+        "comparative_veto",
+        "clear_pair",
+    )
+    is_rank_res = (
+        not res_dec_low.startswith("causal_")
+        and (
+            res_mode_low == "rank"
+            or res_dec_low in _non_causal_decisions
+            or res_mk_low in ("rank", "logo_rank")
+        )
+    )
+    if is_rank_res:
+        data["hidden"] = None
+        data["causal_drop"] = None
 
     comp = normalize_comparative(result.get("comparative"))
     if comp is not None:
@@ -273,6 +447,11 @@ def evidence(result, *, include_where=False):
             )
         }
         copy_audit_fields(row, item)
+        row_mk = str(item.get("match_kind") or "").strip().lower()
+        if is_rank_res or row_mk in ("rank", "logo_rank"):
+            item["hidden"] = None
+            item["causal_drop"] = None
+            item["match_kind"] = row_mk if row_mk in ("rank", "logo_rank") else "rank"
         matches.append(item)
     data["matches"] = matches
 
@@ -295,6 +474,12 @@ def evidence(result, *, include_where=False):
 
     first = result.get("fallback_from") or result
     data["fallback"] = first is not result
+    first_mode_low = str(first.get("mode") or "").strip().lower()
+    first_dec_low = str(first.get("decision") or "").strip().lower()
+    first_is_rank = (
+        not first_dec_low.startswith("causal_")
+        and (first_mode_low == "rank" or first_dec_low in _non_causal_decisions)
+    )
     for key in ("local_ms", "proposals", "votes", "individual_presence"):
         data[key] = first.get(key)
     for group in ("initial_pair", "screen", "candidates", "regions", "checks"):
@@ -323,6 +508,21 @@ def evidence(result, *, include_where=False):
                     if extra in row:
                         item[extra] = row[extra]
                 copy_audit_fields(row, item)
+                row_mk = str(item.get("match_kind") or "").strip().lower()
+                if is_rank_res or row_mk in ("rank", "logo_rank"):
+                    item["hidden"] = None
+                    item["causal_drop"] = None
+                    item["match_kind"] = row_mk if row_mk in ("rank", "logo_rank") else "rank"
+            elif group == "screen":
+                row_mk = str(row.get("match_kind") or "").strip().lower()
+                if row_mk:
+                    item["match_kind"] = row["match_kind"]
+                if is_rank_res or first_is_rank or row_mk in ("rank", "logo_rank"):
+                    item["hidden"] = None
+                    item["causal_drop"] = None
+                    item["match_kind"] = row_mk if row_mk in ("rank", "logo_rank") else "rank"
+            elif "match_kind" in row and row["match_kind"] is not None:
+                item["match_kind"] = row["match_kind"]
             rows.append(item)
         data[group] = rows
 
@@ -332,8 +532,19 @@ def evidence(result, *, include_where=False):
         recorded_screen = first.get("screen") or []
         for row, recorded in zip(data["screen"], recorded_screen, strict=True):
             copy_screen_rank_fields(recorded, row)
-        if all("rank" in row for row in data["screen"]):
-            data["screen"].sort(key=lambda row: row["rank"])
+        if data["screen"] and all(
+            isinstance(row.get("rank"), (int, float))
+            and not isinstance(row.get("rank"), bool)
+            for row in data["screen"]
+        ):
+            indexed = list(enumerate(data["screen"]))
+            indexed.sort(key=lambda pair: pair[1]["rank"])
+            data["screen"] = [row for _, row in indexed]
+            index_map = {
+                orig_idx: new_idx for new_idx, (orig_idx, _) in enumerate(indexed)
+            }
+            if isinstance(data.get("comparative"), dict):
+                _remap_comparative_indices(data["comparative"], index_map)
 
     metrics = result.get("metrics") or {}
     data["metrics"] = {
@@ -393,49 +604,142 @@ def render(
     orig_dims = list(pixels.shape[1::-1])
     if data["size_wh"] != orig_dims and data["size_wh"] is not None:
         raise ValueError("Board dimensions do not match the search record")
-    if not data.get("board_sha256"):
-        data["board_sha256"] = compute_board_sha256(pixels)
+    actual_sha256 = compute_board_sha256(pixels)
+    if "board_sha256" in report:
+        recorded_raw = report["board_sha256"]
+        if not isinstance(recorded_raw, str) or not recorded_raw.strip():
+            raise ValueError("Board SHA-256 is missing or empty in the search record")
+        recorded_sha256 = recorded_raw.strip().lower()
+        if recorded_sha256 != actual_sha256:
+            raise ValueError("Board SHA-256 does not match the search record")
+        data["board_sha256"] = actual_sha256
+        data["board_sha256_verified"] = True
+    else:
+        data["board_sha256"] = None
+        data["observed_board_sha256"] = actual_sha256
+        data["board_sha256_verified"] = False
 
+    ref_pixels = None
+    if reference is not None:
+        ref_pixels = (
+            reference if isinstance(reference, np.ndarray) else read_image(reference)
+        )
+        ref_b64, ref_mime = _encode_reference(
+            ref_pixels,
+            max_ref_bytes=DEFAULT_MAX_REF_BYTES,
+            max_ref_side=min(DEFAULT_MAX_REF_SIDE, max_overview_side),
+            jpeg_quality=overview_jpeg_quality,
+        )
+    else:
+        ref_b64, ref_mime = _blank_png(), "image/png"
+
+    def _assemble_html(cur_data, cur_source, cur_board_mime, cur_ref_b64, cur_ref_mime):
+        payload = json.dumps(cur_data, ensure_ascii=True, allow_nan=False).replace(
+            "<", "\\u003c"
+        )
+        code = "'use strict';\nconst data=" + payload + ";\n" + SCRIPT
+        hashes = [b64(hashlib.sha256(s.encode()).digest()) for s in (STYLE, code)]
+        return (
+            PAGE.replace("%CSS_HASH%", hashes[0])
+            .replace("%JS_HASH%", hashes[1])
+            .replace("%CSS%", STYLE)
+            .replace("%BOARD_MIME%", cur_board_mime)
+            .replace("%SOURCE%", cur_source)
+            .replace("%REF_MIME%", cur_ref_mime)
+            .replace("%REF%", cur_ref_b64)
+            .replace("%JS%", code)
+        )
+
+    base_payload = json.dumps(data, ensure_ascii=True, allow_nan=False)
+    base_overhead = (
+        len(PAGE)
+        + len(STYLE)
+        + len(SCRIPT)
+        + len(ref_b64)
+        + len(base_payload)
+        + 1024
+    )
+    overview_budget = min(
+        DEFAULT_MAX_OVERVIEW_BYTES,
+        max(120_000, int((MAX_REPLAY_HTML_BYTES - base_overhead - 350_000) * 3 / 4)),
+    )
     source, dims, board_mime, overview_dims = _encode_picture(
         pixels,
         max_overview_side=max_overview_side,
         overview_jpeg_quality=overview_jpeg_quality,
+        max_overview_bytes=overview_budget,
     )
     data["size_wh"] = dims
     data["board_mime"] = board_mime
     data["overview_wh"] = overview_dims
     if board_mime == "image/jpeg":
-        crops, crop_boxes = _extract_native_crops(pixels, data)
+        crop_budget = max(
+            0,
+            MAX_REPLAY_HTML_BYTES - base_overhead - len(source) - 4_096,
+        )
+        crops, crop_boxes = _extract_native_crops(
+            pixels,
+            data,
+            max_total_b64_bytes=crop_budget,
+        )
         if crops:
             data["crops"] = crops
             data["crop_boxes"] = crop_boxes
 
-    payload = json.dumps(data, ensure_ascii=True, allow_nan=False).replace(
-        "<", "\\u003c"
-    )
-    code = "'use strict';\nconst data=" + payload + ";\n" + SCRIPT
-    hashes = [b64(hashlib.sha256(s.encode()).digest()) for s in (STYLE, code)]
-    if reference is not None:
-        ref_pixels = (
-            reference if isinstance(reference, np.ndarray) else read_image(reference)
-        )
-        ref_b64, _, ref_mime, _ = _encode_picture(
-            ref_pixels,
-            max_overview_side=max_overview_side,
-            overview_jpeg_quality=overview_jpeg_quality,
-        )
-    else:
-        ref_b64, ref_mime = _blank_png(), "image/png"
-    return (
-        PAGE.replace("%CSS_HASH%", hashes[0])
-        .replace("%JS_HASH%", hashes[1])
-        .replace("%CSS%", STYLE)
-        .replace("%BOARD_MIME%", board_mime)
-        .replace("%SOURCE%", source)
-        .replace("%REF_MIME%", ref_mime)
-        .replace("%REF%", ref_b64)
-        .replace("%JS%", code)
-    )
+    html = _assemble_html(data, source, board_mime, ref_b64, ref_mime)
+    if len(html.encode("utf-8")) > MAX_REPLAY_HTML_BYTES:
+        if board_mime == "image/jpeg":
+            # Scale overview dimensions down (keeping Q>=90) so total HTML stays < 3.0 MB.
+            crop_bytes = len(
+                json.dumps(
+                    {
+                        "crops": data.get("crops") or {},
+                        "crop_boxes": data.get("crop_boxes") or {},
+                    },
+                    ensure_ascii=True,
+                )
+            )
+            tight_overview_raw = max(
+                40_000,
+                int((MAX_REPLAY_HTML_BYTES - base_overhead - crop_bytes - 8_192) * 3 / 4),
+            )
+            source, dims, board_mime, overview_dims = _encode_picture(
+                pixels,
+                max_overview_side=max_overview_side,
+                overview_jpeg_quality=overview_jpeg_quality,
+                max_overview_bytes=tight_overview_raw,
+            )
+            data["overview_wh"] = overview_dims
+            html = _assemble_html(data, source, board_mime, ref_b64, ref_mime)
+
+        if ref_pixels is not None and len(html.encode("utf-8")) > MAX_REPLAY_HTML_BYTES:
+            over = len(html.encode("utf-8")) - MAX_REPLAY_HTML_BYTES
+            target_ref_b64 = max(12_000, len(ref_b64) - over - 8_192)
+            ref_b64, ref_mime = _encode_reference(
+                ref_pixels,
+                max_ref_bytes=max(8_000, int(target_ref_b64 * 3 / 4)),
+                max_ref_side=min(256, max_overview_side),
+                jpeg_quality=overview_jpeg_quality,
+            )
+            html = _assemble_html(data, source, board_mime, ref_b64, ref_mime)
+
+        if (
+            board_mime == "image/jpeg"
+            and len(html.encode("utf-8")) > MAX_REPLAY_HTML_BYTES
+            and isinstance(data.get("crops"), dict)
+            and len(data["crops"]) > 1
+        ):
+            crops = dict(data["crops"])
+            crop_boxes = dict(data.get("crop_boxes") or {})
+            for key in sorted(crops.keys(), key=int, reverse=True):
+                if key == "0" or len(html.encode("utf-8")) <= MAX_REPLAY_HTML_BYTES:
+                    break
+                crops.pop(key, None)
+                crop_boxes.pop(key, None)
+                data["crops"] = crops
+                data["crop_boxes"] = crop_boxes
+                html = _assemble_html(data, source, board_mime, ref_b64, ref_mime)
+    return html
 
 
 PAGE = """<!doctype html>
@@ -524,8 +828,8 @@ footer{padding:16px 0;font-size:11px}
 SCRIPT = """
 const $ = id => document.getElementById(id), board = $('source'), svg = $('overlay');
 const [W,H] = data.size_wh, final = data.box_xywh, calls = data.calls;
-const fmt = n => n.toLocaleString('en-US',{maximumFractionDigits:3});
-const fmtCost = n => n===0?'$0.00':(n<0.01?'$'+n.toFixed(6):'$'+n.toFixed(4));
+const fmt = n => (typeof n === 'number' && Number.isFinite(n)) ? n.toLocaleString('en-US',{maximumFractionDigits:3}) : '—';
+const fmtCost = n => (typeof n !== 'number' || !Number.isFinite(n)) ? '—' : (n===0?'$0.00':(n<0.01?'$'+n.toFixed(6):'$'+n.toFixed(4)));
 const pair = (x,y) => '('+x+', '+y+')';
 const chosen = data.checks.find(c=>c.accepted && String(c.estimate||c.proposal)===String(final));
 const size = (w,h) => w+' × '+h+' px';
@@ -558,13 +862,26 @@ const winner = ranked && data.screen.find(r=>String(r.box_xywh)===String(final) 
     (data.selected_rank==null || r.rank===data.selected_rank));
 const rankNote = 'Jev ranks crops by similarity. '+
     (data.screen.some(r=>r.eligible_score!=null)?'A separate location score controls eligibility. ':'')+
-    'The top '+data.shortlist_size+' eligible crops face a stroke check on a 64 × 64 canvas.';
+    (data.shortlist_size!=null?'The top '+data.shortlist_size+' eligible crops face a stroke check on a 64 × 64 canvas.':'Eligible crops face a stroke check on a 64 × 64 canvas.');
 stage('Screen',data.screen,ranked?rankNote:'Jev assessed each crop separately. Select a crop to inspect its location.');
 if(!data.screen.length || calls.length) stage('Finalists',data.candidates,'The score is the local shape correlation. Each crop shows the source pixels in their original orientation.');
 stage('Regions',data.regions,'Tile shading follows Jev’s presence score. The smaller frame shows the predicted symbol.');
 stage('Close-ups',data.checks,'Each close-up records a second look. The smaller frame shows the refined location.');
-const epistemic = data.epistemic_status || (data.status==='proposal'?'proposal':final?'verified_match':'abstained');
-const uncertain = !final, proposal = epistemic==='proposal' || data.status==='proposal';
+const epistemic = data.epistemic_status || (data.status==='proposal'?'proposal':final?'verified':'no_match');
+const partial = Boolean(data.truncated) || epistemic==='partial';
+const uncertain = !final || epistemic==='no_match' || epistemic==='ambiguous' || epistemic==='failed';
+const proposal = epistemic==='proposal' || data.status==='proposal';
+const DECISION_LABELS = {
+    verified_rank:'Verified match',no_verified_match:'No verified match',ambiguous_rank:'Verified crops tied',
+    verified_comparative:'Comparative verification passed',comparative_veto:'Comparative verification vetoed',
+    no_winner_support:'Winner below minimum support',conflicting_crop:'Grid and crop checks conflicted',
+    decoy_veto:'Identity decoy vetoed',no_candidates:'No local candidates found',
+    causal_verified:'Causal deletion verified',causal_verified_all:'All matches causally verified',
+    causal_verified_batch:'All categories causally verified',
+    causal_veto:'Causal deletion vetoed',overlap_veto:'Geometric overlap vetoed',
+    no_coarse_match:'No coarse tile match',ambiguous_match:'Multiple distinct targets',
+    clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'
+};
 const multiMatches = Array.isArray(data.matches) && data.matches.length > 0;
 const hasCategories = Array.isArray(data.categories) && data.categories.length >= 2;
 const CAT_COLORS = ['#00f0ff','#ff1e8a','#ccff00','#ffb800','#b366ff','#ff5e5b'];
@@ -650,8 +967,17 @@ function renderAuditReceipts(row) {
     if(row.identity_literal!=null) receipt('Attribute check',fmt(row.identity_literal));
     if(row.identity_pattern!=null) receipt('Pattern check',fmt(row.identity_pattern));
     if(Array.isArray(row.relocations) && row.relocations.length) {
-        const details = row.relocations.filter(r=>r && r.detail!=null).map(r=>fmt(r.detail));
-        if(details.length) receipt('Shifted view details',details.join(' / '));
+        row.relocations.forEach((r, idx) => {
+            if(!r || typeof r !== 'object') return;
+            const parts = [];
+            if(Array.isArray(r.region) && r.region.length === 4) parts.push('['+r.region.join(',')+']');
+            if(r.show!=null && r.hide!=null) parts.push('show '+fmt(r.show)+' -> hide '+fmt(r.hide));
+            else if(r.show!=null) parts.push('show '+fmt(r.show));
+            else if(r.hide!=null) parts.push('hide '+fmt(r.hide));
+            if(r.detail!=null) parts.push('detail '+fmt(r.detail));
+            if(r.overlap!=null) parts.push('IoU '+fmt(r.overlap));
+            if(parts.length) receipt('Shifted view #'+(idx+1), parts.join(' · '));
+        });
     }
     if(Array.isArray(row.source_scores) && row.source_scores.length)
         receipt('Source scores',row.source_scores.map(fmt).join(', '));
@@ -662,10 +988,11 @@ function renderAuditReceipts(row) {
 function comparison(check,last) {
     const button=$('hide'), charts=[];
     button.hidden=false;
+    button.disabled=false;
     for(const [label,n] of [['Visible',check.score],['Hidden',check.hidden]]) {
         const row=element('div',$('receipts'),null,'receipt');
         element('span',row,label);
-        const meter=element('meter',row); meter.value=n; meter.setAttribute('aria-label',label);
+        const meter=element('meter',row); meter.value=(typeof n==='number'&&Number.isFinite(n))?n:0; meter.setAttribute('aria-label',label);
         element('span',row,fmt(n));
         charts.push(row);
     }
@@ -753,11 +1080,19 @@ function matchBadge(row,idx) {
 }
 function select(i) {
     const {title,note}=stages[step], last=step===stages.length-1, rows=currentRows();
+    const activeCategory=last && hasCategories && activeCat>=0
+        ? (data.categories.find(c=>c.index===activeCat)||null)
+        : null;
     active=i;
     highlight($('strip'),i);
     svg.replaceChildren();
     $('receipts').replaceChildren();
-    $('hide').hidden=true;
+    const hideBtn=$('hide');
+    hideBtn.hidden=true;
+    hideBtn.disabled=true;
+    hideBtn.onclick=null;
+    hideBtn.textContent='';
+    hideBtn.setAttribute('aria-pressed','false');
     $('stage').textContent=title+(rows.length>1?' / '+(i+1)+' of '+rows.length:'');
     $('explain').textContent=rows.length||!hasCategories||activeCat<0?note:'No verified matches for this category.';
     const numbered = last && multiMatches && (rows.length > 1 || hasCategories);
@@ -766,17 +1101,28 @@ function select(i) {
     const row=rows[i], area=row?.box_xywh, focus=row?.proposal||area;
     if(row?.proposal) mark(area,false,row.score);
     if(focus) mark(focus,true,null,numbered?matchBadge(row,i):null,hasCategories?catColor(row.category_index):null);
-    inspect(focus,focus?(numbered?'Match '+matchBadge(row,i):'Source crop'):'Full board',last?(row?.center_xy||data.center_xy):null);
+    const singleResultView = last && !hasCategories && !multiMatches;
+    inspect(focus,focus?(numbered?'Match '+matchBadge(row,i):'Source crop'):'Full board',last?(row?.center_xy||(singleResultView?data.center_xy:null)):null);
     if(!step) {
         if(data.proposals!=null) receipt('Local proposals',fmt(data.proposals));
         if(data.local_ms!=null) receipt('Local search',fmt(data.local_ms)+' ms');
-        if(data.board_sha256) receipt('Board SHA-256',data.board_sha256.slice(0,16)+'…');
+        if(data.board_sha256_verified && data.board_sha256)
+            receipt('Board SHA-256',data.board_sha256.slice(0,16)+'… (verified)');
+        else if(data.board_sha256_verified===false)
+            receipt('Board SHA-256','Unverified legacy receipt (no recorded board SHA-256)'+(data.observed_board_sha256?' · observed '+data.observed_board_sha256.slice(0,16)+'…':''));
+        else if(data.board_sha256)
+            receipt('Board SHA-256',data.board_sha256.slice(0,16)+'…');
     }
     if(row?.category) receipt('Category',row.category);
     const matchCheck = last && multiMatches && row ? data.checks.find(c=>c.accepted && String(c.estimate||c.proposal)===String(row.box_xywh) && (row.category_index==null || c.category_index==null || c.category_index===row.category_index)) : null;
-    const check=last?(matchCheck||chosen):row;
-    const hasMask=check?.coarse && check.hidden!=null;
-    if(hasMask) comparison(check,last);
+    const check=last?(matchCheck||(singleResultView?chosen:null)):row;
+    const auditCheck=(check && row && check!==row)
+        ? {...row,...check,relocations:(Array.isArray(check.relocations)&&check.relocations.length)?check.relocations:row.relocations}
+        : check;
+    const isNonCausalDecision = data.decision === 'clear_pair' || data.decision === 'verified_rank' || data.decision === 'verified_comparative';
+    const isRankRow = ranked || isNonCausalDecision || auditCheck?.match_kind === 'rank' || auditCheck?.match_kind === 'logo_rank';
+    const hasMask=Boolean(!isRankRow && auditCheck?.coarse && auditCheck.hidden!=null);
+    if(hasMask) comparison(auditCheck,last);
     else if(row?.rank!=null) {
         receipt('Jev rank','#'+row.rank+' of '+data.screen.length);
         receipt('Similarity (Noul)',fmt(row.score));
@@ -784,7 +1130,10 @@ function select(i) {
         if(row.visual_context_score!=null) receipt('Visual context',fmt(row.visual_context_score));
         if(row.position_score!=null) receipt('Position score',fmt(row.position_score));
         if(row.position) receipt('Board position',row.position);
-        if(row.stroke_distance!=null) receipt('Stroke mismatch',fmt(row.stroke_distance)+' px · max '+fmt(data.max_distance));
+        if(row.stroke_distance!=null) {
+            const maxTxt = data.max_distance!=null ? ' · max '+fmt(data.max_distance) : '';
+            receipt('Stroke mismatch',fmt(row.stroke_distance)+' px'+maxTxt);
+        }
     } else if(row?.score!=null) {
         receipt('Presence',fmt(row.score));
         if(row.hidden!=null) receipt('Hidden',fmt(row.hidden));
@@ -797,35 +1146,42 @@ function select(i) {
         if(data.votes && title==='Finalists') receipt(data.fallback?'Pre-zoom votes':'Grid votes',data.votes[i]);
     }
     if(last) {
-        if(data.epistemic_status) receipt('Epistemic state',data.epistemic_status);
-        if(data.decision) receipt('Decision',({
-            verified_rank:'Verified match',no_verified_match:'No verified match',ambiguous_rank:'Verified crops tied',
-            verified_comparative:'Comparative verification passed',comparative_veto:'Comparative verification vetoed',
-            no_winner_support:'Winner below minimum support',conflicting_crop:'Grid and crop checks conflicted',
-            decoy_veto:'Identity decoy vetoed',no_candidates:'No local candidates found',
-            causal_verified:'Causal deletion verified',causal_verified_all:'All matches causally verified',
-            causal_verified_batch:'All categories causally verified',
-            causal_veto:'Causal deletion vetoed',overlap_veto:'Geometric overlap vetoed',
-            no_coarse_match:'No coarse tile match',ambiguous_match:'Multiple distinct targets',
-            clear_pair:'Two-crop check',isolated_match:'One strong match',two_retrievers_and_jev:'Both searches + Jev',no_screen_support:'No strong match'
-        })[data.decision]||data.decision);
-        if(data.truncated) receipt('Truncated',data.stop_reason||'incomplete');
-        if(data.where_routing && Array.isArray(data.where_routing.active_gates))
-            receipt('Location gates',data.where_routing.active_gates.join(' + ')||'none');
-        if(data.comparative) {
-            const comp=data.comparative;
-            if(comp.margin_vs_none!=null) receipt('Comparative margin vs. none',fmt(comp.margin_vs_none));
-            if(comp.none_ratio!=null) receipt('Comparative none ratio',fmt(comp.none_ratio)+'x');
-            if(comp.p_any_exact!=null) receipt('Comparative exact presence',fmt(comp.p_any_exact));
-            if(comp.grade_mean!=null) receipt('Comparative grade',fmt(comp.grade_mean)+' / 3');
-            if(Array.isArray(comp.reasons) && comp.reasons.length)
-                receipt('Comparative veto',comp.reasons.join(', '));
+        if(activeCategory) {
+            if(!row?.category && activeCategory.query) receipt('Category',activeCategory.query);
+            const catStatus=String(activeCategory.status||'').toLowerCase();
+            const catDecision=String(activeCategory.decision||'').toLowerCase();
+            const catEpi=(catStatus==='failed'||catStatus==='error'||catStatus==='cancelled'||catStatus==='canceled')?'failed'
+                :(activeCategory.truncated?'partial'
+                :((catDecision==='ambiguous_rank'||catDecision==='ambiguous_match'||catStatus==='ambiguous')?'ambiguous'
+                :((rows.length>0 && catStatus==='found')?'verified':'no_match')));
+            receipt('Epistemic state',catEpi);
+            if(activeCategory.decision) receipt('Decision',DECISION_LABELS[activeCategory.decision]||activeCategory.decision);
+            if(!rows.length) {
+                receipt('Matches','0');
+                if(activeCategory.peak_visible!=null) receipt('Peak presence',fmt(activeCategory.peak_visible));
+            }
+            if(activeCategory.truncated) receipt('Truncated',activeCategory.stop_reason||'partial');
+        } else {
+            if(data.epistemic_status) receipt('Epistemic state',data.epistemic_status);
+            if(data.decision) receipt('Decision',DECISION_LABELS[data.decision]||data.decision);
+            if(partial) receipt('Truncated',data.stop_reason||'partial');
+            if(data.where_routing && Array.isArray(data.where_routing.active_gates))
+                receipt('Location gates',data.where_routing.active_gates.join(' + ')||'none');
+            if(data.comparative && !hasCategories) {
+                const comp=data.comparative;
+                if(comp.margin_vs_none!=null) receipt('Comparative margin vs. none',fmt(comp.margin_vs_none));
+                if(comp.none_ratio!=null) receipt('Comparative none ratio',fmt(comp.none_ratio)+'x');
+                if(comp.p_any_exact!=null) receipt('Comparative exact presence',fmt(comp.p_any_exact));
+                if(comp.grade_mean!=null) receipt('Comparative grade',fmt(comp.grade_mean)+' / 3');
+                if(Array.isArray(comp.reasons) && comp.reasons.length)
+                    receipt('Comparative veto',comp.reasons.join(', '));
+            }
+            if(singleResultView && data.causal_drop!=null && !hasMask && !(row && row.causal_drop!=null)) receipt('Causal drop (show - hide)',fmt(data.causal_drop));
+            if(singleResultView && !ranked && !hasMask && !(row && row.score!=null) && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
+            if(data.fallback) receipt('Decision stage','Tile search');
         }
-        if(data.causal_drop!=null && !hasMask && !(row && row.causal_drop!=null)) receipt('Causal drop (show - hide)',fmt(data.causal_drop));
-        if(!ranked && !hasMask && !(row && row.score!=null) && data.presence!=null) receipt(data.checks.length?'Peak presence':'Presence',fmt(data.presence));
-        if(data.fallback) receipt('Decision stage','Tile search');
     }
-    if((last&&!data.fallback)||(title==='Finalists'&&data.fallback)) {
+    if((last&&!data.fallback&&!hasCategories)||(title==='Finalists'&&data.fallback)) {
         const win=last?data.candidates.findIndex(c=>String(c.box_xywh)===String(final)):-1;
         if(win>=0 && calls.length && data.votes)
             receipt('Grid votes',data.votes[win]+' / '+(2*calls.length));
@@ -902,10 +1258,17 @@ function start() {
         refImg.replaceWith(card);
         fig.querySelector('figcaption').textContent='Target query';
     }
-    if(data.truncated) {
+    const banners=[];
+    if(partial) {
+        banners.push('Incomplete search (truncated'+(data.stop_reason?': '+data.stop_reason:'')+') — results shown may be partial.');
+    }
+    if(data.board_sha256_verified===false) {
+        banners.push('Unverified legacy receipt (no recorded board SHA-256)');
+    }
+    if(banners.length) {
         const b=$('banner');
         b.hidden=false;
-        b.textContent='Incomplete search (truncated'+(data.stop_reason?': '+data.stop_reason:'')+') — results shown may be partial.';
+        b.textContent=banners.join(' · ');
     }
     if(data.board_mime==='image/jpeg') {
         const n=cropEntries.length;
@@ -914,13 +1277,13 @@ function start() {
     $('model').textContent=data.model||data.mode;
     $('dimensions').textContent=size(W,H);
     if(hasCategories && multiMatches) {
-        $('headline').textContent=(data.truncated?'Partial: ':'Found ');
+        $('headline').textContent=(partial?'Partial: ':'Found ');
         element('span',$('headline'),data.matches.length+(data.matches.length===1?' match':' matches')+' · '+data.categories.length+' categories');
     } else if(data.find_all && multiMatches) {
-        $('headline').textContent=(data.truncated?'Partial: ':'Found ');
+        $('headline').textContent=(partial?'Partial: ':'Found ');
         element('span',$('headline'),data.matches.length+(data.matches.length===1?' match':' matches'));
     } else {
-        $('headline').textContent=uncertain?(epistemic==='ambiguous'?'Ambiguous match':epistemic==='failed'?'Search failed':'No confirmed match'):proposal?'Proposal at ':(data.truncated?'Partial match at ':'Found at ');
+        $('headline').textContent=uncertain?(epistemic==='ambiguous'?'Ambiguous match':epistemic==='failed'?'Search failed':'No confirmed match'):proposal?'Proposal at ':(partial?'Partial match at ':'Found at ');
         if(final) element('span',$('headline'),pair(...(data.center_xy||center(final))));
     }
     const m=data.metrics;

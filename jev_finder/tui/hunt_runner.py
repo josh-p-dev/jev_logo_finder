@@ -40,6 +40,29 @@ from jev_finder.tui.library_store import LibraryStore
 _LOG = logging.getLogger(__name__)
 
 
+_TRUE_FLAG_STRINGS = frozenset({"true", "1", "yes"})
+_FALSE_FLAG_STRINGS = frozenset({"false", "0", "no", ""})
+
+
+def parse_strict_bool(value: Any, *, field: str, default: bool = False) -> bool:
+    """Strictly parse a boolean request flag; raise ValueError on any unrecognized value."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        norm = value.strip().lower()
+        if norm in _TRUE_FLAG_STRINGS:
+            return True
+        if norm in _FALSE_FLAG_STRINGS:
+            return False
+    raise ValueError(
+        f"Invalid boolean value for {field!r}: expected true/false, 1/0, or yes/no."
+    )
+
+
 @dataclass
 class _HuntJob:
     """Thread-safe append-only SSE event stream with cooperative cancellation."""
@@ -47,10 +70,11 @@ class _HuntJob:
     job_id: str
     events: list[dict[str, Any]] = field(default_factory=list)
     done: bool = False
-    cancelled: bool = False
     has_live_board: bool = False
     cond: threading.Condition = field(default_factory=threading.Condition)
+    cancelled: bool = False
     cancel_event: threading.Event = field(default_factory=threading.Event)
+    client_id: str = ""
 
     @property
     def is_cancelled(self) -> bool:
@@ -127,6 +151,11 @@ class HuntRunner:
         self.live_boards: dict[str, tuple[bytes, str]] = {}
         self.jobs: dict[str, _HuntJob] = {}
         self._active_job_id: str | None = None
+        self._active_client_id: str = ""
+        self._request_gen: int = 0
+        self._active_gen: int = 0
+        self._client_gens: dict[str, int] = {}
+        self._inflight_client_gens: dict[str, set[int]] = {}
 
         # Single coalescing background preview prep worker slot
         self._prep_cond = threading.Condition()
@@ -281,9 +310,30 @@ class HuntRunner:
             self.live_board_bytes = raw
             self.live_board_ctype = ctype
 
+    def _evict_old_jobs_unlocked(self, max_jobs: int = 24) -> None:
+        """Evict oldest finished non-active jobs while protecting active/running jobs."""
+        if len(self.jobs) <= max_jobs:
+            return
+        evictable = [
+            jid
+            for jid, job in self.jobs.items()
+            if job.done and jid != self._active_job_id
+        ]
+        excess = len(self.jobs) - max_jobs
+        for jid in evictable[:excess]:
+            self.jobs.pop(jid, None)
+            self.live_boards.pop(jid, None)
+
+    def _evict_old_jobs(self, max_jobs: int = 24) -> None:
+        with self._lock:
+            self._evict_old_jobs_unlocked(max_jobs=max_jobs)
+
     def cancel_job(self, job_id: str | None = None) -> tuple[bool, str]:
         """Cancel a specific hunt job (or the currently active job if `job_id` is omitted)."""
         with self._lock:
+            if job_id is None:
+                # Also supersede any older request still inside board preparation.
+                self._active_gen = max(self._active_gen, self._request_gen)
             target_id = str(job_id or self._active_job_id or "").strip()
             job = self.jobs.get(target_id) if target_id else None
             if target_id and target_id == self._active_job_id:
@@ -360,111 +410,247 @@ class HuntRunner:
             return False
 
     def create_hunt_job(self, req: dict[str, Any]) -> _HuntJob:
-        """Validate a hunt request, decode board synchronously, cancel superseded job, spawn worker."""
-        mode = str(req.get("mode") or "find_all").strip().lower()
-        if mode not in ("logo", "find", "find_all", "demo"):
-            mode = "find_all"
-        is_offline = bool(req.get("offline", False)) and mode == "logo"
-        is_demo = (bool(req.get("demo")) or mode == "demo") and not is_offline
-        raw_req_key = str(req.get("api_key") or "").strip()
-        if raw_req_key and bool(req.get("save_key", False)):
-            self.store.save_api_key(raw_req_key)
-        api_key = (
-            raw_req_key
-            or os.environ.get("TYPESAFE_API_KEY", "").strip()
-            or self.store.get_saved_api_key()
-        )
-        if not is_demo and not is_offline and not api_key:
-            raise ValueError(
-                "TYPESAFE_API_KEY required for live Jev search (or switch to Logo Match -> Run Offline Logo Match)."
-            )
-
-        job_id = uuid.uuid4().hex[:12]
-        board_du = str(req.get("board_data_url") or "").strip()
-        board_id = str(req.get("board_id") or "").strip()
-        logo_du = str(req.get("logo_data_url") or "").strip()
-        logo_id = str(req.get("logo_id") or "").strip()
-        preset_name = str(req.get("preset") or "").strip().lower()
-        sample_board = str(req.get("sample_board") or "").strip().lower()
-        use_sample = bool(req.get("use_sample", False))
-
-        predecoded_board: tuple[bytes, str, str] | None = None
-        board_display_name = str(req.get("board_name") or "").strip()
-        has_live_board = False
-        if board_du:
-            raw_board, board_ext, ctype = decode_data_url_bytes(board_du, ".jpg")
-            predecoded_board = (raw_board, board_ext, ctype)
-            board_display_name = board_display_name or "uploaded_image"
-            has_live_board = True
-        elif board_id:
-            resolved_b = self.store.resolve_board_bytes(board_id)
-            if resolved_b is None:
-                raise ValueError("Selected image was not found in the local library.")
-            raw_board, board_ext, ctype, b_name = resolved_b
-            predecoded_board = (raw_board, board_ext, ctype)
-            board_display_name = board_display_name or b_name
-            has_live_board = True
-        elif (preset_name == "toys_batch" or sample_board == "toys") and self.toys_board_path.is_file():
-            raw_board = self.toys_board_path.read_bytes()
-            predecoded_board = (raw_board, ".jpg", "image/jpeg")
-            board_display_name = board_display_name or "toys_spread.jpg"
-            has_live_board = True
+        """Validate a hunt request, decode board synchronously, enforce newest-request-wins, spawn worker."""
+        # 1. Validate mode/offline/demo STRICTLY BEFORE credential resolution, key persistence, or worker creation!
+        raw_mode_val = req.get("mode")
+        raw_mode = str(raw_mode_val).strip().lower() if raw_mode_val is not None else ""
+        offline_requested = parse_strict_bool(req.get("offline"), field="offline") or raw_mode == "offline"
+        demo_requested = parse_strict_bool(req.get("demo"), field="demo") or raw_mode == "demo"
+        if offline_requested:
+            if demo_requested:
+                raise ValueError("Cannot combine offline mode with demo playback.")
+            if raw_mode in ("", "logo", "offline"):
+                mode = "logo"
+            else:
+                raise ValueError(
+                    f"Offline mode only supports Logo Match (got mode={raw_mode!r}); live search requires a Jev API key."
+                )
+            is_offline = True
+            is_demo = False
+        elif demo_requested:
+            if raw_mode and raw_mode not in ("demo", "find", "find_all", "logo"):
+                raise ValueError(f"Unsupported demo search mode {raw_mode!r}.")
+            mode = raw_mode or "demo"
+            is_offline = False
+            is_demo = True
         else:
-            board_display_name = board_display_name or self.board_path.name
+            if raw_mode in ("logo", "find", "find_all"):
+                mode = raw_mode
+            else:
+                raise ValueError(
+                    f"Unsupported or missing search mode {raw_mode!r}. Expected 'logo', 'find', 'find_all', or 'demo'."
+                )
+            is_offline = False
+            is_demo = False
 
-        board_bgr = self.decode_board(predecoded_board[0]) if predecoded_board is not None else None
-        predecoded_logo: tuple[bytes, str, str, str] | None = None
-        if mode == "logo":
-            if logo_du:
-                raw_logo, logo_ext, l_ctype = decode_data_url_bytes(logo_du, ".png")
-                self._decode_image_fn(raw_logo)
-                l_name = str(req.get("logo_name") or f"logo{logo_ext}").strip() or f"logo{logo_ext}"
-                predecoded_logo = (raw_logo, logo_ext, l_ctype, l_name)
-            elif logo_id:
-                resolved_l = self.store.resolve_logo_bytes(logo_id)
-                if resolved_l is not None:
+        # 2. Enforce per-client monotonic client_gen BEFORE saving API keys, decoding boards, or starting work!
+        client_id = str(req.get("client_id") or "").strip()[:64]
+        raw_cgen = req.get("client_gen")
+        if raw_cgen is not None and (isinstance(raw_cgen, bool) or not isinstance(raw_cgen, int)):
+            raise ValueError("Invalid client_gen: expected integer.")
+        client_gen = int(raw_cgen) if raw_cgen is not None else None
+        tracked_inflight = False
+        with self._lock:
+            if client_id:
+                committed_cgen = self._client_gens.get(client_id)
+                inflight_set = self._inflight_client_gens.get(client_id)
+                effective_cgen: int | None = committed_cgen
+                if inflight_set:
+                    top_inflight = max(inflight_set)
+                    effective_cgen = (
+                        top_inflight
+                        if effective_cgen is None
+                        else max(effective_cgen, top_inflight)
+                    )
+                if client_gen is not None:
+                    if client_gen <= (effective_cgen if effective_cgen is not None else 0):
+                        stale_job = _HuntJob(job_id=uuid.uuid4().hex[:12], has_live_board=False)
+                        stale_job.cancel()
+                        self.jobs[stale_job.job_id] = stale_job
+                        self._evict_old_jobs_unlocked()
+                        return stale_job
+                    self._inflight_client_gens.setdefault(client_id, set()).add(client_gen)
+                    tracked_inflight = True
+                elif effective_cgen is not None:
+                    stale_job = _HuntJob(job_id=uuid.uuid4().hex[:12], has_live_board=False)
+                    stale_job.cancel()
+                    self.jobs[stale_job.job_id] = stale_job
+                    self._evict_old_jobs_unlocked()
+                    return stale_job
+            self._request_gen += 1
+            my_gen = self._request_gen
+
+        try:
+            raw_req_key = ""
+            wants_save_key = False
+            if is_demo or is_offline:
+                # Offline proposals & recorded demos MUST NEVER touch saved or ambient env credentials.
+                api_key = ""
+            else:
+                raw_req_key = str(req.get("api_key") or "").strip()
+                wants_save_key = bool(raw_req_key) and parse_strict_bool(req.get("save_key"), field="save_key")
+                api_key = (
+                    raw_req_key
+                    or os.environ.get("TYPESAFE_API_KEY", "").strip()
+                    or self.store.get_saved_api_key()
+                )
+                if not api_key:
+                    raise ValueError(
+                        "TYPESAFE_API_KEY required for live Jev search (or switch to Logo Match -> Run Offline Logo Match)."
+                    )
+
+            job_id = uuid.uuid4().hex[:12]
+            board_du = str(req.get("board_data_url") or "").strip()
+            board_id = str(req.get("board_id") or "").strip()
+            logo_du = str(req.get("logo_data_url") or "").strip()
+            logo_id = str(req.get("logo_id") or "").strip()
+            preset_name = str(req.get("preset") or "").strip().lower()
+            sample_board = str(req.get("sample_board") or "").strip().lower()
+            use_sample = bool(req.get("use_sample", False))
+
+            predecoded_board: tuple[bytes, str, str] | None = None
+            board_display_name = str(req.get("board_name") or "").strip()
+            has_live_board = False
+            if board_du:
+                raw_board, board_ext, ctype = decode_data_url_bytes(board_du, ".jpg")
+                predecoded_board = (raw_board, board_ext, ctype)
+                board_display_name = board_display_name or "uploaded_image"
+                has_live_board = True
+            elif board_id:
+                resolved_b = self.store.resolve_board_bytes(board_id)
+                if resolved_b is None:
+                    raise ValueError("Selected image was not found in the local library.")
+                raw_board, board_ext, ctype, b_name = resolved_b
+                predecoded_board = (raw_board, board_ext, ctype)
+                board_display_name = board_display_name or b_name
+                has_live_board = True
+            elif (preset_name == "toys_batch" or sample_board == "toys") and self.toys_board_path.is_file():
+                raw_board = self.toys_board_path.read_bytes()
+                predecoded_board = (raw_board, ".jpg", "image/jpeg")
+                board_display_name = board_display_name or "toys_spread.jpg"
+                has_live_board = True
+            else:
+                board_display_name = board_display_name or self.board_path.name
+
+            board_bgr = self.decode_board(predecoded_board[0]) if predecoded_board is not None else None
+            predecoded_logo: tuple[bytes, str, str, str] | None = None
+            if mode == "logo":
+                if logo_du:
+                    raw_logo, logo_ext, l_ctype = decode_data_url_bytes(logo_du, ".png")
+                    self._decode_image_fn(raw_logo)
+                    l_name = str(req.get("logo_name") or f"logo{logo_ext}").strip() or f"logo{logo_ext}"
+                    predecoded_logo = (raw_logo, logo_ext, l_ctype, l_name)
+                elif logo_id:
+                    resolved_l = self.store.resolve_logo_bytes(logo_id)
+                    if resolved_l is None:
+                        raise ValueError("Selected target logo was not found in the local library.")
                     predecoded_logo = resolved_l
 
-        predecoded_refs: list[tuple[np.ndarray, str]] = []
-        if mode in ("find", "find_all") and not is_demo:
-            raw_ref_ids = req.get("ref_ids")
-            if isinstance(raw_ref_ids, list):
-                seen_refs: set[str] = set()
-                for raw_rid in raw_ref_ids:
-                    rid = str(raw_rid or "").strip()
-                    if not rid or rid in seen_refs:
-                        continue
-                    seen_refs.add(rid)
-                    resolved_ref = self.store.resolve_logo_bytes(rid)
-                    if resolved_ref is None:
-                        raise ValueError(f"Selected target image '{rid}' was not found in the local library.")
-                    raw_ref, _ref_ext, _ref_ctype, ref_name = resolved_ref
-                    ref_bgr = self._decode_image_fn(raw_ref)
-                    predecoded_refs.append((ref_bgr, ref_name))
-                    if len(predecoded_refs) >= 6:
-                        break
+            predecoded_refs: list[tuple[np.ndarray, str]] = []
+            if mode in ("find", "find_all") and not is_demo:
+                raw_ref_ids = req.get("ref_ids")
+                if isinstance(raw_ref_ids, list):
+                    seen_refs: set[str] = set()
+                    for raw_rid in raw_ref_ids:
+                        rid = str(raw_rid or "").strip()
+                        if not rid or rid in seen_refs:
+                            continue
+                        seen_refs.add(rid)
+                        resolved_ref = self.store.resolve_logo_bytes(rid)
+                        if resolved_ref is None:
+                            raise ValueError(f"Selected target image '{rid}' was not found in the local library.")
+                        raw_ref, _ref_ext, _ref_ctype, ref_name = resolved_ref
+                        ref_bgr = self._decode_image_fn(raw_ref)
+                        predecoded_refs.append((ref_bgr, ref_name))
+                        if len(predecoded_refs) >= 6:
+                            break
 
-        job = _HuntJob(job_id=job_id, has_live_board=has_live_board)
-        prev_job: _HuntJob | None = None
-        with self._lock:
-            if self._active_job_id:
-                prev_job = self.jobs.get(self._active_job_id)
-            if len(self.jobs) > 24:
-                oldest = next(iter(self.jobs))
-                self.jobs.pop(oldest, None)
-            self.jobs[job.job_id] = job
-            self._active_job_id = job.job_id
-            if predecoded_board is not None:
-                raw_board, _ext, ctype = predecoded_board
-                if len(self.live_boards) >= 16:
-                    oldest_b = next(iter(self.live_boards))
-                    self.live_boards.pop(oldest_b, None)
-                self.live_boards[job.job_id] = (raw_board, ctype)
-                self.live_board_bytes = raw_board
-                self.live_board_ctype = ctype
-            elif use_sample or not board_du:
-                self.live_board_bytes = b""
-                self.live_board_ctype = "image/jpeg"
+            job = _HuntJob(job_id=job_id, has_live_board=has_live_board, client_id=client_id)
+            prev_job: _HuntJob | None = None
+            superseded = False
+            with self._lock:
+                committed_cgen = self._client_gens.get(client_id) if client_id else None
+                inflight_set = self._inflight_client_gens.get(client_id) if client_id else None
+                latest_cgen = committed_cgen
+                if inflight_set:
+                    top_inflight = max(inflight_set)
+                    latest_cgen = (
+                        top_inflight if latest_cgen is None else max(latest_cgen, top_inflight)
+                    )
+                client_superseded = (
+                    bool(client_id)
+                    and latest_cgen is not None
+                    and (client_gen is None or client_gen < latest_cgen)
+                )
+                if my_gen <= self._active_gen or client_superseded:
+                    superseded = True
+                else:
+                    if wants_save_key:
+                        self.store.save_api_key(raw_req_key)
+                    if self._active_job_id:
+                        prev_job = self.jobs.get(self._active_job_id)
+                    self._active_gen = my_gen
+                    self._active_job_id = job.job_id
+                    if client_id:
+                        self._active_client_id = client_id
+                        if client_gen is not None:
+                            prev_comm = self._client_gens.pop(client_id, None)
+                            self._client_gens[client_id] = (
+                                max(client_gen, prev_comm) if prev_comm is not None else client_gen
+                            )
+                            protected_clients = {
+                                cid
+                                for cid in (
+                                    self._active_client_id,
+                                    client_id,
+                                    *self._inflight_client_gens.keys(),
+                                    *(j.client_id for j in self.jobs.values() if not j.done),
+                                )
+                                if cid
+                            }
+                            while len(self._client_gens) > 64:
+                                evict_cid = next(
+                                    (k for k in self._client_gens if k not in protected_clients),
+                                    None,
+                                )
+                                if evict_cid is None:
+                                    break
+                                self._client_gens.pop(evict_cid, None)
+                    if predecoded_board is not None:
+                        raw_board, _ext, ctype = predecoded_board
+                        if len(self.live_boards) >= 16:
+                            evict_b = next(
+                                (
+                                    jid
+                                    for jid in self.live_boards
+                                    if jid != self._active_job_id
+                                    and (jid not in self.jobs or self.jobs[jid].done)
+                                ),
+                                None,
+                            )
+                            if evict_b is not None:
+                                self.live_boards.pop(evict_b, None)
+                        self.live_boards[job.job_id] = (raw_board, ctype)
+                        self.live_board_bytes = raw_board
+                        self.live_board_ctype = ctype
+                    elif use_sample or not board_du:
+                        self.live_board_bytes = b""
+                        self.live_board_ctype = "image/jpeg"
+                if superseded:
+                    job.cancel()
+                self.jobs[job.job_id] = job
+                self._evict_old_jobs_unlocked()
+        finally:
+            if tracked_inflight and client_id and client_gen is not None:
+                with self._lock:
+                    cur_set = self._inflight_client_gens.get(client_id)
+                    if cur_set is not None:
+                        cur_set.discard(client_gen)
+                        if not cur_set:
+                            self._inflight_client_gens.pop(client_id, None)
+
+        if superseded:
+            return job
 
         if prev_job is not None and not prev_job.done:
             prev_job.cancel()
@@ -493,11 +679,37 @@ class HuntRunner:
     def _run_toys_batch_demo(self, job: _HuntJob, *, fast: bool) -> None:
         """Stream the real recorded multi-category receipt (`example/toys_batch.json`) at 60 FPS."""
         pause = 0.005 if fast else 0.24
-        data = json.loads(self.toys_batch_json.read_text(encoding="utf-8")) if self.toys_batch_json.is_file() else {}
-        bw, bh = 1024, 638
-        if self.toys_board_path.is_file():
+        if not self.has_toys_batch_assets():
+            job.emit(
+                {
+                    "type": "error",
+                    "status": "failed",
+                    "epistemic_status": "failed",
+                    "decision": "missing_demo_assets",
+                    "preset": "toys_batch",
+                    "error": "Recorded Toys Batch demo assets are missing on disk.",
+                }
+            )
+            return
+        try:
+            data = json.loads(self.toys_batch_json.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Invalid Toys Batch demo receipt format.")
             with Image.open(self.toys_board_path) as im:
                 bw, bh = im.size
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            _LOG.warning("Could not load recorded Toys Batch demo assets: %s", exc)
+            job.emit(
+                {
+                    "type": "error",
+                    "status": "failed",
+                    "epistemic_status": "failed",
+                    "decision": "missing_demo_assets",
+                    "preset": "toys_batch",
+                    "error": "Recorded Toys Batch demo assets could not be loaded.",
+                }
+            )
+            return
         query = str(data.get("query") or ", ".join(c.get("query", "") for c in data.get("categories") or []))
         queries = pyramid.parse_find_queries(query)
         categories, matches, counts = normalize_categories_and_matches(data, queries)
@@ -507,6 +719,7 @@ class HuntRunner:
                 "type": "init",
                 "mode": "find_all",
                 "demo": True,
+                "recorded": True,
                 "preset": "toys_batch",
                 "model": demo_model,
                 "query": query,
@@ -565,6 +778,7 @@ class HuntRunner:
                     "score": m["score"],
                     "hidden": m["hidden"],
                     "causal_drop": m["causal_drop"],
+                    "match_kind": m.get("match_kind") or ("causal" if m.get("hidden") is not None else ""),
                     "accepted": True,
                 }
                 ck_ev.update(match_audit(m))
@@ -590,6 +804,7 @@ class HuntRunner:
                 "epistemic_status": epistemic_status({"status": status_str, "matches": matches}),
                 "decision": str(data.get("decision") or "causal_verified_batch"),
                 "demo": True,
+                "recorded": True,
                 "preset": "toys_batch",
                 "model": demo_model,
                 "query": query,
@@ -607,7 +822,8 @@ class HuntRunner:
     def _run_demo_hunt(self, job: _HuntJob, req: dict[str, Any], mode: str) -> None:
         """Stream a 0-key multi-category 4-wave visual hunt using real board geometry."""
         fast = bool(req.get("fast", False))
-        if str(req.get("preset") or "").strip().lower() == "toys_batch" and self.has_toys_batch_assets():
+        preset = str(req.get("preset") or "").strip().lower()
+        if preset == "toys_batch":
             self._run_toys_batch_demo(job, fast=fast)
             return
 
@@ -637,6 +853,8 @@ class HuntRunner:
                 "type": "init",
                 "mode": "find_all" if find_all else "find",
                 "demo": True,
+                "recorded": False,
+                "synthetic_demo": True,
                 "query": query,
                 "categories": cat_names,
                 "size_wh": [bw, bh],
@@ -756,6 +974,7 @@ class HuntRunner:
                     "score": sc,
                     "hidden": hi,
                     "causal_drop": drop,
+                    "match_kind": "causal",
                     "accepted": acc,
                 }
             )
@@ -767,6 +986,7 @@ class HuntRunner:
                     "score": sc,
                     "hidden": hi,
                     "causal_drop": drop,
+                    "match_kind": "causal",
                     "category": c_name,
                     "category_index": c_idx,
                     "category_rank": rank_in_cat,
@@ -810,6 +1030,8 @@ class HuntRunner:
                 "epistemic_status": epistemic_status({"status": status_str, "matches": matches}),
                 "decision": "demo_causal_verified_batch" if len(cat_names) >= 2 else "demo_causal_verified",
                 "demo": True,
+                "recorded": False,
+                "synthetic_demo": True,
                 "model": jev.MODEL,
                 "query": query,
                 "match_count": len(matches),
@@ -856,6 +1078,13 @@ class HuntRunner:
             elif logo_du:
                 lp = decode_data_url(str(logo_du), ".png", tdir, "logo")
                 logo_disp_name = str(req.get("logo_name") or lp.name).strip() or lp.name
+            elif str(req.get("logo_id") or "").strip():
+                resolved_l = self.store.resolve_logo_bytes(str(req["logo_id"]).strip())
+                if resolved_l is None:
+                    raise ValueError("Selected target logo was not found in the local library.")
+                raw_logo, logo_ext, _l_ctype, logo_disp_name = resolved_l
+                lp = tdir / f"logo{logo_ext}"
+                lp.write_bytes(raw_logo)
             else:
                 lp = self.logo_path
                 logo_disp_name = lp.name
@@ -871,6 +1100,7 @@ class HuntRunner:
                     "mode": "logo",
                     "demo": False,
                     "offline": True,
+                    "model": "offline",
                     "query": logo_query,
                     "categories": [logo_query],
                     "size_wh": [bw, bh],
@@ -880,7 +1110,10 @@ class HuntRunner:
             if job.is_cancelled:
                 return
             t0 = time.perf_counter()
-            res = finder.find(board_bgr, logo_bgr, key=None)
+            off_kwargs: dict[str, Any] = {}
+            if "cancel_event" in inspect.signature(finder.find).parameters:
+                off_kwargs["cancel_event"] = job.cancel_event
+            res = finder.find(board_bgr, logo_bgr, key=None, **off_kwargs)
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
             if job.is_cancelled:
                 return
@@ -955,7 +1188,7 @@ class HuntRunner:
 
             has_proposal = bool(matches)
             status_str = "proposal" if has_proposal else "no_candidates"
-            ep_status = "proposal" if has_proposal else "abstained"
+            ep_status = epistemic_status({"status": status_str, "matches": matches}, offline=True)
             cat_list = [
                 {
                     "index": 0,
@@ -976,11 +1209,11 @@ class HuntRunner:
                     "matches": matches,
                 }
             )
-            complete_ev: dict[str, Any] = {
-                "type": "complete",
+            outcome: dict[str, Any] = {
                 "status": status_str,
                 "epistemic_status": ep_status,
                 "decision": "offline_local_proposal" if has_proposal else "no_candidates",
+                "match_kind": "proposal",
                 "demo": False,
                 "offline": True,
                 "model": "offline",
@@ -995,9 +1228,10 @@ class HuntRunner:
                 "metrics": enrich_metrics({"requests": 0, "input_tokens": 0}, model="offline"),
                 "search_ms": float(res.get("local_ms") or elapsed_ms),
             }
+            complete_snapshot = {"type": "complete", **outcome}
             saved_run_id = self._persist_run_now(
                 job,
-                complete_ev,
+                complete_snapshot,
                 mode="logo",
                 query=logo_query,
                 board_name=board_display_name or bp.name,
@@ -1007,6 +1241,15 @@ class HuntRunner:
                 offline=True,
                 model="offline",
             )
+            result_ev: dict[str, Any] = {"type": "result", **outcome}
+            if saved_run_id:
+                result_ev["saved_run_id"] = saved_run_id
+            job.emit(result_ev)
+
+            if job.is_cancelled:
+                return
+
+            complete_ev: dict[str, Any] = {"type": "complete", **outcome}
             if saved_run_id:
                 complete_ev["saved_run_id"] = saved_run_id
                 has_replay = self._attach_replay_from_result(saved_run_id, board_bgr, lp, res)
@@ -1091,7 +1334,15 @@ class HuntRunner:
                         # Hold back pyramid.py's internal pre-metrics 'complete' event.
                         if ev.get("type") == "complete":
                             return
-                        job.emit(ev, secret=api_key)
+                        payload_ev = ev
+                        if (
+                            ev.get("type") == "causal_check"
+                            and not ev.get("match_kind")
+                            and ev.get("hidden") is not None
+                            and ev.get("verification_method") != "logo_rank"
+                        ):
+                            payload_ev = {**ev, "match_kind": "causal"}
+                        job.emit(payload_ev, secret=api_key)
 
                     kwargs: dict[str, Any] = {}
                     if "find_all" in sig_params:
@@ -1102,6 +1353,8 @@ class HuntRunner:
                         kwargs["on_event"] = _on_event
                     if "reference_images" in sig_params and ref_bgrs:
                         kwargs["reference_images"] = ref_bgrs
+                    if "cancel_event" in sig_params:
+                        kwargs["cancel_event"] = job.cancel_event
 
                     result = finder.find_anything(board_bgr, query, api_key, **kwargs)
                     if job.is_cancelled:
@@ -1111,11 +1364,16 @@ class HuntRunner:
                     eff_model = str(result.get("model") or jev.MODEL)
                     ev_evidence = extract_result_evidence(result)
                     status_str = str(result.get("status") or ("found" if matches else "uncertain"))
-                    complete_ev: dict[str, Any] = {
-                        "type": "complete",
+                    find_match_kind = (
+                        str(matches[0].get("match_kind") or "")
+                        if matches
+                        else str(result.get("match_kind") or "")
+                    )
+                    outcome: dict[str, Any] = {
                         "status": status_str,
                         "epistemic_status": epistemic_status({**result, "status": status_str, "matches": matches}),
                         "decision": str(result.get("decision") or ""),
+                        "match_kind": find_match_kind,
                         "demo": False,
                         "model": eff_model,
                         "query": display_query,
@@ -1130,9 +1388,10 @@ class HuntRunner:
                         "search_ms": float(result.get("search_ms") or 0.0),
                         **ev_evidence,
                     }
+                    complete_snapshot = {"type": "complete", **outcome}
                     saved_run_id = self._persist_run_now(
                         job,
-                        complete_ev,
+                        complete_snapshot,
                         mode="find_all" if effective_find_all else "find",
                         query=display_query,
                         board_name=b_name,
@@ -1142,6 +1401,16 @@ class HuntRunner:
                         model=eff_model,
                         secret=api_key,
                     )
+                    # Emit result immediately before slow replay HTML rendering.
+                    result_ev: dict[str, Any] = {"type": "result", **outcome}
+                    if saved_run_id:
+                        result_ev["saved_run_id"] = saved_run_id
+                    job.emit(result_ev, secret=api_key)
+
+                    if job.is_cancelled:
+                        return
+
+                    complete_ev: dict[str, Any] = {"type": "complete", **outcome}
                     if saved_run_id:
                         complete_ev["saved_run_id"] = saved_run_id
                         has_replay = self._attach_replay_from_result(saved_run_id, board_bgr, None, result)
@@ -1157,6 +1426,13 @@ class HuntRunner:
                     elif logo_du:
                         lp = decode_data_url(str(logo_du), ".png", tdir, "logo")
                         logo_display_name = str(req.get("logo_name") or lp.name).strip() or lp.name
+                    elif str(req.get("logo_id") or "").strip():
+                        resolved_l = self.store.resolve_logo_bytes(str(req["logo_id"]).strip())
+                        if resolved_l is None:
+                            raise ValueError("Selected target logo was not found in the local library.")
+                        raw_logo, logo_ext, _l_ctype, logo_display_name = resolved_l
+                        lp = tdir / f"logo{logo_ext}"
+                        lp.write_bytes(raw_logo)
                     else:
                         lp = self.logo_path
                         logo_display_name = str(req.get("logo_name") or lp.name).strip() or lp.name
@@ -1175,13 +1451,18 @@ class HuntRunner:
                     )
                     if job.is_cancelled:
                         return
+                    logo_kwargs: dict[str, Any] = {
+                        "mode": "rank" if where else "auto",
+                        "where": where or None,
+                        "proposal_cache": None if where else self.proposal_cache,
+                    }
+                    if "cancel_event" in inspect.signature(finder.find).parameters:
+                        logo_kwargs["cancel_event"] = job.cancel_event
                     result = finder.find(
                         board_bgr,
                         finder.read_image(lp),
                         api_key,
-                        mode="rank" if where else "auto",
-                        where=where or None,
-                        proposal_cache=None if where else self.proposal_cache,
+                        **logo_kwargs,
                     )
                     if job.is_cancelled:
                         return
@@ -1198,10 +1479,16 @@ class HuntRunner:
                     eff_model = str(result.get("model") or jev.MODEL)
                     ev_evidence = extract_result_evidence(result)
                     status_str = str(result.get("status") or ("found" if matches else "uncertain"))
+                    logo_match_kind = (
+                        str(matches[0].get("match_kind") or "")
+                        if matches
+                        else ("rank" if str(result.get("mode") or "").lower() == "rank" else "")
+                    )
                     outcome: dict[str, Any] = {
                         "status": status_str,
                         "epistemic_status": epistemic_status({**result, "status": status_str, "matches": matches}),
                         "decision": str(result.get("decision") or ""),
+                        "match_kind": logo_match_kind,
                         "demo": False,
                         "model": eff_model,
                         "query": logo_query,
@@ -1254,8 +1541,16 @@ class HuntRunner:
                                 replay_file.read_text(encoding="utf-8"),
                             )
                     except (OSError, RuntimeError, ValueError, TypeError, cv2.error) as exc:
-                        _LOG.warning("Replay artifact export failed (saved run %s preserved): %s", saved_run_id, exc)
-                        export_warning = "Replay export unavailable; run history saved."
+                        if saved_run_id:
+                            _LOG.warning(
+                                "Replay artifact export failed (saved run %s preserved): %s",
+                                saved_run_id,
+                                exc,
+                            )
+                            export_warning = "Replay export unavailable; run history saved."
+                        else:
+                            _LOG.warning("Run history save and replay artifact export both failed: %s", exc)
+                            export_warning = "Run history and replay export unavailable."
 
                     final_complete: dict[str, Any] = {"type": "complete", **outcome}
                     if saved_run_id:
@@ -1268,6 +1563,8 @@ class HuntRunner:
                     if export_warning:
                         final_complete["export_warning"] = export_warning
                     job.emit(final_complete, secret=api_key)
+        except jev.SearchCancelledError:
+            return
         except (cv2.error, OSError, RuntimeError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             if not job.is_cancelled:
                 job.emit(

@@ -86,7 +86,7 @@ from jev_finder.tui.hunt_codec import (
 from jev_finder.tui.hunt_codec import (
     scrub_secret as _scrub_secret,
 )
-from jev_finder.tui.hunt_runner import HuntRunner, _HuntJob
+from jev_finder.tui.hunt_runner import HuntRunner, _HuntJob, parse_strict_bool
 from jev_finder.tui.library_store import LibraryStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -101,6 +101,7 @@ STUDIO_CSP = (
     "img-src 'self' data: blob:; "
     "media-src 'self' blob:; "
     "connect-src 'self'; "
+    "frame-src https://www.youtube.com https://www.youtube-nocookie.com; "
     "style-src 'self' 'unsafe-inline'; "
     "script-src 'self' 'unsafe-inline'; "
     "frame-ancestors 'none'; "
@@ -805,9 +806,24 @@ class WebPreviewServer:
                                 raise ValueError("Missing image payload.")
                             raw_img, ext, _ctype = _decode_data_url_bytes(du, ".jpg")
                             parent._decode_board(raw_img)
-                            resp["item"] = parent._store.add_board(str(req.get("name") or "image"), raw_img, ext)
+                            select_board = parse_strict_bool(req.get("select"), field="select", default=True)
+                            resp["item"] = parent._store.add_board(
+                                str(req.get("name") or "image"),
+                                raw_img,
+                                ext,
+                                select=select_board,
+                            )
                         elif path == "/api/library/boards/select":
-                            parent._store.select_board(str(req.get("id") or "").strip())
+                            raw_sgen = req.get("selection_gen")
+                            if raw_sgen is not None and (
+                                isinstance(raw_sgen, bool) or not isinstance(raw_sgen, int)
+                            ):
+                                raise ValueError("Invalid selection_gen: expected integer.")
+                            parent._store.select_board(
+                                str(req.get("id") or "").strip(),
+                                client_id=str(req.get("client_id") or "").strip()[:64],
+                                selection_gen=int(raw_sgen) if raw_sgen is not None else None,
+                            )
                         elif path == "/api/library/boards/delete":
                             parent._store.remove_board(str(req.get("id") or "").strip())
                         elif path == "/api/library/logos":
@@ -874,9 +890,52 @@ class WebPreviewServer:
                         req = json.loads(raw.decode("utf-8"))
                         if not isinstance(req, dict):
                             raise TypeError("Expected JSON object.")
+                        raw_mode_val = req.get("mode")
+                        raw_mode = str(raw_mode_val).strip().lower() if raw_mode_val is not None else ""
+                        offline_req = (
+                            parse_strict_bool(req.get("offline"), field="offline") or raw_mode == "offline"
+                        )
+                        demo_req = parse_strict_bool(req.get("demo"), field="demo") or raw_mode == "demo"
+                        if demo_req:
+                            raise ValueError(
+                                "Demo playback is only supported on /api/search/start or /api/search/stream."
+                            )
                         board_du = str(req.get("board_data_url") or "")
                         logo_du = req.get("logo_data_url")
-                        prompt = str(req.get("prompt") or "").strip()
+                        prompt = str(req.get("prompt") or req.get("query") or "").strip()
+                        if offline_req:
+                            if raw_mode not in ("", "logo", "offline"):
+                                raise ValueError(
+                                    f"Offline mode only supports Logo Match (got mode={raw_mode!r})."
+                                )
+                            if not board_du:
+                                raise ValueError("Missing scene image.")
+                            if not logo_du:
+                                raise ValueError(
+                                    "Offline mode requires a target logo image; live text search cannot run offline."
+                                )
+                            if prompt:
+                                raise ValueError("Offline logo match does not support text prompt or --where filters.")
+                            from jev_finder import finder
+
+                            raw_board, board_ext, ctype = _decode_data_url_bytes(board_du, ".jpg")
+                            raw_logo, logo_ext, _ = _decode_data_url_bytes(str(logo_du), ".png")
+                            board_bgr = _decode_image_bgr(raw_board, suffix=board_ext)
+                            logo_bgr = _decode_image_bgr(raw_logo, suffix=logo_ext)
+                            result = finder.find(board_bgr, logo_bgr, key=None)
+                            parent._runner.set_latest_live_board(raw_board, ctype)
+                            self._send_json({"ok": True, "result": result, "saved_dir": ""})
+                            return
+
+                        if raw_mode and raw_mode not in ("logo", "find", "find_all"):
+                            raise ValueError(
+                                f"Unsupported search mode {raw_mode!r}. Expected 'logo', 'find', or 'find_all'."
+                            )
+                        if raw_mode == "logo" and not logo_du:
+                            raise ValueError("Logo mode requires a target logo image.")
+                        if raw_mode in ("find", "find_all") and logo_du:
+                            raise ValueError("Cannot combine logo_data_url with find mode.")
+
                         secret_for_scrub = str(req.get("api_key") or "").strip()
                         api_key = secret_for_scrub or os.environ.get("TYPESAFE_API_KEY", "").strip()
                         if not board_du:

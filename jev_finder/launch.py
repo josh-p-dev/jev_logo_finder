@@ -168,6 +168,10 @@ def main(argv: list[str] | None = None) -> int:
         args.export.parent.mkdir(parents=True, exist_ok=True)
         frame.save(args.export, format="PNG", optimize=True)
         print(args.export)
+        if is_live:
+            if payload.epistemic_status == "failed" or payload.status == "failed":
+                return int(payload.exit_code) if payload.exit_code > 0 else 1
+            return int(payload.exit_code) if payload.exit_code >= 0 else 1
         return 0
 
     config = AppConfig(

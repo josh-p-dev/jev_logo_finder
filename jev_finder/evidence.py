@@ -1,8 +1,8 @@
 """Unified epistemic verification record and evidence normalization.
 
 Provides a single honest contract mapping every solver result into one of six
-canonical epistemic states (``proposal``, ``verified_match``, ``incomplete``,
-``ambiguous``, ``abstained``, ``failed``), normalizing PR #112 and PR #126
+canonical epistemic states (``verified``, ``proposal``, ``ambiguous``,
+``no_match``, ``partial``, ``failed``), normalizing PR #112 and PR #126
 audit telemetry losslessly, and resolving model/date-aware USD cost via
 ``jev.estimate_cost_usd`` while preserving archived ``metrics.cost_usd``.
 """
@@ -22,16 +22,23 @@ import numpy as np
 from jev_finder import jev
 from jev_finder.imaging import read_image
 
-EPISTEMIC_STATES: tuple[str, ...] = (
+EPISTEMIC_STATUSES: tuple[str, ...] = (
+    "verified",
     "proposal",
-    "verified_match",
-    "incomplete",
     "ambiguous",
-    "abstained",
+    "no_match",
+    "partial",
     "failed",
 )
+EPISTEMIC_STATES = EPISTEMIC_STATUSES
+LEGACY_EPISTEMIC_ALIASES: dict[str, str] = {
+    "verified_match": "verified",
+    "abstained": "no_match",
+    "incomplete": "partial",
+}
 
 AUDIT_ROW_KEYS: tuple[str, ...] = (
+    "match_kind",
     "identity_choice",
     "centered_identity_choice",
     "identity_exact_prob",
@@ -96,8 +103,10 @@ BOARD_POSITION_KEYS: tuple[str, ...] = (
 
 RELOCATION_KEYS: tuple[str, ...] = (
     "view",
+    "region",
     "detail",
     "show",
+    "hide",
     "score",
     "hidden",
     "drop",
@@ -112,6 +121,25 @@ RELOCATION_KEYS: tuple[str, ...] = (
 
 _FAILED_STATUSES = frozenset({"failed", "error", "cancelled", "canceled"})
 _AMBIGUOUS_DECISIONS = frozenset({"ambiguous_rank", "ambiguous_match"})
+_RANK_DECISIONS = frozenset(
+    {"verified_rank", "verified_comparative", "ambiguous_rank", "comparative_veto", "clear_pair"}
+)
+_RANK_MATCH_KINDS = frozenset({"rank", "logo_rank"})
+
+
+def _is_rank_decision(result: Mapping[str, Any]) -> bool:
+    mode = str(result.get("mode") or "").strip().lower()
+    decision = str(result.get("decision") or "").strip().lower()
+    match_kind = str(result.get("match_kind") or "").strip().lower()
+    verif = str(result.get("verification_method") or "").strip().lower()
+    if decision.startswith("causal_"):
+        return False
+    return (
+        mode == "rank"
+        or decision in _RANK_DECISIONS
+        or match_kind in _RANK_MATCH_KINDS
+        or verif == "logo_rank"
+    )
 
 
 def _is_finite_number(value: Any) -> bool:
@@ -148,7 +176,7 @@ def _norm_relocations(raw: Any) -> list[dict[str, Any]]:
             if key not in entry:
                 continue
             val = entry[key]
-            if key in ("box_xywh", "proposal", "estimate"):
+            if key in ("region", "box_xywh", "proposal", "estimate"):
                 norm = _norm_box(val)
                 item[key] = norm if norm is not None else val
             else:
@@ -246,31 +274,42 @@ def copy_screen_rank_fields(recorded: Mapping[str, Any], target: dict[str, Any])
 
 def is_truncated(result: Mapping[str, Any]) -> bool:
     """Return True when a search or any of its categories stopped early."""
-    raw = result.get("truncated")
-    if isinstance(raw, bool):
-        if raw:
-            return True
-    elif raw:
+    if bool(result.get("truncated")):
         return True
-    if raw is None:
-        categories = result.get("categories")
-        if isinstance(categories, Sequence) and not isinstance(categories, (str, bytes)):
-            for cat in categories:
-                if isinstance(cat, Mapping) and bool(cat.get("truncated")):
-                    return True
+    categories = result.get("categories")
+    if isinstance(categories, Sequence) and not isinstance(categories, (str, bytes)):
+        for cat in categories:
+            if isinstance(cat, Mapping) and bool(cat.get("truncated")):
+                return True
     return False
 
 
-def epistemic_status(result: Mapping[str, Any]) -> str:
+def normalize_epistemic_status(value: Any, *, default: str = "no_match") -> str:
+    """Normalize a canonical or legacy epistemic status string."""
+    raw = str(value).strip().lower() if value is not None else ""
+    if raw in EPISTEMIC_STATUSES:
+        return raw
+    if raw in LEGACY_EPISTEMIC_ALIASES:
+        return LEGACY_EPISTEMIC_ALIASES[raw]
+    return default
+
+
+def classify_epistemic_status(
+    result: Mapping[str, Any],
+    *,
+    offline: bool | None = None,
+) -> str:
     """Map any solver result into one of the six canonical epistemic states.
 
     States:
-      - ``"failed"``: error or cancellation
-      - ``"proposal"``: offline local proposal only (never live-verified)
-      - ``"incomplete"``: ``truncated == True`` (even if partial hits exist)
+      - ``"failed"``: error or cancellation (always takes precedence)
+      - ``"proposal"``: offline local proposal with hit(s) (never live-verified)
+      - ``"partial"``: ``truncated == True`` at top-level or any category
       - ``"ambiguous"``: ``decision`` in ``("ambiguous_rank", "ambiguous_match")``
-      - ``"verified_match"``: live ``status == "found"`` without truncation
-      - ``"abstained"``: ``status`` in ``("uncertain", "no_candidates")`` or no match
+        or ``status == "ambiguous"``
+      - ``"verified"``: live ``status == "found"`` with hit(s) and without truncation
+      - ``"no_match"``: ``status`` in ``("uncertain", "no_candidates", "no_match")``
+        or no recorded match
     """
     if not isinstance(result, Mapping):
         raise TypeError("Expected a mapping for solver result")
@@ -279,7 +318,6 @@ def epistemic_status(result: Mapping[str, Any]) -> str:
     decision = str(result.get("decision") or "").strip().lower()
     mode = str(result.get("mode") or "").strip().lower()
     requested_mode = str(result.get("requested_mode") or "").strip().lower()
-    offline_flag = bool(result.get("offline"))
 
     if (
         status in _FAILED_STATUSES
@@ -297,28 +335,52 @@ def epistemic_status(result: Mapping[str, Any]) -> str:
         and not isinstance(raw_matches, (str, bytes))
         and len(raw_matches) > 0
     )
+    has_category_matches = False
+    categories = result.get("categories")
+    if isinstance(categories, Sequence) and not isinstance(categories, (str, bytes)):
+        for cat in categories:
+            if not isinstance(cat, Mapping):
+                continue
+            if cat.get("box_xywh") is not None:
+                has_category_matches = True
+                break
+            cat_matches = cat.get("matches")
+            if (
+                isinstance(cat_matches, Sequence)
+                and not isinstance(cat_matches, (str, bytes))
+                and len(cat_matches) > 0
+            ):
+                has_category_matches = True
+                break
+    has_hit = has_box or has_matches or has_category_matches
 
-    if status == "proposal":
-        return "proposal"
-    if (mode == "offline" or requested_mode == "offline" or offline_flag) and (
-        status not in ("uncertain", "no_candidates") and (has_box or has_matches)
-    ):
-        return "proposal"
+    is_offline = (
+        bool(offline)
+        if offline is not None
+        else (mode == "offline" or requested_mode == "offline" or bool(result.get("offline")))
+    )
+    if status == "proposal" or is_offline:
+        if has_hit and status not in ("uncertain", "no_candidates", "no_match", "abstained"):
+            return "proposal"
+        return "no_match"
 
     if is_truncated(result):
-        return "incomplete"
+        return "partial"
 
     if decision in _AMBIGUOUS_DECISIONS or status == "ambiguous":
         return "ambiguous"
 
-    if status == "found":
-        if has_box or has_matches or (
-            "box_xywh" not in result and "matches" not in result
-        ):
-            return "verified_match"
-        return "abstained"
+    if status == "found" and has_hit:
+        return "verified"
 
-    return "abstained"
+    raw_epi = str(result.get("epistemic_status") or "").strip()
+    if not status and raw_epi:
+        return normalize_epistemic_status(raw_epi)
+
+    return "no_match"
+
+
+epistemic_status = classify_epistemic_status
 
 
 def _infer_input_tokens_from_calls(result: Mapping[str, Any]) -> int | None:
@@ -390,7 +452,7 @@ def compute_board_sha256(board: np.ndarray | bytes | bytearray | Path | str) -> 
     return hasher.hexdigest()
 
 
-def _normalize_match_row(row: Mapping[str, Any]) -> dict[str, Any]:
+def _normalize_match_row(row: Mapping[str, Any], *, is_rank: bool = False) -> dict[str, Any]:
     base_keys = (
         "box_xywh",
         "center_xy",
@@ -415,10 +477,16 @@ def _normalize_match_row(row: Mapping[str, Any]) -> dict[str, Any]:
         else:
             out[key] = val
     copy_audit_fields(row, out)
+    row_kind = str(out.get("match_kind") or "").strip().lower()
+    row_verif = str(out.get("verification_method") or "").strip().lower()
+    if is_rank or row_kind in _RANK_MATCH_KINDS or row_verif == "logo_rank":
+        out["hidden"] = None
+        out["causal_drop"] = None
+        out["match_kind"] = row_kind if row_kind in _RANK_MATCH_KINDS else "rank"
     return out
 
 
-def _normalize_check_row(row: Mapping[str, Any]) -> dict[str, Any]:
+def _normalize_check_row(row: Mapping[str, Any], *, is_rank: bool = False) -> dict[str, Any]:
     base_keys = (
         "box_xywh",
         "score",
@@ -445,6 +513,12 @@ def _normalize_check_row(row: Mapping[str, Any]) -> dict[str, Any]:
         if extra in row:
             out[extra] = row[extra]
     copy_audit_fields(row, out)
+    row_kind = str(out.get("match_kind") or "").strip().lower()
+    row_verif = str(out.get("verification_method") or "").strip().lower()
+    if is_rank or row_kind in _RANK_MATCH_KINDS or row_verif == "logo_rank":
+        out["hidden"] = None
+        out["causal_drop"] = None
+        out["match_kind"] = row_kind if row_kind in _RANK_MATCH_KINDS else "rank"
     return out
 
 
@@ -476,12 +550,13 @@ def normalize_evidence(
     *,
     board_sha256: str | None = None,
     as_of: datetime | None = None,
+    offline: bool | None = None,
 ) -> dict[str, Any]:
     """Return a typed, loss-free epistemic evidence summary for any solver result."""
     if not isinstance(result, Mapping):
         raise ValueError("Expected a solver result mapping")
 
-    epi = epistemic_status(result)
+    epi = classify_epistemic_status(result, offline=offline)
     truncated = is_truncated(result)
     stop_reason = result.get("stop_reason")
     if stop_reason is None and truncated:
@@ -491,13 +566,14 @@ def normalize_evidence(
                 stop_reason = cat["stop_reason"]
                 break
 
+    is_rank_res = _is_rank_decision(result)
     raw_matches = [
-        _normalize_match_row(r)
+        _normalize_match_row(r, is_rank=is_rank_res)
         for r in (result.get("matches") or [])
         if isinstance(r, Mapping)
     ]
     raw_checks = [
-        _normalize_check_row(r)
+        _normalize_check_row(r, is_rank=is_rank_res)
         for r in (result.get("checks") or [])
         if isinstance(r, Mapping)
     ]
@@ -542,9 +618,9 @@ def normalize_evidence(
 
     box = _norm_box(result.get("box_xywh"))
     center = _norm_xy(result.get("center_xy"))
-    verified = epi == "verified_match"
+    verified = epi == "verified"
     verified_box = box if verified else None
-    verified_matches = raw_matches if epi in ("verified_match", "incomplete") else []
+    verified_matches = raw_matches if epi in ("verified", "partial") else []
 
     size_wh_raw = result.get("size_wh")
     size_wh = (
@@ -553,6 +629,13 @@ def normalize_evidence(
         and len(size_wh_raw) == 2
         and all(_is_finite_number(v) for v in size_wh_raw)
         else None
+    )
+
+    lifted_match_kind = _lift("match_kind")
+    if is_rank_res and str(lifted_match_kind or "").strip().lower() not in _RANK_MATCH_KINDS:
+        lifted_match_kind = "rank"
+    strip_top_causal = (
+        is_rank_res or str(lifted_match_kind or "").strip().lower() in _RANK_MATCH_KINDS
     )
 
     return {
@@ -581,8 +664,8 @@ def normalize_evidence(
             else None
         ),
         "presence": result.get("presence"),
-        "hidden": result.get("hidden"),
-        "causal_drop": result.get("causal_drop"),
+        "hidden": None if strip_top_causal else result.get("hidden"),
+        "causal_drop": None if strip_top_causal else result.get("causal_drop"),
         "comparative": normalize_comparative(result.get("comparative")),
         "truncated": truncated,
         "stop_reason": stop_reason,
@@ -591,6 +674,7 @@ def normalize_evidence(
         "context_mode": result.get("context_mode"),
         "eligible_count": result.get("eligible_count"),
         "verified_visual_count": result.get("verified_visual_count"),
+        "match_kind": lifted_match_kind,
         "verification_method": _lift("verification_method"),
         "identity_choice": _lift("identity_choice"),
         "centered_identity_choice": _lift("centered_identity_choice"),
@@ -636,8 +720,14 @@ class VerificationRecord:
         *,
         board_sha256: str | None = None,
         as_of: datetime | None = None,
+        offline: bool | None = None,
     ) -> VerificationRecord:
-        summary = normalize_evidence(result, board_sha256=board_sha256, as_of=as_of)
+        summary = normalize_evidence(
+            result,
+            board_sha256=board_sha256,
+            as_of=as_of,
+            offline=offline,
+        )
         box = summary["box_xywh"]
         vbox = summary["verified_box_xywh"]
         return cls(

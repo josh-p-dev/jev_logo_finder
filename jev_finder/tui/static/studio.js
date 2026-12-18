@@ -46,6 +46,7 @@
   const promptHint = document.getElementById("prompt-hint");
   const workspaceImg = new Image();
   let workspaceImgReady = false;
+  let boardLoadError = false;
   let workspaceImgLabel = "TypeSafe Board";
   let libraryState = {
     boards: [],
@@ -70,12 +71,15 @@
   let hasTerminalHost = false;
   let huntGen = 0;
   let libraryGen = 0;
+  let boardSelectionGen = 0;
   let activeJobId = "";
+  const clientSessionId = "s_" + Math.random().toString(36).slice(2, 10) + "_" + Date.now().toString(36);
 
   // Offscreen GPU-cached buffers
   const boardImg = new Image();
   const liveBoardImg = new Image();
   let boardReady = false, liveBoardReady = false;
+  let boardImgError = "", liveBoardError = "", workspaceImgError = "";
 
   const prevSnapCanvas = document.createElement("canvas");
   prevSnapCanvas.width = W; prevSnapCanvas.height = H;
@@ -313,10 +317,18 @@
 
   function clamp01(v) { return v <= 0 ? 0 : (v >= 1 ? 1 : v); }
 
-  boardImg.onload = () => { boardReady = true; };
+  boardImg.onload = () => { boardReady = true; boardImgError = ""; };
+  boardImg.onerror = () => { boardReady = false; boardImgError = "Could not load default board image."; };
   workspaceImg.onload = () => {
     workspaceImgReady = true;
+    boardLoadError = false;
+    workspaceImgError = "";
     wsCam.revealAt = performance.now() / 1000;
+  };
+  workspaceImg.onerror = () => {
+    workspaceImgReady = false;
+    boardLoadError = true;
+    workspaceImgError = "Could not load selected board image.";
   };
   boardImg.src = "/api/board";
 
@@ -801,9 +813,9 @@
       if (isMuted) {
         postYT("mute");
         audioBanner.style.display = "none";
-      } else {
-        mountYT(audioUnlocked);
-        if (audioUnlocked) playYTUnmuted();
+      } else if (audioUnlocked) {
+        mountYT(true);
+        playYTUnmuted();
       }
     }
   }
@@ -1230,8 +1242,10 @@
     progress: 0,
     progressGoal: 0,
     isDemo: false,
+    isRecordedDemo: false,
     isOffline: false,
     isReplay: false,
+    model: "",
     proposals: 0,
     mode: "find_all",
     viewMode: "inspect",
@@ -1273,8 +1287,8 @@
     vetoTargets: [],
     rankedVetoes: [],
     requests: 0,
-    tokens: 0,
-    costUsd: 0,
+    tokens: null,
+    costUsd: null,
     searchMs: 0,
     savedDir: "",
     useLiveImg: false,
@@ -1377,13 +1391,175 @@
     hunt.categoryCounts = counts;
   }
 
+  const EPISTEMIC_STATUSES = new Set(["verified", "proposal", "ambiguous", "no_match", "partial", "failed"]);
+  const LEGACY_EPISTEMIC_ALIASES = {
+    verified_match: "verified",
+    abstained: "no_match",
+    incomplete: "partial",
+  };
+  const FAILED_STATUSES = new Set(["failed", "error", "cancelled", "canceled"]);
+  const AMBIGUOUS_DECISIONS = new Set(["ambiguous_rank", "ambiguous_match"]);
+  const RANK_DECISIONS = new Set([
+    "verified_rank",
+    "verified_comparative",
+    "clear_pair",
+    "ambiguous_rank",
+    "comparative_veto",
+  ]);
+  function normalizeEpistemicStatus(value, fallback = "") {
+    const raw = String(value ?? "").trim().toLowerCase();
+    if (!raw) return fallback;
+    if (EPISTEMIC_STATUSES.has(raw)) return raw;
+    if (Object.prototype.hasOwnProperty.call(LEGACY_EPISTEMIC_ALIASES, raw)) {
+      return LEGACY_EPISTEMIC_ALIASES[raw];
+    }
+    return fallback || "no_match";
+  }
+
+  function isRankDecision(val) {
+    return RANK_DECISIONS.has(String(val ?? "").trim().toLowerCase());
+  }
+
+  function isRankMatchKind(val) {
+    const k = String(val ?? "").trim().toLowerCase();
+    return k === "rank" || k === "logo_rank";
+  }
+
+  function isRankCheckOrItem(item) {
+    if (!item || typeof item !== "object") return false;
+    return (
+      isRankMatchKind(item.match_kind) ||
+      isRankMatchKind(item.matchKind) ||
+      item.verificationMethod === "logo_rank" ||
+      item.verification_method === "logo_rank" ||
+      isRankDecision(item.decision) ||
+      String(item.mode ?? "").trim().toLowerCase() === "rank"
+    );
+  }
+
+  function classifyEpistemicStatus(ev, fallbackOffline = false) {
+    if (!ev || typeof ev !== "object") return "no_match";
+    const status = String(ev.status ?? "").trim().toLowerCase();
+    const decision = String(ev.decision ?? "").trim().toLowerCase();
+    const mode = String(ev.mode ?? "").trim().toLowerCase();
+    const reqMode = String(ev.requested_mode ?? "").trim().toLowerCase();
+    const explicitEpi = normalizeEpistemicStatus(ev.epistemic_status, "");
+
+    if (
+      FAILED_STATUSES.has(status) ||
+      FAILED_STATUSES.has(decision) ||
+      Boolean(ev.error) ||
+      Boolean(ev.cancelled) ||
+      Boolean(ev.canceled) ||
+      explicitEpi === "failed"
+    ) {
+      return "failed";
+    }
+
+    const cats = Array.isArray(ev.categories) ? ev.categories : [];
+    const hasMatches = Array.isArray(ev.matches) && ev.matches.length > 0;
+    const hasBox = Array.isArray(ev.box_xywh) && ev.box_xywh.length === 4;
+    const hasCatMatches = cats.some(c => c && (
+      (Array.isArray(c.matches) && c.matches.length > 0) ||
+      (Array.isArray(c.box_xywh) && c.box_xywh.length === 4)
+    ));
+    const hasHit = hasMatches || hasBox || hasCatMatches || Number(ev.match_count || 0) > 0;
+
+    const isOff = Boolean(ev.offline ?? fallbackOffline) || mode === "offline" || reqMode === "offline";
+    if (status === "proposal" || isOff || explicitEpi === "proposal") {
+      if (hasHit && !["uncertain", "no_candidates", "no_match", "abstained"].includes(status)) {
+        return "proposal";
+      }
+      return "no_match";
+    }
+
+    const catTrunc = cats.some(c => c && Boolean(c.truncated));
+    if (Boolean(ev.truncated) || catTrunc || explicitEpi === "partial") {
+      return "partial";
+    }
+
+    if (AMBIGUOUS_DECISIONS.has(decision) || status === "ambiguous" || explicitEpi === "ambiguous") {
+      return "ambiguous";
+    }
+
+    if ((status === "found" || (!status && (!explicitEpi || explicitEpi === "verified"))) && hasHit) {
+      return "verified";
+    }
+
+    if (!status && explicitEpi) {
+      return explicitEpi;
+    }
+
+    return "no_match";
+  }
+
+  function currentEpistemicStatus() {
+    const stored = normalizeEpistemicStatus(hunt.epistemicStatus, "");
+    if (hunt.running && !hunt.done) {
+      if (hunt.isOffline || stored === "proposal") return "proposal";
+      return "";
+    }
+    if (!hunt.done) return stored;
+    if (stored) return stored;
+    return classifyEpistemicStatus({
+      status: hunt.status,
+      decision: hunt.decision,
+      error: hunt.error,
+      offline: hunt.isOffline,
+      truncated: hunt.truncated,
+      matches: hunt.matches,
+      categories: hunt.categories,
+    }, hunt.isOffline);
+  }
+
+  function isProposalMatchOrState(item) {
+    if (isProposalState()) return true;
+    if (!item || typeof item !== "object") return false;
+    const k = String(item.match_kind ?? "").trim().toLowerCase();
+    return k === "proposal" || k === "offline_proposal" || normalizeEpistemicStatus(item.epistemic_status, "") === "proposal";
+  }
+
+  function hasExplicitCausalProof(item) {
+    if (!item || typeof item !== "object") return false;
+    if (hunt.isOffline || isProposalMatchOrState(item) || isRankCheckOrItem(item)) return false;
+    const hide = item.hidden;
+    const drop = item.causal_drop !== undefined ? item.causal_drop : item.causalDrop;
+    return (
+      hide !== null &&
+      hide !== undefined &&
+      Number.isFinite(Number(hide)) &&
+      drop !== null &&
+      drop !== undefined &&
+      Number.isFinite(Number(drop))
+    );
+  }
+
+  function isRankWorkflow() {
+    if (hunt.checks.some(isRankCheckOrItem) || hunt.matches.some(isRankCheckOrItem)) return true;
+    return hunt.mode === "logo" && !hunt.isOffline && !hunt.checks.some(hasExplicitCausalProof);
+  }
+
+  function formatTokensUpper(tok) {
+    return tok != null && Number.isFinite(Number(tok)) ? `${Number(tok).toLocaleString()} TOK` : "— TOK";
+  }
+
+  function formatTokensLower(tok) {
+    return tok != null && Number.isFinite(Number(tok)) ? `${Number(tok).toLocaleString()} tok` : "— tok";
+  }
+
+  function formatCostUsd(cost) {
+    return cost != null && Number.isFinite(Number(cost)) ? `$${Number(cost).toFixed(6)}` : "$—";
+  }
+
   function inspectionItems() {
     return hunt.alternatives.length ? hunt.alternatives : hunt.matches;
   }
 
   function isProposalState() {
+    const normEpi = currentEpistemicStatus();
+    if (normEpi === "failed") return false;
     return hunt.matches.length > 0 && (
-      hunt.isOffline || hunt.epistemicStatus === "proposal" || hunt.status === "proposal"
+      hunt.isOffline || normEpi === "proposal" || hunt.status === "proposal"
     );
   }
 
@@ -1582,8 +1758,10 @@
     hunt.ribbonDismissed = false;
     hunt.progress = hunt.progressGoal = 0;
     hunt.isDemo = Boolean(opts.isDemo);
+    hunt.isRecordedDemo = Boolean(opts.isRecordedDemo ?? opts.isDemo);
     hunt.isOffline = Boolean(opts.isOffline);
     hunt.isReplay = Boolean(opts.isReplay);
+    hunt.model = String(opts.model || (hunt.isOffline ? "offline" : ""));
     hunt.proposals = 0;
     hunt.mode = opts.mode || "find_all";
     hunt.viewMode = "inspect";
@@ -1628,8 +1806,8 @@
     hunt.vetoTargets = [];
     hunt.rankedVetoes = [];
     hunt.requests = 0;
-    hunt.tokens = 0;
-    hunt.costUsd = 0;
+    hunt.tokens = null;
+    hunt.costUsd = null;
     hunt.searchMs = 0;
     hunt.savedDir = "";
     hunt.useLiveImg = Boolean(opts.useLiveImg);
@@ -1817,7 +1995,14 @@
     if (kind === "init") {
       hunt.mode = ev.mode || hunt.mode;
       hunt.isDemo = Boolean(ev.demo ?? hunt.isDemo);
+      hunt.isRecordedDemo = Boolean(
+        ev.recorded === true ||
+        ev.preset === "toys_batch" ||
+        (hunt.isDemo && ev.recorded !== false && !ev.synthetic_demo)
+      );
       hunt.isOffline = Boolean(ev.offline ?? hunt.isOffline);
+      if (ev.model) hunt.model = String(ev.model);
+      else if (hunt.isOffline) hunt.model = "offline";
       if (ev.query) hunt.query = ev.query;
       if (Array.isArray(ev.categories)) {
         ev.categories.forEach((q, idx) => {
@@ -1845,6 +2030,7 @@
       hunt.categoryCounts[slot.query] = slot.count;
     } else if (kind === "offline_proposal") {
       hunt.isOffline = true;
+      hunt.model = "offline";
       hunt.epistemicStatus = "proposal";
       hunt.wave = 1;
       hunt.stepNum = 2;
@@ -1926,14 +2112,30 @@
       hunt.stageHead = `WAVE 2 · FOCUS LOCK (${hunt.refineCount} SHORTLISTED)`;
       hunt.storyLine = "Jev checks close-up crops of the strongest candidates before the erase test.";
     } else if (kind === "causal_check") {
-      hunt.wave = Math.max(hunt.wave, 3);
-      hunt.stepNum = 3;
+      const isRankCheck = (
+        ev.verification_method === "logo_rank" ||
+        isRankMatchKind(ev.match_kind) ||
+        isRankDecision(ev.decision) ||
+        String(ev.mode ?? "").trim().toLowerCase() === "rank"
+      );
+      const isOfflineEv = hunt.isOffline
+        || ev.offline === true
+        || String(ev.match_kind || "").toLowerCase() === "proposal"
+        || String(ev.match_kind || "").toLowerCase() === "offline_proposal";
+      hunt.wave = Math.max(hunt.wave, isOfflineEv ? 1 : 3);
+      hunt.stepNum = isOfflineEv ? 2 : 3;
       const box = ev.box_xywh || ev.region_xywh;
-      const show = Number(ev.score ?? 0);
-      const isRankCheck = ev.verification_method === "logo_rank";
-      const hasCausalHide = !hunt.isOffline && !isRankCheck && ev.hidden != null;
-      const hide = hasCausalHide ? Number(ev.hidden) : 0;
-      const drop = hasCausalHide ? Number(ev.causal_drop ?? (show - hide)) : 0;
+      const show = ev.score != null && Number.isFinite(Number(ev.score)) ? Number(ev.score) : null;
+      const hasCausalHide = !isOfflineEv && !isRankCheck && ev.hidden != null && Number.isFinite(Number(ev.hidden));
+      const hide = hasCausalHide ? Number(ev.hidden) : null;
+      const drop = hasCausalHide
+        ? (ev.causal_drop != null && Number.isFinite(Number(ev.causal_drop))
+          ? Number(ev.causal_drop)
+          : (show != null ? show - hide : null))
+        : null;
+      const matchKind = isOfflineEv
+        ? "offline_proposal"
+        : (isRankCheck ? (ev.match_kind || "logo_rank") : (ev.match_kind || (hasCausalHide ? "causal" : "")));
       const acc = Boolean(ev.accepted);
       const cIdx = Number(ev.category_index ?? 0);
       const cName = ev.category || (hunt.categories[cIdx]?.query) || hunt.query;
@@ -1942,6 +2144,7 @@
       if (Array.isArray(box) && box.length === 4) {
         const audit = {
           ...matchAudit(ev),
+          match_kind: matchKind,
           max_distance: ev.max_distance == null ? hunt.maxDistance : Number(ev.max_distance),
           identity_subject: ev.identity_subject,
           identity_literal: ev.identity_literal,
@@ -1949,52 +2152,83 @@
           causal_passed: ev.causal_passed,
           rejection_reasons: Array.isArray(ev.rejection_reasons) ? ev.rejection_reasons : [],
         };
-        hunt.checks.push({
-          ...audit,
-          index: Number(ev.index ?? hunt.checks.length),
-          regionBox: ev.region_xywh || box,
-          firstProposal: ev.geometry_passed === false ? (ev.first_check?.proposal ?? ev.proposal) : null,
-          box,
-          score: show,
-          hidden: hide,
-          causalDrop: drop,
-          accepted: acc,
-          category: cName,
-          categoryIndex: cIdx,
-          addedAt: nowS,
-        });
-        const total = ev.total || hunt.refineCount;
-        const fraction = total ? clamp01((ev.done || hunt.checks.length) / total) : 0;
-        hunt.progressGoal = Math.max(hunt.progressGoal, (2 + fraction) / 3);
-        if (acc) {
-          hunt.matches.push({
-            box_xywh: box,
-            center_xy: [Math.round(box[0] + box[2] / 2), Math.round(box[1] + box[3] / 2)],
+        if (isOfflineEv) {
+          hunt.epistemicStatus = "proposal";
+          if (acc) {
+            hunt.matches = [{
+              box_xywh: box,
+              center_xy: [Math.round(box[0] + box[2] / 2), Math.round(box[1] + box[3] / 2)],
+              score: show,
+              correlation: show,
+              hidden: null,
+              causal_drop: null,
+              match_kind: "offline_proposal",
+              epistemic_status: "proposal",
+              category: cName,
+              category_index: cIdx,
+              category_rank: 1,
+              ...audit,
+            }];
+            syncCategoriesFromMatches();
+            hunt.pendingLoupeFocus = { box, matchIdx: 0 };
+          }
+        } else {
+          hunt.checks.push({
+            ...audit,
+            index: Number(ev.index ?? hunt.checks.length),
+            regionBox: ev.region_xywh || box,
+            firstProposal: ev.geometry_passed === false ? (ev.first_check?.proposal ?? ev.proposal) : null,
+            box,
             score: show,
             hidden: hide,
+            causalDrop: drop,
             causal_drop: drop,
+            accepted: acc,
             category: cName,
-            category_index: cIdx,
-            ...audit,
+            categoryIndex: cIdx,
+            addedAt: nowS,
           });
-          syncCategoriesFromMatches();
-          hunt.pendingLoupeFocus = { box, matchIdx: hunt.matches.length - 1 };
-        } else {
-          hunt.rankedVetoes.push(hunt.checks.length - 1);
-          hunt.rankedVetoes.sort((a, b) => hunt.checks[b].score - hunt.checks[a].score);
+          const total = ev.total || hunt.refineCount;
+          const fraction = total ? clamp01((ev.done || hunt.checks.length) / total) : 0;
+          hunt.progressGoal = Math.max(hunt.progressGoal, (2 + fraction) / 3);
+          if (acc) {
+            hunt.matches.push({
+              box_xywh: box,
+              center_xy: [Math.round(box[0] + box[2] / 2), Math.round(box[1] + box[3] / 2)],
+              score: show,
+              hidden: hide,
+              causal_drop: drop,
+              category: cName,
+              category_index: cIdx,
+              ...audit,
+            });
+            syncCategoriesFromMatches();
+            hunt.pendingLoupeFocus = { box, matchIdx: hunt.matches.length - 1 };
+          } else {
+            hunt.rankedVetoes.push(hunt.checks.length - 1);
+            hunt.rankedVetoes.sort((a, b) => Number(hunt.checks[b].score ?? 0) - Number(hunt.checks[a].score ?? 0));
+          }
         }
       }
-      if (isRankCheck) {
+      if (isOfflineEv) {
+        hunt.stageHead = "LOCAL PROPOSAL (UNVERIFIED)";
+        hunt.storyLine = "Local Rust + OpenCV template proposal — live Jev verification did not run.";
+        if (acc) sfx.radarPing(true, 0);
+      } else if (isRankCheck) {
         const stroke = ev.stroke_distance == null ? "" : " · STROKE ERROR " + Number(ev.stroke_distance).toFixed(2) + " px";
-        hunt.stageHead = "LOGO MATCH · " + Math.round(show * 100) + "%" + stroke;
-        hunt.storyLine = acc ? "Verified match." : "Comparing candidate logos.";
+        const pctStr = show != null ? Math.round(show * 100) + "%" : "—";
+        hunt.stageHead = "RANK CHECK · " + pctStr + stroke;
+        hunt.storyLine = acc ? "Rank candidate passed — finalizing verification." : "Comparing candidate logos.";
         // NEVER fire eraseZap on logo_rank — no SHOW->HIDE causal deletion occurred!
         if (acc) sfx.lockChime(0);
         else sfx.radarPing(false, 0);
       } else {
         const stage = ev.verification_method === "relocated" ? "RELOCATED"
           : ev.verification_method === "context_retry" ? "CONTEXT RETRY" : "VERIFICATION";
-        hunt.stageHead = `${stage} · ${acc ? "PASSED" : "REJECTED"} (${Math.round(show * 100)}% -> ${Math.round(hide * 100)}%)`;
+        const scorePart = hasCausalHide && show != null
+          ? ` (${Math.round(show * 100)}% -> ${Math.round(hide * 100)}%)`
+          : (show != null ? ` (${Math.round(show * 100)}%)` : "");
+        hunt.stageHead = `${stage} · ${acc ? "PASSED" : "REJECTED"}${scorePart}`;
         hunt.storyLine = acc
           ? "Candidate passed. Comparing locations before selecting the final result."
           : "This candidate failed verification. Select its magenta brackets to inspect the scores.";
@@ -2004,6 +2238,7 @@
       }
     } else if (kind === "complete" && hunt.resultMs != null) {
       hunt.savedDir = ev.saved_dir || "";
+      if (ev.saved_run_id) activeReplayId = ev.saved_run_id;
       if (ev.replay_url) {
         activeReplayUrl = ev.replay_url;
         updateReplayButton();
@@ -2014,19 +2249,38 @@
       finishHunt(nowS);
       if (kind === "result") hunt.resultMs = hunt.finishedElapsedMs;
       const manualHit = whip.locked && hunt.selectedVetoIdx < 0 ? hunt.matches[hunt.selectedMatchIdx] : null;
+      hunt.isDemo = Boolean(ev.demo ?? hunt.isDemo);
+      hunt.isRecordedDemo = Boolean(
+        ev.recorded === true ||
+        ev.preset === "toys_batch" ||
+        (hunt.isDemo && ev.recorded !== false && !ev.synthetic_demo && hunt.isRecordedDemo)
+      );
       hunt.isOffline = Boolean(ev.offline ?? hunt.isOffline);
+      if (ev.model) hunt.model = String(ev.model);
+      else if (hunt.isOffline) hunt.model = "offline";
       if (ev.proposals !== undefined) hunt.proposals = Number(ev.proposals || 0);
       hunt.wave = 4;
       hunt.stepNum = 4;
-      hunt.status = ev.status || (hunt.isOffline ? "proposal" : (ev.match_count > 0 ? "found" : "uncertain"));
-      hunt.epistemicStatus = ev.epistemic_status || (hunt.isOffline ? "proposal" : "");
+      const epi = classifyEpistemicStatus(ev, hunt.isOffline);
+      const rawStatus = String(ev.status || "").trim().toLowerCase();
+      hunt.status = rawStatus || (
+        epi === "failed" ? "failed"
+          : (epi === "proposal" ? "proposal"
+            : (epi === "verified" || epi === "partial" ? "found" : "uncertain"))
+      );
+      hunt.epistemicStatus = epi;
       hunt.decision = ev.decision || "";
       hunt.savedDir = ev.saved_dir || "";
-      hunt.truncated = Boolean(ev.truncated);
-      hunt.stopReason = ev.stop_reason ?? null;
+      const catTrunc = Array.isArray(ev.categories) && ev.categories.some(c => c && Boolean(c.truncated));
+      const catStop = Array.isArray(ev.categories)
+        ? (ev.categories.find(c => c && c.stop_reason)?.stop_reason ?? null)
+        : null;
+      hunt.truncated = Boolean(ev.truncated) || catTrunc || epi === "partial";
+      hunt.stopReason = ev.stop_reason ?? catStop ?? (hunt.truncated ? "truncated" : null);
       hunt.comparative = ev.comparative && typeof ev.comparative === "object" ? ev.comparative : null;
       hunt.whereRouting = ev.where_routing && typeof ev.where_routing === "object" ? ev.where_routing : null;
       if (ev.max_distance != null) hunt.maxDistance = Number(ev.max_distance);
+      if (ev.saved_run_id) activeReplayId = ev.saved_run_id;
       if (ev.replay_url) activeReplayUrl = ev.replay_url;
       if (Array.isArray(ev.categories) && ev.categories.length > 0) {
         hunt.categories = ev.categories.map((c, idx) => ({
@@ -2040,26 +2294,56 @@
           matches: Array.isArray(c.matches) ? c.matches : [],
         }));
       }
-      if (hunt.decision === "ambiguous_match" || hunt.decision === "ambiguous_rank") {
-        for (const m of hunt.matches.slice().sort((a, b) => b.score - a.score)) {
+      const evIsRank = (
+        isRankMatchKind(ev.match_kind) ||
+        String(ev.mode ?? "").trim().toLowerCase() === "rank" ||
+        String(hunt.mode ?? "").trim().toLowerCase() === "rank" ||
+        isRankDecision(ev.decision) ||
+        ev.verification_method === "logo_rank" ||
+        (String(ev.requested_mode ?? "").trim().toLowerCase() === "rank" && !hunt.checks.some(hasExplicitCausalProof))
+      );
+      if (epi === "failed") {
+        hunt.matches = [];
+        hunt.alternatives = [];
+        hunt.rankedVetoes = [];
+        hunt.selectedVetoIdx = -1;
+        hunt.loupeFocus = null;
+        hunt.pendingLoupeFocus = null;
+        hunt.activeCatFilter = -1;
+        if (ev.error) hunt.error = String(ev.error);
+      } else if (epi === "ambiguous") {
+        for (const m of hunt.matches.slice().sort((a, b) => Number(b.score ?? 0) - Number(a.score ?? 0))) {
           if (!hunt.alternatives.some(other => sameHitBox(other.box_xywh, m.box_xywh))) {
             hunt.alternatives.push(m);
           }
         }
         hunt.matches = [];
         hunt.activeCatFilter = -1;
+      } else if (epi === "no_match") {
+        hunt.matches = [];
       } else if (Array.isArray(ev.matches) && ev.matches.length > 0) {
         hunt.matches = ev.matches.map((m, i) => {
-          const hid = m.hidden == null ? null : Number(m.hidden);
-          const sc = Number(m.score ?? 0);
+          const rawMk = m.match_kind || ev.match_kind || "";
+          const mIsRank = evIsRank || isRankCheckOrItem(m);
+          const mk = hunt.isOffline
+            ? (rawMk || "offline_proposal")
+            : (mIsRank ? (isRankMatchKind(rawMk) ? rawMk : "rank") : rawMk);
+          const nonCausal = hunt.isOffline || mIsRank || isProposalMatchOrState(m);
+          const sc = m.score != null && Number.isFinite(Number(m.score)) ? Number(m.score) : null;
+          const hid = !nonCausal && m.hidden != null && Number.isFinite(Number(m.hidden)) ? Number(m.hidden) : null;
+          const cdrop = !nonCausal
+            ? (m.causal_drop != null && Number.isFinite(Number(m.causal_drop))
+              ? Number(m.causal_drop)
+              : (hid != null && sc != null ? sc - hid : null))
+            : null;
           return {
             box_xywh: m.box_xywh,
             center_xy: m.center_xy || [Math.round(m.box_xywh[0] + m.box_xywh[2] / 2), Math.round(m.box_xywh[1] + m.box_xywh[3] / 2)],
             score: sc,
             hidden: hid,
-            causal_drop: m.causal_drop != null ? Number(m.causal_drop) : (hid == null ? null : sc - hid),
+            causal_drop: cdrop,
             runner_up: m.runner_up !== undefined && m.runner_up !== null ? Number(m.runner_up) : null,
-            match_kind: m.match_kind || (hunt.isOffline ? "offline_proposal" : ""),
+            match_kind: mk,
             category: String(m.category || (hunt.categories[m.category_index ?? 0]?.query) || hunt.query || "matches"),
             category_index: Number(m.category_index ?? 0),
             category_rank: Number(m.category_rank ?? (i + 1)),
@@ -2068,16 +2352,26 @@
         });
       } else if (Array.isArray(ev.box_xywh) && ev.box_xywh.length === 4) {
         const cName = hunt.categories[0]?.query || hunt.query || "matches";
-        const hid = ev.hidden == null ? null : Number(ev.hidden);
-        const sc = Number(ev.presence ?? 0);
+        const mk = hunt.isOffline
+          ? (ev.match_kind || "offline_proposal")
+          : (evIsRank ? (isRankMatchKind(ev.match_kind) ? ev.match_kind : "rank") : (ev.match_kind || ""));
+        const nonCausal = hunt.isOffline || evIsRank;
+        const rawSc = ev.presence ?? ev.score;
+        const sc = rawSc != null && Number.isFinite(Number(rawSc)) ? Number(rawSc) : null;
+        const hid = !nonCausal && ev.hidden != null && Number.isFinite(Number(ev.hidden)) ? Number(ev.hidden) : null;
+        const cdrop = !nonCausal
+          ? (ev.causal_drop != null && Number.isFinite(Number(ev.causal_drop))
+            ? Number(ev.causal_drop)
+            : (hid != null && sc != null ? sc - hid : null))
+          : null;
         hunt.matches = [{
           box_xywh: ev.box_xywh,
           center_xy: [Math.round(ev.box_xywh[0] + ev.box_xywh[2] / 2), Math.round(ev.box_xywh[1] + ev.box_xywh[3] / 2)],
           score: sc,
           hidden: hid,
-          causal_drop: ev.causal_drop != null ? Number(ev.causal_drop) : (hid == null ? null : sc - hid),
+          causal_drop: cdrop,
           runner_up: ev.runner_up !== undefined && ev.runner_up !== null ? Number(ev.runner_up) : null,
-          match_kind: ev.match_kind || (hunt.isOffline ? "offline_proposal" : ""),
+          match_kind: mk,
           category: cName,
           category_index: 0,
           category_rank: 1,
@@ -2123,41 +2417,57 @@
       hunt.selectedMatchIdx = pinned >= 0 ? pinned : primaryIdx;
       if (manualHit && pinned < 0) whip.active = whip.locked = false;
       hunt.requests = Number(ev.metrics?.requests ?? ev.requests ?? 0);
-      hunt.tokens = Number(ev.metrics?.input_tokens ?? ev.input_tokens ?? 0);
-      hunt.costUsd = ev.metrics?.cost_usd !== undefined ? Number(ev.metrics.cost_usd) : (hunt.tokens * 0.021) / 1e6;
+      const rawTok = ev.metrics?.input_tokens ?? ev.input_tokens;
+      hunt.tokens = rawTok != null && Number.isFinite(Number(rawTok)) ? Number(rawTok) : null;
+      const rawCost = ev.metrics?.cost_usd;
+      hunt.costUsd = rawCost != null && Number.isFinite(Number(rawCost)) ? Number(rawCost) : null;
       hunt.searchMs = Number(ev.search_ms ?? 0);
       const mc = hunt.matches.length;
       const catSummary = hunt.categories.length > 1
         ? ` (${hunt.categories.map(c => `${c.query.slice(0, 14)}:${c.count}`).join(" · ")})`
         : "";
-      if (mc > 0) {
-        if (isProposalState()) {
-          const propStr = hunt.proposals > 0 ? `${hunt.proposals.toLocaleString()} proposals, ` : "";
-          hunt.stageHead = `LOCAL PROPOSAL (UNVERIFIED) · ${Math.round(hunt.searchMs || 0)} ms`;
-          hunt.storyLine = `Local Rust+CV proposed [${hunt.matches[0].box_xywh.join(", ")}] (${propStr}0 API calls) — live Jev verification did not run.`;
-        } else if (hunt.matches[0].match_kind === "logo_rank") {
-          const topPct = Math.round(Number(hunt.matches[0].score ?? 0) * 100);
-          const ruVal = hunt.matches[0].runner_up;
-          const vsStr = ruVal != null ? ` (${topPct}% vs ${Math.round(ruVal * 100)}% runner-up)` : ` (${topPct}%)`;
-          const callStr = `${hunt.requests} call${hunt.requests === 1 ? "" : "s"}`;
-          hunt.stageHead = `JEV LOGO MATCH · SOLVER ${Math.round(hunt.searchMs || 0)} ms`;
-          hunt.storyLine = `Jev verified exact box [${hunt.matches[0].box_xywh.join(", ")}]${vsStr} in ${callStr} — press [G] for Match Grid or [S] for Search.`;
-        } else {
-          const truncNote = hunt.truncated ? ` · PARTIAL (${String(hunt.stopReason || "truncated")})` : "";
-          hunt.stageHead = hunt.isDemo
-            ? `RECORDED JEV RUN · ${mc} MATCH${mc > 1 ? "ES" : ""}${catSummary}`
-            : `${mc} MATCH${mc > 1 ? "ES" : ""}${catSummary}${truncNote}`;
-          hunt.storyLine = hunt.truncated
-            ? `Partial results (${hunt.stopReason || "truncated"}): ${mc} verified hit${mc === 1 ? "" : "s"} before search cap.`
-            : (mc > 1
-              ? `Found ${mc} verified hits. Press [G] for Match Grid or [<- / ->] to step across targets.`
-              : `Selected [${hunt.matches[0].box_xywh.join(", ")}]. Press [G] for Match Grid or [S] for Search.`);
-        }
-      } else if (hunt.decision === "ambiguous_match" || hunt.decision === "ambiguous_rank") {
+      if (epi === "failed") {
+        const isCancelled = hunt.status === "cancelled" || hunt.status === "canceled"
+          || hunt.decision === "cancelled" || hunt.decision === "canceled";
+        hunt.stageHead = isCancelled ? "SEARCH CANCELLED" : "FAILED · EXIT 1";
+        hunt.storyLine = hunt.error || (isCancelled
+          ? "Search cancelled before completion."
+          : "Search failed before verification completed.");
+      } else if (epi === "ambiguous") {
         hunt.stageHead = "AMBIGUOUS · NO SINGLE WINNER";
         hunt.storyLine = items.length
           ? `${items.length} candidates passed. Press [G] to compare them or use the arrow keys to inspect each location.`
           : noResultReason(hunt.decision);
+      } else if (epi === "proposal" && mc > 0) {
+        const propStr = hunt.proposals > 0 ? `${hunt.proposals.toLocaleString()} proposals, ` : "";
+        hunt.stageHead = `LOCAL PROPOSAL (UNVERIFIED) · ${Math.round(hunt.searchMs || 0)} ms`;
+        hunt.storyLine = `Local Rust+CV proposed [${hunt.matches[0].box_xywh.join(", ")}] (${propStr}0 API calls) — live Jev verification did not run.`;
+      } else if (epi === "partial") {
+        const reasonTag = String(hunt.stopReason || "truncated");
+        hunt.stageHead = `PARTIAL · ${mc} HIT${mc === 1 ? "" : "S"}${catSummary} (${reasonTag})`;
+        hunt.storyLine = mc > 0
+          ? `Partial results (${reasonTag}): ${mc} verified hit${mc === 1 ? "" : "s"} before search cap.`
+          : `Search stopped early (${reasonTag}) with 0 verified hits.`;
+      } else if (epi === "verified" && mc > 0) {
+        if (isRankCheckOrItem(hunt.matches[0])) {
+          const topSc = hunt.matches[0].score;
+          const topPct = topSc != null ? Math.round(Number(topSc) * 100) : null;
+          const ruVal = hunt.matches[0].runner_up;
+          const vsStr = topPct != null
+            ? (ruVal != null ? ` (${topPct}% vs ${Math.round(ruVal * 100)}% runner-up)` : ` (${topPct}%)`)
+            : "";
+          const callStr = `${hunt.requests} call${hunt.requests === 1 ? "" : "s"}`;
+          hunt.stageHead = `RANK VERIFIED · SOLVER ${Math.round(hunt.searchMs || 0)} ms`;
+          hunt.storyLine = `Jev rank-verified box [${hunt.matches[0].box_xywh.join(", ")}]${vsStr} in ${callStr} — press [G] for Match Grid or [S] for Search.`;
+        } else {
+          const demoPrefix = hunt.isRecordedDemo ? "RECORDED JEV RUN" : "SIMULATED DEMO";
+          hunt.stageHead = hunt.isDemo
+            ? `${demoPrefix} · ${mc} MATCH${mc > 1 ? "ES" : ""}${catSummary}`
+            : `${mc} MATCH${mc > 1 ? "ES" : ""}${catSummary}`;
+          hunt.storyLine = mc > 1
+            ? `Found ${mc} verified hits. Press [G] for Match Grid or [<- / ->] to step across targets.`
+            : `Selected [${hunt.matches[0].box_xywh.join(", ")}]. Press [G] for Match Grid or [S] for Search.`;
+        }
       } else {
         hunt.stageHead = hunt.isOffline ? "OFFLINE LOCAL PROPOSAL · NO CANDIDATES" : "NO VERIFIED MATCH · EXIT 2";
         hunt.storyLine = noResultReason(hunt.decision);
@@ -2168,7 +2478,7 @@
       }
       if (hunt.checks.length === 0) {
         if (isProposalState()) sfx.radarPing(true, 0);
-        else if (mc > 0) sfx.lockChime(0);
+        else if (epi === "verified" || (epi === "partial" && mc > 0)) sfx.lockChime(0);
         else sfx.vetoGlitch(0);
       }
       updateDockButtons();
@@ -2180,11 +2490,17 @@
     } else if (kind === "cancelled") {
       if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
       activeJobId = "";
-      if (hunt.running) {
+      if (hunt.running || !hunt.done) {
         finishHunt(nowS);
         hunt.status = "cancelled";
         hunt.epistemicStatus = "failed";
+        hunt.decision = "cancelled";
         hunt.matches = [];
+        hunt.alternatives = [];
+        hunt.rankedVetoes = [];
+        hunt.selectedVetoIdx = -1;
+        hunt.loupeFocus = null;
+        hunt.pendingLoupeFocus = null;
         hunt.stageHead = "SEARCH CANCELLED";
         hunt.storyLine = "Search cancelled before completion.";
       }
@@ -2193,11 +2509,17 @@
       activeJobId = "";
       if (hunt.resultMs != null) return;
       finishHunt(nowS);
-      hunt.status = "error";
+      hunt.status = String(ev.status || "").toLowerCase() === "failed" ? "failed" : "error";
       hunt.epistemicStatus = "failed";
+      hunt.decision = ev.decision || hunt.status;
       hunt.matches = [];
+      hunt.alternatives = [];
+      hunt.rankedVetoes = [];
+      hunt.selectedVetoIdx = -1;
+      hunt.loupeFocus = null;
+      hunt.pendingLoupeFocus = null;
       hunt.error = ev.error || "Live hunt failed.";
-      hunt.stageHead = "HUNT ERROR";
+      hunt.stageHead = hunt.status === "failed" ? "FAILED · EXIT 1" : "STREAM ERROR";
       hunt.storyLine = hunt.error;
     }
   }
@@ -2388,7 +2710,7 @@
     ctx.fillStyle = "#06060A"; ctx.fillRect(0, 0, W, H);
     drawEdgeRails(t);
 
-    const img = hunt.useLiveImg ? (liveBoardReady ? liveBoardImg : null) : boardImg;
+    const img = hunt.useLiveImg ? (liveBoardReady && !liveBoardError ? liveBoardImg : null) : (boardImgError ? null : boardImg);
     const nowS = performance.now() / 1000;
     const enterP = easeExpoOut(clamp01((nowS - hunt.arrangeEnterAt) / 0.28));
 
@@ -2399,8 +2721,12 @@
     hunt.vetoTargets = [];
     hunt.chipTargets = [];
 
-    const isAmbiguous = hunt.decision === "ambiguous_match" || hunt.decision === "ambiguous_rank";
-    const isProposal = isProposalState();
+    const epi = currentEpistemicStatus();
+    const isFailed = hunt.done && !hunt.running && epi === "failed";
+    const isCancelled = isFailed && (hunt.status === "cancelled" || hunt.status === "canceled" || hunt.decision === "cancelled" || hunt.decision === "canceled");
+    const isProposal = !isFailed && isProposalState();
+    const isPartial = hunt.done && !hunt.running && !isFailed && !isProposal && epi === "partial";
+    const isAmbiguous = hunt.done && !hunt.running && !isFailed && !isProposal && epi === "ambiguous";
     const totalHits = inspectionItems().length;
     const filtered = getFilteredMatches(true);
     const pageSize = 12;
@@ -2411,10 +2737,19 @@
     // Top bar
     const badgeLabel = isProposal
       ? "LOCAL PROPOSAL (UNVERIFIED)"
-      : (isAmbiguous ? `${totalHits} CANDIDATES` : `ARRANGE · ${totalHits} HIT${totalHits === 1 ? "" : "S"}`);
+      : (isFailed
+        ? (isCancelled ? "CANCELLED" : "FAILED · EXIT 1")
+        : (isPartial
+          ? `PARTIAL · ${totalHits} HIT${totalHits === 1 ? "" : "S"}`
+          : (isAmbiguous
+            ? `${totalHits} CANDIDATES`
+            : `ARRANGE · ${totalHits} HIT${totalHits === 1 ? "" : "S"}`)));
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     const badgeW = Math.max(134, Math.ceil(ctx.measureText(badgeLabel).width) + 18);
-    ctx.fillStyle = isProposal ? "#FFB800" : (isAmbiguous ? "#00F0FF" : (totalHits > 0 ? "#CCFF00" : "#FF1E8A"));
+    ctx.fillStyle = isProposal ? "#FFB800"
+      : (isFailed ? "#FF1E8A"
+        : (isPartial ? "#FFB800"
+          : (isAmbiguous ? "#00F0FF" : (totalHits > 0 ? "#CCFF00" : "#FF1E8A"))));
     ctx.fillRect(26, 12, badgeW, 22);
     ctx.fillStyle = "#06060A";
     ctx.fillText(badgeLabel, 34, 26);
@@ -2423,7 +2758,11 @@
     ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#FFFFFF";
     const qShort = hunt.query.length > 42 ? hunt.query.slice(0, 41) + "…" : hunt.query;
-    const headTitle = isProposal ? "UNVERIFIED PROPOSAL" : (isAmbiguous ? "AMBIGUOUS · NO SINGLE WINNER" : "BOARD BREAKDOWN");
+    const headTitle = isProposal
+      ? "UNVERIFIED PROPOSAL"
+      : (isFailed
+        ? (isCancelled ? "SEARCH CANCELLED" : "FAILED · EXIT 1")
+        : (isPartial ? "PARTIAL RESULTS" : (isAmbiguous ? "AMBIGUOUS · NO SINGLE WINNER" : "BOARD BREAKDOWN")));
     ctx.fillText(`${headTitle}  //  "${qShort}"`, queryX, 27, Math.max(80, 820 - queryX));
 
     // Single authoritative [G] toggle button
@@ -2431,10 +2770,10 @@
     const fullHov = mouseX >= fullBtnX && mouseX <= fullBtnX + fullBtnW && mouseY >= 12 && mouseY <= 34;
     drawArrangeTopButton(fullBtnX, 12, fullBtnW, 22, "[G] FULL FRAME", "#00F0FF", fullHov, "toggle_arrange");
 
-    const costStr = `$${hunt.costUsd.toFixed(6)}`;
+    const costStr = formatCostUsd(hunt.costUsd);
     const rTxt = isProposal
       ? `${(hunt.proposals || 0).toLocaleString()} PROPOSALS · 0 API`
-      : `${hunt.requests} REQ · ${hunt.tokens.toLocaleString()} TOK · ${costStr}`;
+      : `${hunt.requests} REQ · ${formatTokensUpper(hunt.tokens)} · ${costStr}`;
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8";
     ctx.fillText(rTxt, fullBtnX - 16 - ctx.measureText(rTxt).width, 27);
@@ -2501,7 +2840,7 @@
     }
 
     let stageTop = 92;
-    if (hunt.truncated) {
+    if (isPartial || hunt.truncated) {
       drawTruncationBanner(26, 86, W - 52, hunt.stopReason);
       stageTop = 114;
     }
@@ -2526,11 +2865,16 @@
       ctx.stroke();
       ctx.font = '700 22px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = "#FFFFFF";
-      const emptyLabel = isAmbiguous ? "0 CANDIDATES" : "0 VERIFIED HITS";
+      const emptyLabel = isFailed
+        ? (isCancelled ? "SEARCH CANCELLED" : "FAILED · EXIT 1")
+        : (isAmbiguous ? "0 CANDIDATES" : "0 VERIFIED HITS");
       ctx.fillText(`${emptyLabel} · "${String(catName).slice(0, 26)}"`, cx - 196, cy - 16, 490);
       ctx.font = '400 13px "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = "#B8C4D8";
-      ctx.fillText(noResultReason(activeCat?.decision || hunt.decision), cx - 196, cy + 14, 490);
+      const emptyDetail = isFailed
+        ? (hunt.error || (isCancelled ? "Search cancelled before completion." : "Search failed before verification completed."))
+        : noResultReason(activeCat?.decision || hunt.decision);
+      ctx.fillText(emptyDetail, cx - 196, cy + 14, 490);
       if (totalHits > 0 && hunt.activeCatFilter >= 0) {
         const bx = cx - 196, by = cy + 38, bwB = 192, bhB = 28;
         const bhov = mouseX >= bx && mouseX <= bx + bwB && mouseY >= by && mouseY <= by + bhB;
@@ -2632,27 +2976,45 @@
         ctx.fillStyle = accent; ctx.fillText(cTag, cTagX + 6, thumbY + 16);
 
         const fy = thumbY + thumbH + 14;
-        const shPct = Math.round(Number(m.score ?? 0) * 100);
-        const hasCausalHide = !isProposal && m.hidden != null;
-        const hiPct = hasCausalHide ? Math.round(Number(m.hidden) * 100) : 0;
-        const drPct = hasCausalHide ? Math.round(Number(m.causal_drop ?? (m.score - m.hidden)) * 100) : 0;
+        const shPct = m.score != null ? Math.round(Number(m.score) * 100) : null;
+        const hasCausal = hasExplicitCausalProof(m);
+        const isRankItem = isRankCheckOrItem(m);
+        const hiPct = hasCausal ? Math.round(Number(m.hidden) * 100) : null;
+        const drPct = hasCausal ? Math.round(Number(m.causal_drop) * 100) : null;
         const leftAudit = matchAuditLabel(m);
         ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
         if (isProposal) {
           ctx.fillStyle = "#FFB800";
-          ctx.fillText(`PROPOSAL · CORR ${shPct}%`, thumbX, fy);
+          ctx.fillText(shPct != null ? `PROPOSAL · CORR ${shPct}%` : "PROPOSAL", thumbX, fy);
           const offTxt = "UNVERIFIED";
           ctx.fillStyle = "#00F0FF";
           ctx.fillText(offTxt, thumbX + thumbW - ctx.measureText(offTxt).width, fy);
-        } else if (m.match_kind === "logo_rank" || !hasCausalHide) {
+        } else if (isRankItem) {
           const ruPct = m.runner_up != null ? Math.round(Number(m.runner_up) * 100) : null;
           ctx.fillStyle = "#FFFFFF";
-          ctx.fillText(ruPct != null ? `JEV ${shPct}% VS ${ruPct}%` : `JEV MATCH ${shPct}%`, thumbX, fy);
+          const rankLbl = shPct != null
+            ? (ruPct != null ? `RANK ${shPct}% VS ${ruPct}%` : `RANK VERIFIED ${shPct}%`)
+            : "RANK VERIFIED";
+          ctx.fillText(rankLbl, thumbX, fy);
           const reqTxt = `${hunt.requests} CALL${hunt.requests === 1 ? "" : "S"}`;
           ctx.fillStyle = accent;
           ctx.fillText(reqTxt, thumbX + thumbW - ctx.measureText(reqTxt).width, fy);
+        } else if (!hasCausal) {
+          ctx.fillStyle = "#FFFFFF";
+          const neutralHead = isAmbiguous ? "CANDIDATE" : (isPartial ? "PARTIAL HIT" : "VERIFIED");
+          const neutralLbl = leftAudit
+            ? leftAudit
+            : (shPct != null ? `${neutralHead} · SCORE ${shPct}%` : neutralHead);
+          ctx.fillText(neutralLbl, thumbX, fy);
+          const rightTxt = leftAudit && shPct != null
+            ? `${shPct}%`
+            : (hunt.requests > 0 ? `${hunt.requests} CALL${hunt.requests === 1 ? "" : "S"}` : "");
+          if (rightTxt) {
+            ctx.fillStyle = accent;
+            ctx.fillText(rightTxt, thumbX + thumbW - ctx.measureText(rightTxt).width, fy);
+          }
         } else if (leftAudit) {
-          const rightAudit = `${shPct}->${hiPct}%`;
+          const rightAudit = `${shPct ?? 0}->${hiPct}%`;
           const rightWidth = ctx.measureText(rightAudit).width;
           ctx.fillStyle = "#CCFF00";
           ctx.fillText(leftAudit, thumbX, fy, thumbW - rightWidth - 5);
@@ -2660,7 +3022,7 @@
           ctx.fillText(rightAudit, thumbX + thumbW - rightWidth, fy);
         } else {
           ctx.fillStyle = "#FFFFFF";
-          ctx.fillText(`SHOW ${shPct}% -> HIDE ${hiPct}%`, thumbX, fy);
+          ctx.fillText(`SHOW ${shPct ?? 0}% -> HIDE ${hiPct}%`, thumbX, fy);
           const dTxt = `-${drPct}%`;
           ctx.fillStyle = accent;
           ctx.fillText(dTxt, thumbX + thumbW - ctx.measureText(dTxt).width, fy);
@@ -2742,7 +3104,8 @@
   }
 
   function drawLiveScanHud(x, y, right, nowS, dt) {
-    const titles = ["WAVE 1/3 · RADAR SWEEP", "WAVE 2/3 · ZOOM REFINE", "WAVE 3/3 · CAUSAL PROOF"];
+    const wave3Title = isRankWorkflow() ? "WAVE 3/3 · RANK VERIFY" : "WAVE 3/3 · CAUSAL PROOF";
+    const titles = ["WAVE 1/3 · RADAR SWEEP", "WAVE 2/3 · ZOOM REFINE", wave3Title];
     const w = 202;
     hunt.progress += (hunt.progressGoal - hunt.progress) * (1 - Math.exp(-dt * 9));
     ctx.save();
@@ -2845,9 +3208,12 @@
 
       if (!highlight && !(abstained && i < 3)) continue;
       const ck = hunt.checks[idx];
-      const label = ck.verificationMethod === "logo_rank"
+      const ckHasCausal = hasExplicitCausalProof(ck);
+      const label = isRankCheckOrItem(ck)
         ? rankVetoDescriptor(ck).pill
-        : `VETO · ${Math.round(ck.score * 100)}%->${Math.round(ck.hidden * 100)}%`;
+        : (ckHasCausal
+          ? `VETO · ${Math.round(Number(ck.score ?? 0) * 100)}%->${Math.round(Number(ck.hidden) * 100)}%`
+          : (ck.score != null ? `VETO · ${Math.round(Number(ck.score) * 100)}%` : "VETO · REJECTED"));
       ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
       const w = Math.ceil(ctx.measureText(label).width) + 16;
       const left = Math.max(clip.x, Math.min(x0, clip.x + clip.w - w));
@@ -2865,7 +3231,7 @@
     ctx.fillStyle = "#06060A"; ctx.fillRect(0, 0, W, H);
     drawEdgeRails(t);
 
-    const imgFull = hunt.useLiveImg ? (liveBoardReady ? liveBoardImg : null) : boardImg;
+    const imgFull = hunt.useLiveImg ? (liveBoardReady && !liveBoardError ? liveBoardImg : null) : (boardImgError ? null : boardImg);
     const minimized = hunt.loupeState === "minimized";
     const maximized = hunt.loupeState === "maximized";
     const closed = hunt.loupeState === "closed";
@@ -2887,25 +3253,40 @@
     hunt.actionTargets = [];
 
     const items = inspectionItems();
-    const isAmbiguous = hunt.decision === "ambiguous_match" || hunt.decision === "ambiguous_rank";
-    const isProposal = isProposalState();
-    const isError = hunt.done && !hunt.running && (hunt.status === "error" || hunt.status === "cancelled");
-    const isLocked = hunt.done && !hunt.running && !isProposal && !isError && hunt.matches.length > 0;
-    const isVeto = hunt.done && !hunt.running && !isError && !isAmbiguous && !isProposal && hunt.matches.length === 0;
+    const epi = currentEpistemicStatus();
+    const isFailed = hunt.done && !hunt.running && epi === "failed";
+    const isCancelled = isFailed && (
+      hunt.status === "cancelled" || hunt.status === "canceled" ||
+      hunt.decision === "cancelled" || hunt.decision === "canceled"
+    );
+    const isProposal = !isFailed && isProposalState();
+    const isPartial = hunt.done && !hunt.running && !isFailed && !isProposal && epi === "partial";
+    const isAmbiguous = hunt.done && !hunt.running && !isFailed && !isProposal && epi === "ambiguous";
+    const isVerified = hunt.done && !hunt.running && !isFailed && !isProposal && !isAmbiguous && !isPartial && epi === "verified" && hunt.matches.length > 0;
+    const isLocked = isVerified || (isPartial && hunt.matches.length > 0);
+    const isRankVerified = isLocked && hunt.matches.every(isRankCheckOrItem);
+    const isCausalVerified = isVerified && hunt.matches.every(hasExplicitCausalProof);
+    const isVeto = hunt.done && !hunt.running && !isFailed && !isAmbiguous && !isProposal && !isPartial && !isVerified;
     const waveNum = Math.min(3, Math.max(1, hunt.wave || 1));
 
     const pillBg = isProposal ? "#FFB800"
-      : (isError ? "#FF1E8A"
-        : (isLocked ? (hunt.truncated ? "#FFB800" : "#CCFF00")
-          : (isVeto ? "#FF1E8A" : "#00F0FF")));
+      : (isFailed ? "#FF1E8A"
+        : (isPartial ? "#FFB800"
+          : (isAmbiguous ? "#00F0FF"
+            : (isVerified ? "#CCFF00"
+              : (isVeto ? "#FF1E8A" : "#00F0FF")))));
     const pillTxt = isProposal ? "LOCAL PROPOSAL (UNVERIFIED)"
-      : (isError ? (hunt.status === "cancelled" ? "CANCELLED" : "STREAM ERROR")
-        : (isAmbiguous ? "AMBIGUOUS · EXIT 2"
-          : (isLocked
-            ? (hunt.truncated
-              ? `PARTIAL · ${hunt.matches.length} HIT${hunt.matches.length > 1 ? "S" : ""}`
-              : `LOCKED · ${hunt.matches.length} HIT${hunt.matches.length > 1 ? "S" : ""}`)
-            : (isVeto ? "NO VERIFIED MATCH" : `SCANNING · WAVE ${waveNum}/3`))));
+      : (isFailed ? (isCancelled ? "CANCELLED" : (hunt.status === "error" ? "STREAM ERROR" : "FAILED · EXIT 1"))
+        : (isPartial
+          ? `PARTIAL · ${hunt.matches.length} HIT${hunt.matches.length === 1 ? "" : "S"}`
+          : (isAmbiguous ? "AMBIGUOUS · EXIT 2"
+            : (isVerified
+              ? (isRankVerified
+                ? `RANK VERIFIED · ${hunt.matches.length} HIT${hunt.matches.length > 1 ? "S" : ""}`
+                : (isCausalVerified
+                  ? `LOCKED · ${hunt.matches.length} HIT${hunt.matches.length > 1 ? "S" : ""}`
+                  : `VERIFIED · ${hunt.matches.length} HIT${hunt.matches.length > 1 ? "S" : ""}`))
+              : (isVeto ? "NO VERIFIED MATCH" : `SCANNING · WAVE ${waveNum}/3`)))));
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     const pillW = Math.max(134, Math.ceil(ctx.measureText(pillTxt).width) + 18);
     ctx.fillStyle = pillBg; ctx.fillRect(26, 12, pillW, 22);
@@ -2914,7 +3295,7 @@
     const queryX = drawSpeedPill(nowS, 26 + pillW + 8);
     const modeTag = hunt.isOffline
       ? "OFFLINE PROPOSAL · RUST+CV"
-      : (hunt.isDemo ? "RECORDED JEV RUN" : formatCliLabel(hunt.mode));
+      : (hunt.isDemo ? (hunt.isRecordedDemo ? "RECORDED JEV RUN" : "SIMULATED DEMO") : formatCliLabel(hunt.mode));
     ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#FFFFFF";
     const qShort = hunt.query.length > 34 ? hunt.query.slice(0, 33) + "…" : hunt.query;
@@ -2933,7 +3314,7 @@
     const rTxt = hunt.done
       ? (hunt.isOffline
         ? `${(hunt.proposals || 0).toLocaleString()} PROPOSALS · 0 API`
-        : `${hunt.requests} REQ · ${hunt.tokens.toLocaleString()} TOK · $${hunt.costUsd.toFixed(6)}`)
+        : `${hunt.requests} REQ · ${formatTokensUpper(hunt.tokens)} · ${formatCostUsd(hunt.costUsd)}`)
       : `${hunt.tileCount} TILES · ${hunt.checks.length} CHECKS · ${hunt.matches.length} PASSED`;
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8"; ctx.fillText(rTxt, rightEdge - ctx.measureText(rTxt).width, 27);
@@ -2987,11 +3368,21 @@
         ctx.fillStyle = "#00F0FF"; ctx.fillText(zLbl, vx + 17, vy + 46);
       }
     } else {
+      activeView = null;
       ctx.fillStyle = "#080A12";
       ctx.fillRect(vx, vy, vw, vh);
       ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
-      ctx.fillStyle = "#00F0FF";
-      ctx.fillText("LOADING BOARD IMAGE...", vx + 24, vy + 38);
+      const imgErr = hunt.useLiveImg ? liveBoardError : boardImgError;
+      if (imgErr) {
+        ctx.fillStyle = "#FF1E8A";
+        ctx.fillText("BOARD IMAGE FAILED TO LOAD", vx + 24, vy + 38);
+        ctx.font = '400 11px "Cascadia Mono", Consolas, monospace';
+        ctx.fillStyle = "#E8EEF8";
+        ctx.fillText(imgErr, vx + 24, vy + 58, vw - 48);
+      } else {
+        ctx.fillStyle = "#00F0FF";
+        ctx.fillText("LOADING BOARD IMAGE...", vx + 24, vy + 38);
+      }
     }
     ctx.strokeStyle = "rgba(232,238,248,0.55)"; ctx.strokeRect(vx + 0.5, vy + 0.5, vw - 1, vh - 1);
 
@@ -3005,7 +3396,7 @@
     ctx.save();
     ctx.beginPath(); ctx.rect(boardClip.x, boardClip.y, boardClip.w, boardClip.h); ctx.clip();
 
-    if (whip.velNorm > 0.08) {
+    if (boardImgReady && whip.velNorm > 0.08) {
       const sm = Math.max(2, Math.round(whip.velNorm * 10)) * whip.dir;
       ctx.save();
       ctx.globalAlpha = Math.min(0.24, whip.velNorm * 0.22);
@@ -3032,7 +3423,7 @@
       ctx.fillStyle = whip.accentCol; ctx.fillText(wBadge, vx + 18, vy + 23);
     }
 
-    if (hunt.running) drawLiveScan(boardClip, toScreen, nowS);
+    if (boardImgReady && hunt.running) drawLiveScan(boardClip, toScreen, nowS);
 
     const navOrdered = getFilteredMatches(true);
     const visibleClip = { x: boardClip.x, y: boardClip.y, w: Math.min(boardClip.w, overlayRight - boardClip.x), h: boardClip.h };
@@ -3049,26 +3440,39 @@
       }
       hunt.hitTargets.push({ idx: origIdx, x0: x0 - 16, y0: y0 - 16, x1: x1 + 16, y1: y1 + 16 });
 
-      const dropPct = Math.round(Number(m.causal_drop ?? (m.score - (m.hidden ?? 0))) * 100);
+      const shPct = m.score != null ? Math.round(Number(m.score) * 100) : null;
+      const hasCausal = hasExplicitCausalProof(m);
+      const isLogoRank = isRankCheckOrItem(m);
+      const dropPct = hasCausal ? Math.round(Number(m.causal_drop) * 100) : null;
       const rawCat = String(m.category || "").toUpperCase();
       const catShort = hunt.categories.length > 1
         ? ` ${rawCat.length > 14 ? rawCat.slice(0, 13) + "…" : rawCat}`
         : "";
-      const isLogoRank = m.match_kind === "logo_rank";
-      const hasCausalHide = !isProposal && !isLogoRank && m.hidden != null;
       const ruPct = m.runner_up != null ? Math.round(Number(m.runner_up) * 100) : null;
       const callStr = `${hunt.requests} CALL${hunt.requests === 1 ? "" : "S"}`;
       const topBoxLbl = isProposal
-        ? `#${k + 1} · PROPOSAL ${Math.round(Number(m.score ?? 0) * 100)}%`
-        : (isLogoRank || !hasCausalHide
-          ? `#${k + 1} · JEV ${Math.round(Number(m.score ?? 0) * 100)}%`
-          : `#${k + 1}${catShort} · ${Math.round(Number(m.score ?? 0) * 100)}% (-${dropPct}%)`);
+        ? (shPct != null ? `#${k + 1} · PROPOSAL ${shPct}%` : `#${k + 1} · PROPOSAL`)
+        : (isLogoRank
+          ? (shPct != null ? `#${k + 1} · RANK ${shPct}%` : `#${k + 1} · RANK`)
+          : (hasCausal
+            ? `#${k + 1}${catShort} · ${shPct ?? 0}% (-${dropPct}%)`
+            : (shPct != null ? `#${k + 1}${catShort} · ${shPct}%` : `#${k + 1}${catShort} · VERIFIED`)));
       const botBoxLbl = isSel
         ? (isProposal
           ? "LOCAL PROPOSAL (UNVERIFIED · 0 API)"
-          : (isLogoRank || !hasCausalHide
-            ? (ruPct != null ? `${callStr} · RUNNER-UP ${ruPct}%` : `${callStr} · JEV VERIFIED`)
-            : `SHOW ${Math.round(Number(m.score ?? 0) * 100)}% -> HIDE ${Math.round(Number(m.hidden ?? 0) * 100)}%`))
+          : (isLogoRank
+            ? (hunt.running
+              ? (shPct != null ? `RANK CHECK · ${shPct}%` : "RANK CHECK")
+              : (ruPct != null ? `${callStr} · RUNNER-UP ${ruPct}%` : (hunt.requests > 0 ? `${callStr} · RANK VERIFIED` : "RANK VERIFIED")))
+            : (hasCausal
+              ? `SHOW ${shPct ?? 0}% -> HIDE ${Math.round(Number(m.hidden) * 100)}%`
+              : (hunt.running
+                ? (shPct != null ? `CHECKING · ${shPct}%` : "CHECKING")
+                : (isAmbiguous
+                  ? (shPct != null ? `CANDIDATE · SCORE ${shPct}%` : "CANDIDATE")
+                  : (isPartial
+                    ? (shPct != null ? `PARTIAL · SCORE ${shPct}%` : "PARTIAL HIT")
+                    : (shPct != null ? `VERIFIED · SCORE ${shPct}%` : "VERIFIED")))))))
         : "";
       drawCvBox(
         x0 - 8, y0 - 8, x1 + 8, y1 + 8,
@@ -3083,12 +3487,12 @@
         drawStar(x1 + 10, y0 - 10, 10 + Math.sin(t * 6) * 2, "#FFFFFF");
       }
     }
-    if (hunt.showVetoes) {
+    if (boardImgReady && hunt.showVetoes && !isFailed) {
       const vetoCtr = drawVetoes(visibleClip, toScreen, loupe, isVeto);
       if (vetoCtr) activeCtr = vetoCtr;
     }
     if (hunt.running) drawLiveScanHud(vx + 10, vy + 10, closed ? vx + vw - 106 : loupeX - 10, nowS, dt);
-    if (hunt.done && hunt.truncated) {
+    if (hunt.done && (isPartial || hunt.truncated)) {
       const warnW = Math.min(540, (normal ? loupeX - vx - 24 : vw - 24));
       drawTruncationBanner(vx + 10, vy + 10, warnW, hunt.stopReason);
     }
@@ -3099,16 +3503,18 @@
       drawPill(loupeBtnRects.restore, "+ LOUPE", "#00F0FF");
       hunt.actionTargets.push({ action: "loupe_restore", ...loupeBtnRects.restore });
     } else {
+      const modelLbl = hunt.model || (hunt.isOffline ? "offline" : "jev-1.16.0");
+      const demoTitle = hunt.isRecordedDemo ? `recorded run // ${modelLbl}` : `simulated demo // ${modelLbl}`;
       const loupeTitle = hunt.isOffline
         ? (hunt.isReplay ? "saved replay // local proposal" : "local proposal // rust + cv")
-        : (hunt.isReplay ? "saved replay // jev-1.16.0" : (hunt.isDemo ? "recorded run // jev-1.16.0" : formatCliLabel(hunt.mode)));
+        : (hunt.isReplay ? `saved replay // ${modelLbl}` : (hunt.isDemo ? demoTitle : formatCliLabel(hunt.mode)));
       const lw = drawScene07Window(loupeX, loupeY, loupeW, loupeH, loupeTitle, {
         ghosts: minimized ? 0 : 1,
         dx: 12,
         dy: -10,
         barH: 28,
-        pinkBar: isVeto || isError || Boolean(selectedVeto),
-        amberBar: isProposal && !selectedVeto,
+        pinkBar: isVeto || isFailed || Boolean(selectedVeto),
+        amberBar: (isProposal || isPartial) && !selectedVeto,
         checker: false,
         interactive: true,
       });
@@ -3135,7 +3541,7 @@
 
     const ribW = normal ? loupeX - vx - 20 : vw - 16;
     const ribY = maximized ? loupeY + loupeH + 4 : vy + vh - 56;
-    const ribAcc = isProposal ? "#FFB800" : (isLocked ? "#CCFF00" : (isVeto || isError ? "#FF1E8A" : "#00F0FF"));
+    const ribAcc = (isProposal || isPartial) ? "#FFB800" : (isVerified ? "#CCFF00" : (isVeto || isFailed ? "#FF1E8A" : "#00F0FF"));
     if (ribbonOpacity > 0) {
       ctx.save();
       ctx.globalAlpha = ribbonOpacity;
@@ -3157,11 +3563,18 @@
 
   function drawHuntLoupe(lw, imgFull, focusBox, activeMatch, navOrdered, isVeto, nowS, maximized) {
     const veto = hunt.checks[hunt.selectedVetoIdx];
-    const isAmbiguous = hunt.decision === "ambiguous_match" || hunt.decision === "ambiguous_rank";
-    const isProposal = isProposalState();
+    const epi = currentEpistemicStatus();
+    const isFailed = hunt.done && !hunt.running && epi === "failed";
+    const isCancelled = isFailed && (
+      hunt.status === "cancelled" || hunt.status === "canceled" ||
+      hunt.decision === "cancelled" || hunt.decision === "canceled"
+    );
+    const isProposal = !isFailed && isProposalState();
+    const isPartial = hunt.done && !hunt.running && !isFailed && !isProposal && epi === "partial";
+    const isAmbiguous = hunt.done && !hunt.running && !isFailed && !isProposal && epi === "ambiguous";
     const reasons = veto ? failedCheckLines(veto) : [];
     const extraDetailLines = [];
-    if (!veto) {
+    if (!veto && !isFailed) {
       if (hunt.comparative) {
         const comp = hunt.comparative;
         const mNone = comp.margin_vs_none == null ? "" : `MARGIN ${comp.margin_vs_none >= 0 ? "+" : ""}${Math.round(comp.margin_vs_none * 100)}%`;
@@ -3173,15 +3586,15 @@
       if (hunt.whereRouting && Array.isArray(hunt.whereRouting.active_gates) && hunt.whereRouting.active_gates.length) {
         extraDetailLines.push("WHERE GATES · " + hunt.whereRouting.active_gates.join(" + ").toUpperCase());
       }
-      if (hunt.truncated) {
+      if (isPartial || hunt.truncated) {
         extraDetailLines.push(`PARTIAL RESULTS · ${String(hunt.stopReason || "TRUNCATED").toUpperCase()}`);
       }
     }
-    const activeAccent = veto ? "#FF1E8A" : (isProposal ? "#FFB800" : (activeMatch ? catColor(activeMatch.category_index ?? 0) : "#00F0FF"));
+    const activeAccent = (veto || isFailed) ? "#FF1E8A" : ((isProposal || isPartial) ? "#FFB800" : (activeMatch ? catColor(activeMatch.category_index ?? 0) : "#00F0FF"));
     const cx0 = lw.ix + 14, cy0 = lw.iy + 14, cw = lw.iw - 28;
     const extraShrink = reasons.length * 16 + extraDetailLines.length * 14;
     const ch = Math.max(96, (maximized ? 330 : 184) - extraShrink);
-    const loupeBox = focusBox;
+    const loupeBox = isFailed ? null : focusBox;
     if (loupeBox && imgFull && imgFull.complete && imgFull.naturalWidth > 0) {
       const [bx, by, bwC, bhC] = loupeBox;
       const side = Math.max(150, Math.max(bwC, bhC) * 4.2);
@@ -3200,15 +3613,19 @@
     } else {
       ctx.fillStyle = "#0B0D16"; ctx.fillRect(cx0, cy0, cw, ch);
       ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
-      ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
-      ctx.fillText(isAmbiguous ? "AMBIGUOUS" : isVeto ? "NO VERIFIED MATCH" : "LIVE RADAR · SCANNING", cx0 + 24, cy0 + ch / 2);
+      ctx.fillStyle = (isVeto || isFailed) ? "#FF1E8A" : (isPartial ? "#FFB800" : "#00F0FF");
+      const emptyCropTxt = isFailed
+        ? (isCancelled ? "CANCELLED" : (hunt.status === "error" ? "STREAM ERROR" : "FAILED · EXIT 1"))
+        : (isAmbiguous ? "AMBIGUOUS" : (isVeto ? "NO VERIFIED MATCH" : (isPartial ? "PARTIAL · 0 HITS" : "LIVE RADAR · SCANNING")));
+      ctx.fillText(emptyCropTxt, cx0 + 24, cy0 + ch / 2);
     }
     ctx.strokeStyle = activeAccent; ctx.strokeRect(cx0 + 0.5, cy0 + 0.5, cw - 1, ch - 1);
 
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#FFFFFF";
     if (veto) {
-      const isLogoRank = veto.verificationMethod === "logo_rank";
+      const isLogoRank = isRankCheckOrItem(veto);
+      const vetoHasCausal = hasExplicitCausalProof(veto);
       const rankDesc = isLogoRank ? rankVetoDescriptor(veto) : null;
       const heading = isLogoRank
         ? `RUNNER-UP #${veto.index + 1} · [${veto.box[0]}, ${veto.box[1]}] · ${rankDesc.tag}`
@@ -3233,9 +3650,12 @@
             veto.eligible_score != null ? `ELIG ${Math.round(veto.eligible_score * 100)}%` : "",
           ].filter(Boolean).join(" · ")
         : "";
+      const vScPct = veto.score != null ? Math.round(Number(veto.score) * 100) : null;
       const scores = isLogoRank
-        ? `LOGO RANK SCORE ${Math.round(veto.score * 100)}% · ${rankExtra || "NOT SELECTED"}`
-        : `SHOW ${Math.round(veto.score * 100)}% -> HIDE ${Math.round(veto.hidden * 100)}%`;
+        ? `LOGO RANK SCORE ${vScPct ?? 0}% · ${rankExtra || "NOT SELECTED"}`
+        : (vetoHasCausal
+          ? `SHOW ${vScPct ?? 0}% -> HIDE ${Math.round(Number(veto.hidden) * 100)}%`
+          : `CHECK SCORE ${vScPct != null ? vScPct + "%" : "—"} · REJECTED`);
       const retry = veto.verificationMethod === "context_retry" ? "CONTEXT RETRY · " : "";
       ctx.fillText(retry + scores, cx0, cy0 + ch + (audit ? 47 : 34), cw);
       ctx.fillStyle = "#FFFFFF";
@@ -3244,37 +3664,55 @@
       const navPos = Math.max(0, navOrdered.findIndex(item => item.origIdx === hunt.selectedMatchIdx));
       const catBadge = activeMatch.category ? ` · ${activeMatch.category.slice(0, 14).toUpperCase()}` : "";
       ctx.fillText(`#${navPos + 1}/${Math.max(1, navOrdered.length)}${catBadge} · [${activeMatch.box_xywh[0]}, ${activeMatch.box_xywh[1]}]`, cx0, cy0 + ch + 20);
-      const shPct = Math.round(Number(activeMatch.score ?? 0) * 100);
-      const hasCausalHide = !isProposal && activeMatch.match_kind !== "logo_rank" && activeMatch.hidden != null;
-      const hiPct = hasCausalHide ? Math.round(Number(activeMatch.hidden) * 100) : 0;
-      const drPct = hasCausalHide ? Math.round(Number(activeMatch.causal_drop ?? (activeMatch.score - activeMatch.hidden)) * 100) : 0;
+      const shPct = activeMatch.score != null ? Math.round(Number(activeMatch.score) * 100) : null;
+      const hasCausal = hasExplicitCausalProof(activeMatch);
+      const isRankItem = isRankCheckOrItem(activeMatch);
+      const hiPct = hasCausal ? Math.round(Number(activeMatch.hidden) * 100) : null;
+      const drPct = hasCausal ? Math.round(Number(activeMatch.causal_drop) * 100) : null;
       ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = activeAccent;
       const audHead = matchAuditLabel(activeMatch);
       if (isProposal) {
-        ctx.fillText(`LOCAL PROPOSAL (UNVERIFIED) · CORR ${shPct}%`, cx0, cy0 + ch + 36, cw);
-      } else if (activeMatch.match_kind === "logo_rank" || !hasCausalHide) {
+        ctx.fillText(shPct != null ? `LOCAL PROPOSAL (UNVERIFIED) · CORR ${shPct}%` : "LOCAL PROPOSAL (UNVERIFIED)", cx0, cy0 + ch + 36, cw);
+      } else if (isRankItem) {
         const ruPct = activeMatch.runner_up != null ? Math.round(Number(activeMatch.runner_up) * 100) : null;
         const parts = [
-          activeMatch.rank != null ? `RANK #${activeMatch.rank}` : "JEV-1.16.0",
-          `MATCH ${shPct}%` + (ruPct != null ? ` VS ${ruPct}%` : ""),
+          activeMatch.rank != null ? `RANK #${activeMatch.rank}` : (hunt.running ? "RANK CHECK" : "RANK VERIFIED"),
+          shPct != null ? (`SCORE ${shPct}%` + (ruPct != null ? ` VS ${ruPct}%` : "")) : "",
           activeMatch.stroke_distance != null ? `STROKE ${activeMatch.stroke_distance.toFixed(2)}px` : "",
           activeMatch.eligible_score != null ? `ELIG ${Math.round(activeMatch.eligible_score * 100)}%` : "",
         ].filter(Boolean);
         ctx.fillText(parts.join(" · "), cx0, cy0 + ch + 36, cw);
+      } else if (!hasCausal) {
+        const neutralHead = hunt.running
+          ? "CHECKING"
+          : (isAmbiguous ? "CANDIDATE" : (isPartial ? "PARTIAL HIT" : "VERIFIED"));
+        const parts = [
+          audHead || neutralHead,
+          shPct != null ? `SCORE ${shPct}%` : "",
+        ].filter(Boolean);
+        ctx.fillText(parts.join(" · "), cx0, cy0 + ch + 36, cw);
       } else if (audHead) {
-        ctx.fillText(`${audHead} · ${shPct}%->${hiPct}% (-${drPct}%)`, cx0, cy0 + ch + 36, cw);
+        ctx.fillText(`${audHead} · ${shPct ?? 0}%->${hiPct}% (-${drPct}%)`, cx0, cy0 + ch + 36, cw);
       } else {
-        ctx.fillText(`SHOW ${shPct}% -> HIDE ${hiPct}% (DROP -${drPct}%)`, cx0, cy0 + ch + 36, cw);
+        ctx.fillText(`SHOW ${shPct ?? 0}% -> HIDE ${hiPct}% (DROP -${drPct}%)`, cx0, cy0 + ch + 36, cw);
       }
       ctx.fillStyle = "#FFB800";
       extraDetailLines.forEach((line, i) => ctx.fillText(line, cx0, cy0 + ch + 50 + i * 14, cw));
+    } else if (isFailed) {
+      const failHead = isCancelled ? "SEARCH CANCELLED" : "FAILED · EXIT 1";
+      ctx.fillText(failHead, cx0, cy0 + ch + 20, cw);
+      ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
+      ctx.fillStyle = "#FF1E8A";
+      const failLine = hunt.error || (isCancelled ? "Search cancelled before completion." : "Search failed before verification completed.");
+      ctx.fillText(failLine, cx0, cy0 + ch + 36, cw);
     } else {
       ctx.fillText(hunt.done ? noResultReason(hunt.decision) : "LIVE RADAR · SCANNING", cx0, cy0 + ch + 20, cw);
       ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
       ctx.fillStyle = isVeto ? "#FF1E8A" : "#00F0FF";
       const hint = hunt.rankedVetoes.length ? "Select a pink box to inspect its checks." : "Press [S] to refine your search.";
-      ctx.fillText(hunt.done ? hint : "Scanning native-res tiles on jev-1.16.0", cx0, cy0 + ch + 36, cw);
+      const scanModel = hunt.model || (hunt.isOffline ? "offline" : "jev-1.16.0");
+      ctx.fillText(hunt.done ? hint : `Scanning native-res tiles on ${scanModel}`, cx0, cy0 + ch + 36, cw);
       ctx.fillStyle = "#FFB800";
       extraDetailLines.forEach((line, i) => ctx.fillText(line, cx0, cy0 + ch + 50 + i * 14, cw));
     }
@@ -3282,12 +3720,18 @@
     const galleryY = cy0 + ch + (veto ? 63 + reasons.length * 16 : (maximized ? 54 : 58) + extraDetailLines.length * 14);
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#6E7A90";
-    ctx.fillText(
-      isAmbiguous ? "POSSIBLE MATCHES" : navOrdered.length > 0 ? (isProposal ? "LOCAL PROPOSAL (UNVERIFIED)" : "VERIFIED MATCHES") : "CANDIDATE CHECKS",
-      cx0,
-      galleryY
-    );
-    if (navOrdered.length > 1) {
+    const allNavRank = navOrdered.length > 0 && navOrdered.every(x => isRankCheckOrItem(x.m));
+    const galleryHeading = isFailed
+      ? (isCancelled ? "RUN CANCELLED" : "RUN FAILED")
+      : (isAmbiguous
+        ? "POSSIBLE MATCHES"
+        : navOrdered.length > 0
+          ? (isProposal
+            ? "LOCAL PROPOSAL (UNVERIFIED)"
+            : (allNavRank ? (hunt.running ? "RANK CHECK" : "RANK VERIFIED") : (isPartial ? "PARTIAL MATCHES" : "VERIFIED MATCHES")))
+          : "CANDIDATE CHECKS");
+    ctx.fillText(galleryHeading, cx0, galleryY);
+    if (!isFailed && navOrdered.length > 1) {
       ctx.fillStyle = "#CCFF00";
       ctx.fillText("[<- / ->]", cx0 + cw - 54, galleryY);
     }
@@ -3296,7 +3740,18 @@
     const rowY = j => galleryY + 14 + Math.floor(j / (maximized ? 2 : 1)) * 43;
     const barH = maximized ? 10 : 6;
 
-    if (navOrdered.length > 0) {
+    if (isFailed) {
+      ctx.font = '400 10px "Cascadia Mono", Consolas, monospace';
+      ctx.fillStyle = "#9AA8BE";
+      ctx.fillText(
+        isCancelled
+          ? "Preliminary checks cleared on cancellation."
+          : "Preliminary checks discarded on failure.",
+        cx0,
+        galleryY + 20,
+        cw
+      );
+    } else if (navOrdered.length > 0) {
       const selNavIdx = Math.max(0, navOrdered.findIndex(item => item.origIdx === hunt.selectedMatchIdx));
       const pageStart = Math.max(0, Math.min(navOrdered.length - 4, selNavIdx - 1));
       const slice = navOrdered.slice(pageStart, pageStart + 4);
@@ -3312,7 +3767,10 @@
           ctx.strokeStyle = mCol; ctx.strokeRect(rx - 3.5, ry - 3.5, colW + 7, 37);
           ctx.fillStyle = mCol; ctx.fillRect(rx - 4, ry - 4, 3, 38);
         }
-        const sh = Number(m.score ?? 0), hi = Number(m.hidden ?? 0);
+        const sh = m.score != null ? Number(m.score) : 0;
+        const shTxt = m.score != null ? `${Math.round(sh * 100)}%` : "—";
+        const mHasCausal = hasExplicitCausalProof(m);
+        const mIsRank = isRankCheckOrItem(m);
         ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
         ctx.fillStyle = sel ? "#FFFFFF" : "#D6DFEE";
         const cLabel = String(m.category || "");
@@ -3320,10 +3778,12 @@
         const cPrefix = hunt.categories.length > 1 ? ` ${cShort}` : ` [${m.box_xywh[0]}, ${m.box_xywh[1]}]`;
         ctx.fillText(`#${navIdx + 1}${cPrefix}`, rx + 4, ry + 10);
         const stxt = isProposal
-          ? `${Math.round(sh * 100)}% PROPOSAL`
-          : (m.match_kind === "logo_rank"
-            ? `${Math.round(sh * 100)}% LOCK`
-            : `${Math.round(sh * 100)}% -> ${Math.round(hi * 100)}% ${isAmbiguous ? "PASS" : "LOCK"}`);
+          ? `${shTxt} PROPOSAL`
+          : (mIsRank
+            ? `${shTxt} ${hunt.running ? "RANK CHECK" : "RANK VERIFIED"}`
+            : (mHasCausal
+              ? `${shTxt} -> ${Math.round(Number(m.hidden) * 100)}% ${isAmbiguous ? "PASS" : (isPartial ? "HIT" : "LOCK")}`
+              : `${shTxt} ${hunt.running ? "CHECK" : (isAmbiguous ? "CANDIDATE" : (isPartial ? "HIT" : "VERIFIED"))}`));
         ctx.fillStyle = mCol;
         ctx.fillText(stxt, rx + colW - 4 - ctx.measureText(stxt).width, ry + 10);
         drawProbBar(rx + 4, ry + 20, colW - 8, sh, sel, false, barH);
@@ -3332,23 +3792,31 @@
       for (let j = 0; j < Math.min(4, hunt.checks.length); j++) {
         const rx = colX(j), ry = rowY(j);
         const ck = hunt.checks[j];
+        const ckSc = ck.score != null ? Number(ck.score) : 0;
+        const ckShTxt = ck.score != null ? `${Math.round(ckSc * 100)}%` : "—";
+        const ckHasCausal = hasExplicitCausalProof(ck);
+        const ckIsRank = isRankCheckOrItem(ck);
         ctx.font = '700 10.5px "Cascadia Mono", Consolas, monospace';
         ctx.fillStyle = "#D6DFEE";
         ctx.fillText(`CHECK #${j + 1}`, rx + 4, ry + 10);
-        const stxt = ck.verificationMethod === "logo_rank"
-          ? `${Math.round(ck.score * 100)}% ${ck.accepted ? "LOCK" : rankVetoDescriptor(ck).tag}`
-          : `${Math.round(ck.score * 100)}% -> ${Math.round(ck.hidden * 100)}% ${ck.accepted ? "LOCK" : "VETO"}`;
-        ctx.fillStyle = ck.accepted ? "#CCFF00" : "#FF1E8A";
+        // Never emit RANK VERIFIED or LOCK when navOrdered is empty (no verified matches!).
+        const stxt = ckIsRank
+          ? `${ckShTxt} ${ck.accepted ? "RANK CHECK" : rankVetoDescriptor(ck).tag}`
+          : (ckHasCausal
+            ? `${ckShTxt} -> ${Math.round(Number(ck.hidden) * 100)}% ${ck.accepted ? "CHECK PASS" : "VETO"}`
+            : `${ckShTxt} ${ck.accepted ? "CHECK PASS" : "VETO"}`);
+        ctx.fillStyle = ck.accepted ? "#00F0FF" : "#FF1E8A";
         ctx.fillText(stxt, rx + colW - 4 - ctx.measureText(stxt).width, ry + 10);
-        drawProbBar(rx + 4, ry + 20, colW - 8, ck.score, ck.accepted, !ck.accepted, barH);
+        drawProbBar(rx + 4, ry + 20, colW - 8, ckSc, ck.accepted, !ck.accepted, barH);
       }
     }
 
     ctx.font = '700 10px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8";
+    const demoFooterTag = hunt.isRecordedDemo ? "RECORDED JEV RUN" : "SIMULATED DEMO";
     const footer = isProposal ? "UNVERIFIED LOCAL PROPOSAL · 0 API"
-      : (hunt.isDemo ? `RECORDED JEV RUN · ${hunt.requests} req · $${hunt.costUsd.toFixed(6)}`
-        : `${hunt.requests} req · ${hunt.tokens.toLocaleString()} tok · $${hunt.costUsd.toFixed(6)}`);
+      : (hunt.isDemo ? `${demoFooterTag} · ${hunt.requests} req · ${formatCostUsd(hunt.costUsd)}`
+        : `${hunt.requests} req · ${formatTokensLower(hunt.tokens)} · ${formatCostUsd(hunt.costUsd)}`);
     ctx.fillText(`${speedText(nowS * 1000)} · ${hunt.isReplay ? "REPLAY · " : ""}${footer}`, cx0, lw.iy + lw.ih - 12, cw);
   }
 
@@ -3357,26 +3825,33 @@
     ctx.fillRect(0, 0, W, H);
     drawEdgeRails(t);
 
+    const hasBoardError = Boolean(boardLoadError || workspaceImgError);
+    const boards = Array.isArray(libraryState.boards) ? libraryState.boards : [];
+    const selBoard = boards.find(b => b.id === libraryState.selected_board_id) || boards[0] || null;
+    const isDefaultSelected = !selBoard || selBoard.id === "default:typesafe";
     let img = null;
     let label = workspaceImgLabel || "No image selected";
-    if (workspaceImgReady && workspaceImg.naturalWidth > 0) {
+    if (!hasBoardError && workspaceImgReady && workspaceImg.naturalWidth > 0) {
       img = workspaceImg;
-    } else if (libraryState.boards.length > 0 && boardReady && boardImg.naturalWidth > 0) {
+    } else if (!hasBoardError && isDefaultSelected && boards.length > 0 && boardReady && boardImg.naturalWidth > 0) {
       img = boardImg;
       label = `TypeSafe Board (${img.naturalWidth}x${img.naturalHeight})`;
     }
 
     ctx.fillStyle = "rgba(9,11,18,0.92)";
     ctx.fillRect(26, 12, W - 52, 30);
-    ctx.strokeStyle = "rgba(0,240,255,0.45)";
+    ctx.strokeStyle = hasBoardError ? "rgba(255,30,138,0.65)" : "rgba(0,240,255,0.45)";
     ctx.lineWidth = 1;
     ctx.strokeRect(26.5, 12.5, W - 53, 29);
-    ctx.fillStyle = "#00F0FF";
+    ctx.fillStyle = hasBoardError ? "#FF1E8A" : "#00F0FF";
     ctx.fillRect(26, 12, 4, 30);
     ctx.font = '700 11px "Cascadia Mono", Consolas, monospace';
-    ctx.fillStyle = "#FFFFFF";
+    ctx.fillStyle = hasBoardError ? "#FF1E8A" : "#FFFFFF";
     const modeTag = huntMode === "logo" ? "LOGO MATCH" : (huntMode === "find" ? "FIND ONE" : "FIND ALL");
-    ctx.fillText(`READY  ·  ${modeTag}  //  ${label}`, 42, 31);
+    const statusTag = hasBoardError
+      ? "BOARD ERROR"
+      : (img ? "READY" : (boards.length === 0 ? "NO IMAGE" : "LOADING"));
+    ctx.fillText(`${statusTag}  ·  ${modeTag}  //  ${label}`, 42, 31);
     const keyReady = hasEnvKey || hasSavedKey;
     const rightTxt = hasEnvKey ? "ENV API KEY READY" : (hasSavedKey ? "SAVED API KEY READY" : "BYO KEY OR OFFLINE PROPOSAL");
     ctx.fillStyle = keyReady ? "#CCFF00" : "#9AA8BE";
@@ -3427,31 +3902,43 @@
       ctx.strokeRect(vx + 0.5, vy + 0.5, vw - 1, vh - 1);
     } else {
       activeView = null;
+      wsCam.imgKey = "";
+      wsCam.zoom = 1.0;
       ctx.font = '700 14px "Cascadia Mono", Consolas, monospace';
-      ctx.fillStyle = "#9AA8BE";
-      ctx.fillText(
-        libraryState.boards.length === 0
-          ? "No images in library. Drop an image in the sidebar or click Restore defaults."
-          : "Loading image preview...",
-        vx + 30,
-        vy + 44
-      );
+      if (hasBoardError) {
+        ctx.fillStyle = "#FF1E8A";
+        ctx.fillText("BOARD IMAGE FAILED TO LOAD", vx + 30, vy + 44);
+        ctx.font = '400 12px "Cascadia Mono", Consolas, monospace';
+        ctx.fillStyle = "#E8EEF8";
+        ctx.fillText(workspaceImgError || "Could not load selected board image.", vx + 30, vy + 68, vw - 60);
+      } else {
+        ctx.fillStyle = "#9AA8BE";
+        ctx.fillText(
+          boards.length === 0
+            ? "No images in library. Drop an image in the sidebar or click Restore defaults."
+            : "Loading image preview...",
+          vx + 30,
+          vy + 44
+        );
+      }
     }
 
     drawAudioDeck(26, H - 54, 412, 44, t);
-    const hintLine = huntMode === "logo"
-      ? "Select a logo. Run with Jev or test offline local proposal."
-      : huntMode === "find"
-        ? "Describe one target or select a target image."
-        : "Use commas between targets or select images.";
+    const hintLine = hasBoardError
+      ? "Select another board image or re-upload from the Search panel."
+      : (huntMode === "logo"
+        ? "Select a logo. Run with Jev or test offline local proposal."
+        : huntMode === "find"
+          ? "Describe one target or select a target image."
+          : "Use commas between targets or select images.");
     const buttonsX = 886;
     ctx.font = '700 12px "Cascadia Mono", Consolas, monospace';
     ctx.fillStyle = "#E8EEF8";
     ctx.fillText(hintLine, 456, H - 28, buttonsX - 468);
-    drawKeyButtonBar(buttonsX, H - 54, W - 26 - buttonsX, 44, [
-      ["[TAB] ZOOM", "toggle_zoom"],
-      ["[S] SEARCH", "toggle_sidebar"],
-    ], "#00F0FF");
+    const wsButtons = hasBoardError
+      ? [["[S] SEARCH", "toggle_sidebar"]]
+      : [["[TAB] ZOOM", "toggle_zoom"], ["[S] SEARCH", "toggle_sidebar"]];
+    drawKeyButtonBar(buttonsX, H - 54, W - 26 - buttonsX, 44, wsButtons, hasBoardError ? "#FF1E8A" : "#00F0FF");
   }
 
   function renderHunt(t, dt) {
@@ -3596,10 +4083,6 @@
       updateDockButtons();
       return;
     }
-    if (huntMode === "logo" && libraryState.selected_board_id) {
-      await window.runOfflineLogoMatch(true);
-      return;
-    }
     setStatus("Run a search (or click any Saved Run to replay) to open Match Grid.", false);
   };
 
@@ -3623,6 +4106,7 @@
   window.toggleZoom = () => {
     sfx.unlock(); sfx.shutterClick(false);
     if (currentScene === "workspace") {
+      if (!activeView || boardLoadError || workspaceImgError) return;
       wsCam.zoom = wsCam.zoom > 1.05 ? 1.0 : 2.2;
       if (wsCam.zoom <= 1.05 && activeView) { wsCam.fx = activeView.bw * 0.5; wsCam.fy = activeView.bh * 0.5; }
       return;
@@ -3989,7 +4473,13 @@
       finishHunt(performance.now() / 1000);
       hunt.status = "cancelled";
       hunt.epistemicStatus = "failed";
+      hunt.decision = "cancelled";
       hunt.matches = [];
+      hunt.alternatives = [];
+      hunt.rankedVetoes = [];
+      hunt.selectedVetoIdx = -1;
+      hunt.loupeFocus = null;
+      hunt.pendingLoupeFocus = null;
       hunt.stageHead = "SEARCH CANCELLED";
       hunt.storyLine = "Search cancelled before completion.";
       setStatus("Search cancelled.", false);
@@ -3997,11 +4487,39 @@
     if (btnCancelHunt) btnCancelHunt.style.display = "none";
   };
 
+  function clearHuntForBoardChange() {
+    huntGen++;
+    if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
+    if (activeJobId) { postCancelJob(activeJobId); activeJobId = ""; }
+    stopReplayTimer();
+    activeReplayId = "";
+    activeReplayUrl = "";
+    updateReplayButton();
+    liveBoardReady = false;
+    liveBoardError = "";
+    clearCardThumbCache();
+    lastBoardViewKey = "";
+    lastLoupeCropKey = "";
+    resetHuntState({ mode: huntMode, query: "", useLiveImg: false });
+    hunt.active = false;
+    hunt.running = false;
+    hunt.done = false;
+    hunt.status = "idle";
+    hunt.epistemicStatus = "";
+    hunt.viewMode = "inspect";
+    hunt.stageHead = "";
+    hunt.storyLine = "";
+    if (btnCancelHunt) btnCancelHunt.style.display = "none";
+    updateDockButtons();
+  }
+
   function syncWorkspacePreview() {
     const boards = Array.isArray(libraryState.boards) ? libraryState.boards : [];
     const active = boards.find(b => b.id === libraryState.selected_board_id) || boards[0] || null;
     if (!active) {
       workspaceImgReady = false;
+      boardLoadError = false;
+      workspaceImgError = "";
       workspaceImgLabel = "No image selected";
       wsCam.imgKey = "";
       return;
@@ -4011,6 +4529,8 @@
     if (!workspaceImg.dataset) workspaceImg.dataset = {};
     if (workspaceImg.dataset.libUrl !== nextUrl) {
       workspaceImgReady = false;
+      boardLoadError = false;
+      workspaceImgError = "";
       workspaceImg.dataset.libUrl = nextUrl;
       workspaceImg.src = nextUrl;
     }
@@ -4159,17 +4679,25 @@
       const safeId = escHtml(r.id);
       const cnt = Number(r.match_count || 0);
       const ms = Math.round(Number(r.search_ms || 0));
-      const isProp = Boolean(r.offline || r.epistemic_status === "proposal" || r.status === "proposal");
+      const normEpi = normalizeEpistemicStatus(r.epistemic_status, "");
+      const isFailedRun = normEpi === "failed" || r.status === "failed" || r.status === "error" || r.status === "cancelled";
+      const isProp = !isFailedRun && Boolean(r.offline || normEpi === "proposal" || r.status === "proposal");
+      const isPartial = !isFailedRun && !isProp && Boolean(r.truncated || normEpi === "partial");
       const modeLabel = r.offline ? "OFFLINE" : (r.mode === "logo" ? "LOGO" : (r.mode === "find" ? "FIND ONE" : "FIND ALL"));
       const refCnt = Number(r.ref_count || 0);
       const refNote = refCnt > 0 ? ` · ${refCnt} IMG` : "";
-      const badgeCls = isProp ? "run-badge proposal"
-        : (r.truncated ? "run-badge partial" : (cnt > 0 ? "run-badge" : "run-badge zero"));
-      const badgeTxt = isProp
-        ? (cnt > 0 ? "PROPOSAL" : "0 PROPOSALS")
-        : (cnt > 0
-          ? `${r.truncated ? "PARTIAL " : ""}${cnt} HIT${cnt === 1 ? "" : "S"}`
-          : (r.status === "uncertain" ? "UNCERTAIN" : "0 HITS"));
+      const badgeCls = isFailedRun ? "run-badge zero"
+        : (isProp ? "run-badge proposal"
+          : (isPartial ? "run-badge partial" : (cnt > 0 ? "run-badge" : "run-badge zero")));
+      const badgeTxt = isFailedRun
+        ? "FAILED"
+        : (isProp
+          ? (cnt > 0 ? "PROPOSAL" : "0 PROPOSALS")
+          : (isPartial
+            ? `PARTIAL ${cnt} HIT${cnt === 1 ? "" : "S"}`
+            : (cnt > 0
+              ? `${cnt} HIT${cnt === 1 ? "" : "S"}`
+              : (normEpi === "ambiguous" ? "AMBIGUOUS" : (r.status === "uncertain" || normEpi === "no_match" ? "NO MATCH" : "0 HITS")))));
       const thumbSrc = escHtml(r.thumb_url || r.board_url);
       return `<div class="run-item${isAct ? " active" : ""}" data-id="${safeId}" onclick="replaySavedRun('${safeId}')" title="Click to replay this run">`
         + `<img src="${thumbSrc}" loading="lazy" alt="${escHtml(r.board_name || "Run")}" />`
@@ -4238,14 +4766,24 @@
     }, 150);
   }
 
-  function applyLibrarySnapshot(snap) {
+  function applyLibrarySnapshot(snap, opts = {}) {
     if (!snap || typeof snap !== "object") return;
+    const prevSelectedBoard = libraryState.selected_board_id;
+    const nextBoards = Array.isArray(snap.boards) ? snap.boards : [];
+    const preserveBoard =
+      opts.preserveSelectedBoard !== undefined
+        ? Boolean(opts.preserveSelectedBoard)
+        : boardSelectionGen > 0;
+    const keepLocalBoard = Boolean(
+      preserveBoard && prevSelectedBoard && nextBoards.some(b => b && b.id === prevSelectedBoard)
+    );
     libraryState = {
       ...libraryState,
       ...snap,
-      boards: Array.isArray(snap.boards) ? snap.boards : [],
+      boards: nextBoards,
       logos: Array.isArray(snap.logos) ? snap.logos : [],
       runs: Array.isArray(snap.runs) ? snap.runs : [],
+      selected_board_id: keepLocalBoard ? prevSelectedBoard : snap.selected_board_id,
       selected_find_ref_id: typeof snap.selected_find_ref_id === "string" ? snap.selected_find_ref_id : "",
       selected_find_all_ref_ids: Array.isArray(snap.selected_find_all_ref_ids) ? snap.selected_find_all_ref_ids : [],
     };
@@ -4259,19 +4797,23 @@
     prepareLogoPreview();
   }
 
-  async function loadLibrary() {
+  async function loadLibrary(opts = {}) {
     const reqGen = ++libraryGen;
+    const myBoardGen = boardSelectionGen;
     try {
       const res = await fetch("/api/library");
       if (res.ok) {
         const snap = await res.json();
         if (reqGen !== libraryGen) return;
-        applyLibrarySnapshot(snap);
+        const preserveSelectedBoard = Boolean(
+          opts.preserveSelectedBoard || myBoardGen !== boardSelectionGen || boardSelectionGen > 0
+        );
+        applyLibrarySnapshot(snap, { preserveSelectedBoard });
       }
     } catch (_) {}
   }
 
-  async function postLibraryJson(url, body) {
+  async function postLibraryJson(url, body, opts = {}) {
     const reqGen = ++libraryGen;
     const res = await fetch(url, {
       method: "POST",
@@ -4282,7 +4824,10 @@
     if (!res.ok || !data.ok) {
       throw new Error(data.error || "Library request failed.");
     }
-    if (data.library && reqGen === libraryGen) applyLibrarySnapshot(data.library);
+    const allowApply = typeof opts.shouldApply === "function" ? Boolean(opts.shouldApply()) : true;
+    if (data.library && reqGen === libraryGen && allowApply) {
+      applyLibrarySnapshot(data.library, opts);
+    }
     return data;
   }
 
@@ -4321,36 +4866,49 @@
   };
 
   window.selectBoardById = async (id) => {
-    // Switching boards immediately invalidates any in-flight stream/replay from Board A!
-    huntGen++;
-    if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
-    if (activeJobId) { postCancelJob(activeJobId); activeJobId = ""; }
-    stopReplayTimer();
-    activeReplayId = "";
-    activeReplayUrl = "";
-    updateReplayButton();
-    if (btnCancelHunt) btnCancelHunt.style.display = "none";
+    const myBoardGen = ++boardSelectionGen;
+    // Switching boards immediately invalidates & resets all hunt state, match grid, overlays, and streams!
+    clearHuntForBoardChange();
 
     sfx.unlock(); sfx.shutterClick(true);
     libraryState.selected_board_id = id;
+    boardLoadError = false;
+    workspaceImgError = "";
+    if (workspaceImg.dataset) workspaceImg.dataset.libUrl = "";
     renderBoardGrid();
     syncWorkspacePreview();
     prepareLogoPreview();
     switchSceneLocal("workspace");
     const chosen = (libraryState.boards || []).find(b => b.id === id);
     if (chosen) setStatus(`Selected ${chosen.name} (${chosen.width}x${chosen.height}). Persists across modes & launches.`);
-    try { await postLibraryJson("/api/library/boards/select", { id }); } catch (_) {}
+    try {
+      await postLibraryJson(
+        "/api/library/boards/select",
+        { id, client_id: clientSessionId, selection_gen: myBoardGen },
+        { shouldApply: () => myBoardGen === boardSelectionGen, preserveSelectedBoard: true }
+      );
+    } catch (_) {}
   };
 
   window.removeBoard = async (id, ev) => {
     if (ev) ev.stopPropagation();
     sfx.unlock(); sfx.shutterClick(false);
+    const wasSelected = id === libraryState.selected_board_id;
+    const myBoardGen = wasSelected ? ++boardSelectionGen : boardSelectionGen;
     try {
-      await postLibraryJson("/api/library/boards/delete", { id });
-      if (currentScene === "workspace") syncWorkspacePreview();
-      setStatus("Image removed from library.");
+      await postLibraryJson(
+        "/api/library/boards/delete",
+        { id },
+        { shouldApply: () => !wasSelected || myBoardGen === boardSelectionGen }
+      );
+      if (wasSelected && myBoardGen === boardSelectionGen) {
+        clearHuntForBoardChange();
+        switchSceneLocal("workspace");
+      }
+      if (currentScene === "workspace" && (!wasSelected || myBoardGen === boardSelectionGen)) syncWorkspacePreview();
+      if (!wasSelected || myBoardGen === boardSelectionGen) setStatus("Image removed from library.");
     } catch (err) {
-      setStatus("Error: " + err.message, true);
+      if (!wasSelected || myBoardGen === boardSelectionGen) setStatus("Error: " + err.message, true);
     }
   };
 
@@ -4486,15 +5044,33 @@
 
   async function uploadAndSaveBoard(file) {
     if (!file) return;
+    const myBoardGen = ++boardSelectionGen;
     sfx.unlock(); sfx.shutterClick(true);
     setStatus(`Saving ${file.name} to local library...`);
     try {
       const dataUrl = await readDataURL(file);
-      const res = await postLibraryJson("/api/library/boards", { name: file.name, data_url: dataUrl });
-      switchSceneLocal("workspace");
-      setStatus(`Saved ${res.item?.name || file.name}. Persists across launches and mode swaps.`);
+      if (myBoardGen !== boardSelectionGen) return;
+      const res = await postLibraryJson(
+        "/api/library/boards",
+        { name: file.name, data_url: dataUrl, select: false },
+        { shouldApply: () => myBoardGen === boardSelectionGen, preserveSelectedBoard: true }
+      );
+      if (myBoardGen !== boardSelectionGen) return;
+      const savedName = res.item?.name || file.name;
+      if (res.item?.id) {
+        await window.selectBoardById(res.item.id);
+        if (libraryState.selected_board_id === res.item.id) {
+          setStatus(`Saved ${savedName}. Persists across launches and mode swaps.`);
+        }
+      } else {
+        clearHuntForBoardChange();
+        switchSceneLocal("workspace");
+        setStatus(`Saved ${savedName}. Persists across launches and mode swaps.`);
+      }
     } catch (err) {
-      setStatus("Could not add image: " + err.message, true);
+      if (myBoardGen === boardSelectionGen) {
+        setStatus("Could not add image: " + err.message, true);
+      }
     }
   }
 
@@ -4512,8 +5088,33 @@
     }
   }
 
+  function abortPendingHuntStart(myGen, errMsg, decision = "start_rejected") {
+    if (myGen !== huntGen) return;
+    if (hunt.running) {
+      finishHunt(performance.now() / 1000);
+      hunt.status = "error";
+      hunt.epistemicStatus = "failed";
+      hunt.decision = decision;
+      hunt.matches = [];
+      hunt.alternatives = [];
+      hunt.rankedVetoes = [];
+      hunt.selectedVetoIdx = -1;
+      hunt.loupeFocus = null;
+      hunt.pendingLoupeFocus = null;
+      hunt.error = errMsg;
+      hunt.stageHead = "FAILED · EXIT 1";
+      hunt.storyLine = errMsg;
+      updateDockButtons();
+    } else {
+      hunt.running = false;
+      if (btnCancelHunt) btnCancelHunt.style.display = "none";
+    }
+    setStatus(errMsg, true);
+  }
+
   window.replaySavedRun = async (runId) => {
     if (!runId) return;
+    boardSelectionGen++;
     const myGen = ++huntGen;
     if (!audioUnlocked && !isMuted) window.unlockAudio();
     sfx.unlock(); sfx.radarPing(true, 0);
@@ -4522,10 +5123,11 @@
     stopReplayTimer();
     try {
       const res = await fetch("/api/runs/" + encodeURIComponent(runId));
-      const data = await res.json();
+      let data = {};
+      try { data = await res.json(); } catch (_) { data = {}; }
       if (myGen !== huntGen) return;
       if (!res.ok || !data.ok) {
-        setStatus(data.error || "Could not load saved run.", true);
+        abortPendingHuntStart(myGen, data.error || "Could not load saved run.", "replay_load_failed");
         return;
       }
       const meta = data.meta || {};
@@ -4536,20 +5138,29 @@
       renderRunsList();
 
       liveBoardReady = false;
+      liveBoardError = "";
       liveBoardImg.onload = () => {
         if (myGen !== huntGen) return;
         liveBoardReady = true;
+        liveBoardError = "";
         clearCardThumbCache();
         lastBoardViewKey = "";
         lastLoupeCropKey = "";
       };
-      const bUrl = meta.board_url || (`/api/runs/${encodeURIComponent(runId)}/board`);
+      liveBoardImg.onerror = () => {
+        if (myGen !== huntGen) return;
+        liveBoardReady = false;
+        liveBoardError = "Failed to load saved replay board image.";
+        setStatus("Could not load saved replay board image.", true);
+      };
+      const bUrl = `/api/runs/${encodeURIComponent(runId)}/board`;
       liveBoardImg.src = bUrl + (bUrl.includes("?") ? "&" : "?") + "t=" + Date.now();
 
       resetHuntState({
         isDemo: false,
         isOffline: Boolean(meta.offline),
         isReplay: true,
+        model: meta.model || "",
         mode: meta.mode || "find_all",
         query: meta.query || "Saved run",
         useLiveImg: true,
@@ -4568,6 +5179,7 @@
         }
         if (idx >= events.length) {
           replayTimer = null;
+          if (hunt.running) finishHunt(performance.now() / 1000);
           updateDockButtons();
           const cnt = Number(meta.match_count || hunt.matches.length || 0);
           setStatus(isProposalState()
@@ -4591,7 +5203,7 @@
       };
       playNext();
     } catch (err) {
-      if (myGen === huntGen) setStatus("Replay error: " + err.message, true);
+      abortPendingHuntStart(myGen, "Replay error: " + err.message, "replay_load_failed");
     }
   };
 
@@ -4648,7 +5260,30 @@
     });
   }
 
+  function logoCompletionVerdict(ev, evEpi, cnt) {
+    if (evEpi === "failed") return "Search failed.";
+    if (evEpi === "partial") {
+      return cnt > 0
+        ? "Partial match — search truncated before completing."
+        : "Partial search — truncated before completing.";
+    }
+    if (evEpi === "ambiguous") return "Ambiguous candidates — no single verified match.";
+    if (evEpi === "no_match" || cnt <= 0) return "No verified match.";
+    if (evEpi === "proposal") return "Local proposal (unverified) — live Jev verification did not run.";
+    const evMatches = hunt.matches.length > 0 ? hunt.matches : (Array.isArray(ev.matches) ? ev.matches : []);
+    const isRankOutcome = evMatches.length > 0
+      ? evMatches.every(isRankCheckOrItem)
+      : (isRankMatchKind(ev.match_kind) || isRankDecision(ev.decision || hunt.decision) || String(ev.mode || "").trim().toLowerCase() === "rank");
+    if (isRankOutcome) return "Rank match verified.";
+    const isCausalOutcome = evMatches.some(hasExplicitCausalProof)
+      || String(ev.match_kind || "").trim().toLowerCase() === "causal"
+      || evMatches.some(m => String(m?.match_kind || "").trim().toLowerCase() === "causal");
+    if (isCausalOutcome) return "Causal match verified.";
+    return "Match verified.";
+  }
+
   async function launchStreamHunt(payload, startedAt) {
+    boardSelectionGen++;
     const myGen = ++huntGen;
     if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
     if (activeJobId) { postCancelJob(activeJobId); activeJobId = ""; }
@@ -4656,6 +5291,7 @@
     activeReplayId = "";
     activeReplayUrl = "";
     updateReplayButton();
+    const abortPendingStart = (errMsg) => abortPendingHuntStart(myGen, errMsg, "start_rejected");
     sfx.unlock(); sfx.radarPing(true, 0);
     setStatus(
       payload.offline
@@ -4666,39 +5302,50 @@
       false
     );
     try {
+      const reqPayload = { ...payload, client_id: clientSessionId, client_gen: myGen };
       const resp = await fetch("/api/search/start", {
         method: "POST",
         headers: csrfHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify(payload),
+        body: JSON.stringify(reqPayload),
       });
-      const data = await resp.json();
+      let data = {};
+      try { data = await resp.json(); } catch (_) { data = {}; }
       if (myGen !== huntGen) {
         if (data && data.job_id) postCancelJob(data.job_id);
         return;
       }
       if (!resp.ok || !data.ok) {
-        setStatus(data.error || "Could not start search.", true);
+        abortPendingStart(data.error || "Could not start search.");
         return;
       }
       activeJobId = data.job_id || "";
       if (payload.save_key && payload.api_key) {
         inKey.value = "";
-        loadLibrary();
+        loadLibrary({ preserveSelectedBoard: true });
       }
       const hasCustomBoard = Boolean(data.board_url || payload.board_data_url);
       if (hasCustomBoard) {
         liveBoardReady = false;
+        liveBoardError = "";
         liveBoardImg.onload = () => {
           if (myGen !== huntGen) return;
           liveBoardReady = true;
+          liveBoardError = "";
           clearCardThumbCache();
           lastBoardViewKey = "";
           lastLoupeCropKey = "";
+        };
+        liveBoardImg.onerror = () => {
+          if (myGen !== huntGen) return;
+          liveBoardReady = false;
+          liveBoardError = "Failed to load board image.";
+          setStatus("Could not load board image.", true);
         };
         const bUrl = data.board_url || ("/api/live-board?job=" + encodeURIComponent(data.job_id || ""));
         liveBoardImg.src = bUrl + (bUrl.includes("?") ? "&" : "?") + "t=" + Date.now();
       } else {
         liveBoardReady = false;
+        liveBoardError = "";
         lastBoardViewKey = "";
         lastLoupeCropKey = "";
       }
@@ -4731,27 +5378,46 @@
           if (ev.type === "result" || ev.type === "complete") {
             const cnt = Number(ev.match_count || 0);
             const ms = Math.round(Number(ev.search_ms || 0));
-            if (ev.saved_run_id) activeReplayId = ev.saved_run_id;
+            const evEpi = currentEpistemicStatus() || classifyEpistemicStatus(ev, hunt.isOffline);
+            const hasSavedRun = Boolean(ev.saved_run_id && !ev.demo);
+            if (hasSavedRun) activeReplayId = ev.saved_run_id;
             if (ev.replay_url) activeReplayUrl = ev.replay_url;
             updateReplayButton();
-            if (hunt.resultMs != null) {
-              const save = ev.type === "result"
-                ? "Run saved; building replay…"
-                : (ev.has_replay_html ? "Replay ready." : (ev.export_warning || "Run saved."));
-              const verdict = cnt > 0 ? "Match found" : hunt.storyLine;
-              const scan = ev.window_cache_hit ? " Reused local scan." : "";
-              setStatus(`${verdict} · Click to result ${Math.round(hunt.resultMs)} ms · Solver ${ms} ms.${scan} ${save}`, false);
-            } else if (ev.offline || ev.status === "proposal") {
+            if (evEpi === "proposal" || ev.offline || ev.status === "proposal") {
+              const repSuffix = ev.type === "result"
+                ? (hasSavedRun ? " Building replay…" : "")
+                : (ev.has_replay_html ? " Replay ready." : "");
               setStatus(cnt > 0
-                ? `Local proposal (unverified) in ${ms} ms — live Jev verification did not run.`
-                : `Offline proposal scan finished in ${ms} ms (no candidates).`, false);
+                ? `Local proposal (unverified) in ${ms} ms — live Jev verification did not run.${repSuffix}`
+                : `Offline proposal scan finished in ${ms} ms (no candidates).${repSuffix}`, false);
+            } else if (hunt.mode === "logo") {
+              const rawWarn = typeof ev.export_warning === "string" ? ev.export_warning : "";
+              const safeWarn = (!hasSavedRun && /run history saved/i.test(rawWarn))
+                ? "Run history and replay export unavailable."
+                : rawWarn;
+              const save = ev.type === "result"
+                ? (hasSavedRun ? "Auto-saved to Replays; building replay…" : "Building replay…")
+                : (ev.has_replay_html ? "Replay ready." : (safeWarn || (hasSavedRun ? "Auto-saved to Replays." : "")));
+              const verdict = logoCompletionVerdict(ev, evEpi, cnt);
+              const scan = ev.window_cache_hit ? " Reused local scan." : "";
+              const timing = hunt.resultMs != null
+                ? `Click to result ${Math.round(hunt.resultMs)} ms · Solver ${ms} ms.`
+                : `Solver ${ms} ms.`;
+              setStatus(`${verdict} ${timing}${scan} ${save}`.trim(), evEpi === "failed");
             } else {
-              const truncTxt = ev.truncated ? ` (PARTIAL: ${ev.stop_reason || "truncated"})` : "";
-              const label = `Done in ${ms} ms — ${cnt} match${cnt === 1 ? "" : "es"}${truncTxt}. Auto-saved to Replays.`;
-              setStatus(cnt === 0 ? `Done in ${ms} ms. ${hunt.storyLine}` : label, false);
+              const truncTxt = (evEpi === "partial" || ev.truncated) ? ` (PARTIAL: ${ev.stop_reason || hunt.stopReason || "truncated"})` : "";
+              const savedNote = !hasSavedRun
+                ? ""
+                : (ev.type === "result"
+                  ? " Auto-saved to Replays; building replay…"
+                  : (ev.has_replay_html ? " Auto-saved to Replays · Replay ready." : " Auto-saved to Replays."));
+              const label = ev.demo
+                ? `Recorded playback finished (${ms} ms) — ${cnt} match${cnt === 1 ? "" : "es"}${truncTxt}.`
+                : `Done in ${ms} ms — ${cnt} match${cnt === 1 ? "" : "es"}${truncTxt}.${savedNote}`;
+              setStatus(cnt === 0 ? `Done in ${ms} ms. ${hunt.storyLine}${savedNote}` : label, evEpi === "failed");
             }
             if (ev.type === "result") return;
-            loadLibrary();
+            if (hasSavedRun) loadLibrary({ preserveSelectedBoard: true });
             updateDockButtons();
           } else if (ev.type === "error") {
             setStatus(hunt.resultMs != null ? "Result received. Replay export unavailable." : (ev.error || "Search error."), true);
@@ -4773,15 +5439,21 @@
           finishHunt(performance.now() / 1000);
           // Never leave partial uncompleted hits displayed as LOCKED on an interrupted stream!
           hunt.matches = [];
+          hunt.alternatives = [];
+          hunt.rankedVetoes = [];
+          hunt.selectedVetoIdx = -1;
+          hunt.loupeFocus = null;
+          hunt.pendingLoupeFocus = null;
           hunt.status = "error";
           hunt.epistemicStatus = "failed";
+          hunt.decision = "stream_error";
           hunt.stageHead = "CONNECTION INTERRUPTED";
           hunt.storyLine = "Search stream ended early — results were not verified. Retry from the Search panel.";
           setStatus("Search stream interrupted before verification completed.", true);
         }
       };
     } catch (err) {
-      if (myGen === huntGen) setStatus("Error: " + err.message, true);
+      abortPendingStart("Error: " + err.message);
     }
   }
 
@@ -4940,6 +5612,12 @@
     running: hunt.running,
     isReplay: Boolean(hunt.isReplay),
     isOffline: Boolean(hunt.isOffline),
+    model: hunt.model,
+    tokens: hunt.tokens,
+    costUsd: hunt.costUsd,
+    liveBoardError,
+    boardLoadError,
+    workspaceImgError,
     epistemicStatus: hunt.epistemicStatus,
     truncated: Boolean(hunt.truncated),
     stopReason: hunt.stopReason,
@@ -5061,8 +5739,15 @@
     new ResizeObserver(syncCanvasResolution).observe(stageEl);
     window.addEventListener("resize", syncCanvasResolution);
     try {
+      const bootLibGen = ++libraryGen;
+      const bootBoardGen = boardSelectionGen;
       const [sRes, lRes] = await Promise.all([fetch("/api/state"), fetch("/api/library")]);
-      if (lRes.ok) applyLibrarySnapshot(await lRes.json());
+      if (lRes.ok) {
+        const bootSnap = await lRes.json();
+        if (bootLibGen === libraryGen && bootBoardGen === boardSelectionGen) {
+          applyLibrarySnapshot(bootSnap);
+        }
+      }
       if (sRes.ok) {
         const st = await sRes.json();
         if (!st.has_local_audio && window.location.hostname === "127.0.0.1" && !window.location.search.includes("no_localhost_redirect=1")) {
@@ -5087,7 +5772,6 @@
           }
         } else {
           audioMode = "youtube";
-          mountYT(false);
           if (!isMuted) audioBanner.style.display = "block";
         }
         applyAudio();

@@ -81,6 +81,10 @@ _UTC = timezone(timedelta(0))
 PROMO_END_UTC = datetime(2027, 1, 1, tzinfo=_UTC)
 
 
+class SearchCancelledError(Exception):
+    """Raised cooperatively when a search's cancel_event is set before or between Jev calls."""
+
+
 def price_per_1m_input_tokens(
     *, model: str | None = None, as_of: datetime | None = None
 ) -> float:
@@ -777,6 +781,7 @@ class Jev:
         zstd_level: int = 1,
         gzip_level: int = 1,
         zstd_window_log: int = MAX_ZSTD_WINDOW_LOG,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         _validate_api_key(key)
         if compress not in _VALID_COMPRESS_MODES:
@@ -806,6 +811,7 @@ class Jev:
         self._zstd_level = zstd_level
         self._gzip_level = gzip_level
         self._zstd_window_log = validated_wl
+        self._cancel_event = cancel_event
 
         self._lock = Lock()
         self._closed = False
@@ -920,6 +926,10 @@ class Jev:
         """Return full wire + token + cost telemetry dictionary."""
         return self.metrics(detailed=True)
 
+    def _check_cancelled(self) -> None:
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            raise SearchCancelledError("Search cancelled")
+
     def ask(
         self,
         state: Any,
@@ -929,6 +939,7 @@ class Jev:
         model: str | None = None,
         long_context: bool | None = None,
     ) -> dict[str, Any]:
+        self._check_cancelled()
         eff_model = model or self._model or MODEL
         eff_endpoint = ENDPOINT if self._endpoint is None else self._endpoint
         eff_long = self._long_context if long_context is None else bool(long_context)
@@ -982,14 +993,20 @@ class Jev:
         resp = None
         total_attempts = self._max_retries + 1
         for attempt in range(total_attempts):
+            self._check_cancelled()
             with self._lock:
-                self.requests += 1
-                self.upload_bytes += wire_len
-                self.retries += int(attempt > 0)
-                self.expanded_bytes_max = max(
-                    self.expanded_bytes_max, info["expanded_bytes"]
-                )
-            resp = session.send(request, allow_redirects=False, timeout=self._timeout)
+                self._check_cancelled()
+            self._check_cancelled()
+            try:
+                resp = session.send(request, allow_redirects=False, timeout=self._timeout)
+            finally:
+                with self._lock:
+                    self.requests += 1
+                    self.upload_bytes += wire_len
+                    self.retries += int(attempt > 0)
+                    self.expanded_bytes_max = max(
+                        self.expanded_bytes_max, info["expanded_bytes"]
+                    )
             if resp.status_code not in (429, 529) or attempt == total_attempts - 1:
                 break
             delay = parse_retry_after(
@@ -998,7 +1015,12 @@ class Jev:
             resp.close()
             if delay is None:
                 break
-            time.sleep(delay)
+            if self._cancel_event is not None:
+                if self._cancel_event.wait(delay):
+                    raise SearchCancelledError("Search cancelled")
+            else:
+                time.sleep(delay)
+            self._check_cancelled()
 
         if resp is None:
             raise RuntimeError("No HTTP response received")
@@ -1043,6 +1065,7 @@ class TypeSafeSDKAdapter:
         model: str | None = None,
         timeout: float | tuple[float, float] = DEFAULT_TIMEOUT,
         max_retries: int = 2,
+        cancel_event: threading.Event | None = None,
     ) -> None:
         _validate_api_key(key)
         if isinstance(timeout, tuple):
@@ -1067,6 +1090,7 @@ class TypeSafeSDKAdapter:
 
         self._sdk_image_cls = SDKImage
         self._model = model
+        self._cancel_event = cancel_event
         eff_model = MODEL if model is None else model
         self._client = TypeSafeClient(
             api_key=key,
@@ -1097,7 +1121,11 @@ class TypeSafeSDKAdapter:
         *,
         model: str | None = None,
     ) -> dict[str, Any]:
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            raise SearchCancelledError("Search cancelled")
         with self._lock:
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                raise SearchCancelledError("Search cancelled")
             if self._closed:
                 raise RuntimeError("TypeSafeSDKAdapter client is closed")
         eff_model = model or self._model or MODEL
@@ -1108,6 +1136,8 @@ class TypeSafeSDKAdapter:
                 self.wire_violations += 1
             raise
         sdk_assets = {k: self._sdk_image_cls(img.data) for k, img in images.items()}
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            raise SearchCancelledError("Search cancelled")
         res = self._client.system_one(
             state=state,
             questions=dict(questions),

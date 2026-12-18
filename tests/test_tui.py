@@ -15,6 +15,7 @@ import unittest
 import urllib.request
 import wave
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -1727,7 +1728,7 @@ class TestLauncherTui(unittest.TestCase):
                 events = [json.loads(ln[6:]) for ln in raw.splitlines() if ln.startswith("data: ")]
                 done = [e for e in events if e["type"] == "complete"][-1]
                 self.assertEqual(done["status"], "found")
-                self.assertEqual(done["epistemic_status"], "verified_match")
+                self.assertEqual(done["epistemic_status"], "verified")
                 self.assertEqual(done["match_count"], 1)
                 self.assertEqual(done["box_xywh"], [1176, 599, 21, 30])
                 self.assertEqual(done["matches"][0]["box_xywh"], [1176, 599, 21, 30])
@@ -1822,6 +1823,12 @@ class TestLauncherTui(unittest.TestCase):
                     self.assertTrue(job.cond.wait_for(lambda: job.done, timeout=5))
             done = job.events[-1]
             self.assertEqual(done["type"], "complete")
+            # Screenless rank fixture MUST NOT fabricate 0.90 / 0 / 0.90 causal metrics!
+            rank_m = done["matches"][0]
+            self.assertEqual(rank_m["match_kind"], "rank")
+            self.assertIsNone(rank_m["score"])
+            self.assertIsNone(rank_m["hidden"])
+            self.assertIsNone(rank_m["causal_drop"])
             saved = server._store.get_run(done["saved_run_id"])["events"]
             self.assertNotIn("result", [e["type"] for e in saved])
             self.assertTrue((Path(done["saved_dir"]) / "replay.html").is_file())
@@ -2693,11 +2700,27 @@ class TestLauncherTui(unittest.TestCase):
         """Verify archived $0.119531 pricing, single [G]/[I]/[O]/[M] chrome, Toys Batch Demo, Open Replay, & honest canvas."""
         from jev_finder.tui.web_preview import _HTML_PAGE, _enrich_metrics
 
-        # 1. Pricing parity: archived jev-1.14.0 toys_batch keeps $0.119531; live jev-1.16.0 uses promo rate
+        # 1. Pricing parity: archived jev-1.14.0 toys_batch keeps $0.119531; pinned as_of keeps 2027+ deterministic
         archived = _enrich_metrics({"requests": 887, "input_tokens": 2845969}, model="jev-1.14.0")
         self.assertAlmostEqual(archived["cost_usd"], 0.119531, places=6)
-        live = _enrich_metrics({"requests": 1, "input_tokens": 1_000_000}, model="jev-1.16.0")
-        self.assertAlmostEqual(live["cost_usd"], 0.021, places=6)
+        promo_2026 = _enrich_metrics(
+            {"requests": 1, "input_tokens": 1_000_000},
+            model="jev-1.16.0",
+            as_of=datetime(2026, 6, 15, tzinfo=timezone.utc),
+        )
+        self.assertAlmostEqual(promo_2026["cost_usd"], 0.021, places=6)
+        std_2027 = _enrich_metrics(
+            {"requests": 1, "input_tokens": 1_000_000},
+            model="jev-1.16.0",
+            as_of=datetime(2027, 1, 2, tzinfo=timezone.utc),
+        )
+        self.assertAlmostEqual(std_2027["cost_usd"], 0.042, places=6)
+        unknown_usage = _enrich_metrics({"requests": 2}, model="jev-1.16.0")
+        self.assertIsNone(unknown_usage["input_tokens"])
+        self.assertIsNone(unknown_usage["cost_usd"])
+        zero_usage = _enrich_metrics({"requests": 0, "input_tokens": 0}, model="offline")
+        self.assertEqual(zero_usage["input_tokens"], 0)
+        self.assertEqual(zero_usage["cost_usd"], 0.0)
 
         # 2. Chrome hygiene, Toys Batch Demo, Open Replay, zero dead slideshow & zero finder.py --logo
         self.assertNotIn("finder.py --logo", _HTML_PAGE)
@@ -2740,15 +2763,35 @@ class TestLauncherTui(unittest.TestCase):
         assert.equal(window.__jevSfx.getStats().triggered.eraseZap || 0, 0);
 
         // 3c. Rank stroke-veto candidate with HIGHER score than winner is NEVER labeled OUTRANKED,
+        //     in-flight rank check at +185 ms BEFORE result NEVER fabricates causal proof or LOCK,
+        //     completed rank result shows honest RANK VERIFIED (never causal LOCKED),
         //     comparative/where_routing/truncation surface in Loupe, and real requests count is displayed!
         start();
         mouseX = mouseY = -1;
         emit({type: "causal_check", index: 0, box_xywh: [200, 180, 60, 60], score: 0.80, rank: 2,
-          stroke_distance: 2.1, max_distance: 4.0, eligible_score: 0.91, accepted: true, verification_method: "logo_rank"});
+          stroke_distance: 2.1, max_distance: 4.0, eligible_score: 0.91, accepted: true,
+          match_kind: "rank", verification_method: "logo_rank"});
+        frame(185);
+        assert.ok(!labels.some(s => /SHOW\s+\d+%.*HIDE/i.test(s)), "In-flight rank must never render SHOW->HIDE: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => /CAUSAL PROOF/i.test(s)), "In-flight rank must never render CAUSAL PROOF: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => /\bDROP\b/i.test(s)), "In-flight rank must never render DROP: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => /\bLOCK(ED)?\b/i.test(s)), "In-flight rank must never render LOCK/LOCKED: " + JSON.stringify(labels));
+        assert.ok(labels.some(s => s.includes("RANK CHECK")), "In-flight rank should display RANK CHECK");
         emit({type: "causal_check", index: 1, box_xywh: [450, 220, 60, 60], score: 0.92, rank: 1,
           stroke_distance: 7.2, max_distance: 4.0, rejection_reasons: ["stroke_distance"],
-          accepted: false, verification_method: "logo_rank"});
-        emit({type: "complete", status: "found", decision: "verified_comparative",
+          accepted: false, match_kind: "rank", verification_method: "logo_rank"});
+        emit({type: "complete", status: "found", epistemic_status: "verified", decision: "verified_rank",
+          matches: [{box_xywh: [200, 180, 60, 60], score: 0.80, rank: 2, stroke_distance: 2.1,
+            eligible_score: 0.91, runner_up: 0.92, match_kind: "logo_rank"}],
+          metrics: {requests: 3, input_tokens: 2400, cost_usd: 0.00005},
+          comparative: {margin_vs_none: 0.42, none_ratio: 3.1, p_any_exact: 0.88},
+          where_routing: {active_gates: ["visual_context"]},
+          truncated: false, max_distance: 4.0});
+        frame();
+        assert.ok(labels.some(s => s.includes("RANK VERIFIED")), "Completed rank must show RANK VERIFIED");
+        assert.ok(!labels.some(s => /\bLOCK(ED)?\b/i.test(s)), "Completed rank must never render causal LOCK/LOCKED: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => /SHOW\s+\d+%.*HIDE/i.test(s)), "Completed rank must never render SHOW->HIDE");
+        emit({type: "complete", status: "found", epistemic_status: "partial", decision: "verified_comparative",
           matches: [{box_xywh: [200, 180, 60, 60], score: 0.80, rank: 2, stroke_distance: 2.1,
             eligible_score: 0.91, runner_up: 0.92, match_kind: "logo_rank"}],
           metrics: {requests: 3, input_tokens: 2400, cost_usd: 0.00005},
@@ -2768,6 +2811,27 @@ class TestLauncherTui(unittest.TestCase):
         frame(300);
         assert.ok(labels.some(s => s.includes("STROKE VETO")));
         assert.ok(!labels.some(s => s.includes("OUTRANKED")));
+
+        // 3d. Archived jev-1.14.0 playback renders real ev.model and never mislabels jev-1.16.0;
+        //     unknown cost/tokens render "$—" / "— TOK" without hardcoded promo fallback.
+        resetHuntState({mode: "find_all", isDemo: true});
+        emit({type: "init", mode: "find_all", demo: true, model: "jev-1.14.0", size_wh: [1000, 560], query: "octopus"});
+        emit({type: "complete", demo: true, status: "found", epistemic_status: "verified", model: "jev-1.14.0",
+          matches: [match], metrics: {requests: 887, input_tokens: 2845969, cost_usd: 0.119531}, search_ms: 4200});
+        frame();
+        assert.equal(state().model, "jev-1.14.0");
+        assert.ok(labels.some(s => s.includes("recorded run // jev-1.14.0")));
+        assert.ok(!labels.some(s => s.includes("recorded run // jev-1.16.0")));
+        assert.ok(labels.some(s => s.includes("$0.119531")));
+
+        resetHuntState({mode: "find"});
+        emit({type: "init", mode: "find", model: "jev-1.16.0", size_wh: [1000, 560], query: "star"});
+        emit({type: "complete", status: "found", epistemic_status: "verified", model: "jev-1.16.0",
+          matches: [match], metrics: {requests: 2, input_tokens: null, cost_usd: null}, search_ms: 300});
+        frame();
+        assert.equal(state().costUsd, null);
+        assert.ok(labels.some(s => s.includes("$—")));
+        assert.ok(labels.some(s => s.includes("— TOK")));
         """)
 
     def test_render_html_page_csrf_token_and_midstream_proposal_honesty(self) -> None:
@@ -2830,6 +2894,2296 @@ class TestLauncherTui(unittest.TestCase):
         frame();
         assert.ok(labels.some(s => s.includes("LOADING BOARD IMAGE")));
         """)
+
+    def test_epistemic_status_shared_contract_parity_and_legacy_aliases(self) -> None:
+        """Astra P1 #1: hunt_codec delegates strictly to evidence.classify_epistemic_status & normalizes legacy aliases."""
+        from jev_finder import evidence
+        from jev_finder.tui import hunt_codec
+        from jev_finder.tui.library_store import LibraryStore
+
+        cases: list[tuple[dict[str, object], bool, str]] = [
+            ({"status": "error", "box_xywh": [1, 2, 3, 4]}, False, "failed"),
+            ({"status": "cancelled", "mode": "offline", "box_xywh": [1, 2, 3, 4]}, True, "failed"),
+            ({"status": "found", "mode": "offline", "box_xywh": [1, 2, 3, 4]}, False, "proposal"),
+            ({"status": "found", "box_xywh": [1, 2, 3, 4]}, True, "proposal"),
+            ({"status": "no_candidates", "mode": "offline"}, True, "no_match"),
+            (
+                {
+                    "status": "found",
+                    "matches": [{"box_xywh": [1, 2, 3, 4]}],
+                    "categories": [{"query": "a", "truncated": True}],
+                },
+                False,
+                "partial",
+            ),
+            ({"status": "uncertain", "decision": "ambiguous_rank"}, False, "ambiguous"),
+            ({"status": "uncertain", "decision": "ambiguous_match"}, False, "ambiguous"),
+            ({"status": "found", "box_xywh": [1, 2, 3, 4]}, False, "verified"),
+            ({"status": "uncertain"}, False, "no_match"),
+        ]
+        for payload, offline_flag, expected in cases:
+            with self.subTest(payload=payload, offline=offline_flag):
+                ev_res = evidence.classify_epistemic_status(payload, offline=True if offline_flag else None)
+                hc_res = hunt_codec.epistemic_status(payload, offline=offline_flag)
+                self.assertEqual(hc_res, ev_res)
+                self.assertEqual(hc_res, expected)
+
+        for legacy, canonical in (
+            ("verified_match", "verified"),
+            ("abstained", "no_match"),
+            ("incomplete", "partial"),
+        ):
+            self.assertEqual(hunt_codec.normalize_epistemic_status(legacy), canonical)
+
+        # Saved legacy run JSON normalizes aliases on ingestion in LibraryStore
+        with tempfile.TemporaryDirectory(prefix="jev_legacy_epi_") as td:
+            store = LibraryStore(
+                data_dir=Path(td),
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 32), (10, 20, 30)).save(buf, format="PNG")
+            meta = store.save_run(
+                mode="find",
+                query="legacy",
+                board_name="b.png",
+                board_bytes=buf.getvalue(),
+                board_ext=".png",
+                events=[{"type": "complete", "epistemic_status": "verified_match"}],
+                complete_event={"type": "complete", "status": "found", "epistemic_status": "verified_match"},
+            )
+            run_dir = store.runs_dir / meta["id"]
+            # Rewrite meta/events with legacy aliases directly on disk to simulate pre-v1.3 archive
+            raw_meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+            raw_meta["epistemic_status"] = "incomplete"
+            (run_dir / "meta.json").write_text(json.dumps(raw_meta), encoding="utf-8")
+            (run_dir / "events.json").write_text(
+                json.dumps([{"type": "complete", "epistemic_status": "abstained"}]),
+                encoding="utf-8",
+            )
+            listed = store.list_runs()
+            self.assertEqual(listed[0]["epistemic_status"], "partial")
+            loaded = store.get_run(meta["id"])
+            assert loaded is not None
+            self.assertEqual(loaded["meta"]["epistemic_status"], "partial")
+            self.assertEqual(loaded["events"][0]["epistemic_status"], "no_match")
+
+        # Studio JS normalizes legacy aliases into canonical 6-state vocabulary
+        self._run_hunt_canvas(r"""
+        assert.equal(normalizeEpistemicStatus("verified_match"), "verified");
+        assert.equal(normalizeEpistemicStatus("abstained"), "no_match");
+        assert.equal(normalizeEpistemicStatus("incomplete"), "partial");
+        assert.equal(normalizeEpistemicStatus("verified"), "verified");
+        assert.equal(normalizeEpistemicStatus("proposal"), "proposal");
+        assert.equal(normalizeEpistemicStatus("ambiguous"), "ambiguous");
+        assert.equal(normalizeEpistemicStatus("no_match"), "no_match");
+        assert.equal(normalizeEpistemicStatus("partial"), "partial");
+        assert.equal(normalizeEpistemicStatus("failed"), "failed");
+        emit({type: "complete", status: "found", epistemic_status: "verified_match", matches: [match]});
+        assert.equal(state().epistemicStatus, "verified");
+        """)
+
+    def test_auto_cancellation_stops_all_billable_jev_dispatches_and_huntjob_positional_compat(self) -> None:
+        """Astra P1 #3/#6 + P2 compat: 5-arg _HuntJob, lock-wait cancel, valid two-tone control & cancelled control."""
+        import threading
+        import time
+
+        from jev_finder import finder, jev
+        from jev_finder.tui.web_preview import _HuntJob
+
+        # 1. Exact 5-arg positional compatibility of _HuntJob: (job_id, events, done, has_live_board, cond)
+        custom_cond = threading.Condition()
+        pos_job = _HuntJob("pos_1", [], False, True, custom_cond)
+        self.assertTrue(pos_job.has_live_board)
+        self.assertIs(pos_job.cond, custom_cond)
+        self.assertFalse(pos_job.cancelled)
+
+        # 2. Direct Jev.ask respects pre-set cancel_event with ZERO HTTP sends
+        cancel_ev = threading.Event()
+        cancel_ev.set()
+        client = jev.Jev("placeholder-cancel-client", cancel_event=cancel_ev)
+        try:
+            with (
+                mock.patch.object(client, "_session", side_effect=AssertionError("must not open session")),
+                self.assertRaises(jev.SearchCancelledError),
+            ):
+                client.ask(
+                    {"target": "x"},
+                    {"q": {"type": "noul", "instructions": "test"}},
+                    {},
+                )
+        finally:
+            client.close()
+
+        # 2b. Lock-wait cancellation in jev.py: cancel arriving while waiting on client._lock dispatches 0 sends!
+        lock_cancel_ev = threading.Event()
+        lock_client = jev.Jev("placeholder-lock-cancel", cancel_event=lock_cancel_ev)
+        try:
+            entered_pre_lock = threading.Event()
+            lock_acquired = threading.Event()
+            ask_errors: list[BaseException] = []
+            fake_session = mock.MagicMock()
+            fake_session.send.side_effect = AssertionError("session.send must not execute after lock-wait cancel")
+            real_check = lock_client._check_cancelled
+            check_calls = 0
+
+            def _hooked_check() -> None:
+                nonlocal check_calls
+                check_calls += 1
+                real_check()
+                # Call #1 is at top of ask(); call #2 is the pre-lock check inside the retry loop.
+                if check_calls == 2:
+                    entered_pre_lock.set()
+                    self.assertTrue(lock_acquired.wait(timeout=5.0))
+
+            def _run_ask() -> None:
+                try:
+                    lock_client.ask(
+                        {"target": "x"},
+                        {"q": {"type": "noul", "instructions": "test"}},
+                        {},
+                    )
+                except (jev.SearchCancelledError, RuntimeError, ValueError, AssertionError) as exc:
+                    ask_errors.append(exc)
+
+            with (
+                mock.patch.object(lock_client, "_session", return_value=fake_session),
+                mock.patch.object(lock_client, "_check_cancelled", side_effect=_hooked_check),
+            ):
+                t_ask = threading.Thread(target=_run_ask)
+                t_ask.start()
+                self.assertTrue(entered_pre_lock.wait(timeout=5.0))
+                with lock_client._lock:
+                    lock_acquired.set()
+                    # Give ask() a moment to block waiting on lock_client._lock, then set cancellation
+                    time.sleep(0.05)
+                    lock_cancel_ev.set()
+                t_ask.join(timeout=5.0)
+            self.assertEqual(len(ask_errors), 1)
+            self.assertIsInstance(ask_errors[0], jev.SearchCancelledError)
+            self.assertEqual(fake_session.send.call_count, 0)
+            self.assertEqual(lock_client.requests, 0)
+            self.assertEqual(lock_client.upload_bytes, 0)
+        finally:
+            lock_client.close()
+
+        # 3. Deterministic Auto cancellation with a VALID two-tone reference (passes fast_cv.foreground!):
+        #    verify BOTH (a) positive uncancelled control reaches fallback (>= 1 Jev.ask) AND
+        #    (b) cancelled control reaches 0 Jev.ask dispatches!
+        with tempfile.TemporaryDirectory(prefix="jev_cancel_auto_") as td:
+            root = Path(td)
+            srv = WebPreviewServer(data_dir=root / "data", port=0)
+            try:
+                buf_b = io.BytesIO()
+                # Blank board yields no_candidates -> triggers Auto->Pyramid fallback when uncancelled!
+                Image.new("RGB", (320, 180), (240, 240, 240)).save(buf_b, format="PNG")
+                board_item = srv._store.add_board("blank.png", buf_b.getvalue(), ".png")
+
+                # Valid two-tone reference (high-contrast dark emblem on light background)
+                ref_img = Image.new("RGB", (32, 32), (245, 245, 245))
+                for py in range(8, 24):
+                    for px in range(8, 24):
+                        ref_img.putpixel((px, py), (15, 15, 15))
+                buf_l = io.BytesIO()
+                ref_img.save(buf_l, format="PNG")
+                logo_item = srv._store.add_logo("mark.png", buf_l.getvalue(), ".png")
+
+                # 3a. Positive uncancelled control reaches fallback (call_count >= 1)
+                class _ReachedFallbackError(RuntimeError):
+                    pass
+
+                ctrl_worker_exited = threading.Event()
+                real_run_hunt = srv._runner.run_hunt_job
+
+                def _tracked_ctrl_run(*args, **kwargs):
+                    try:
+                        return real_run_hunt(*args, **kwargs)
+                    finally:
+                        ctrl_worker_exited.set()
+
+                with (
+                    mock.patch.object(
+                        jev.Jev,
+                        "ask",
+                        side_effect=_ReachedFallbackError("reached fallback"),
+                    ) as ctrl_ask_mock,
+                    mock.patch.object(srv._runner, "run_hunt_job", side_effect=_tracked_ctrl_run),
+                ):
+                    ctrl_job = srv._create_hunt_job(
+                        {
+                            "mode": "logo",
+                            "board_id": board_item["id"],
+                            "logo_id": logo_item["id"],
+                            "api_key": "placeholder-auto-control",
+                        }
+                    )
+                    self.assertTrue(ctrl_worker_exited.wait(timeout=5.0))
+                    self.assertGreaterEqual(ctrl_ask_mock.call_count, 1)
+                    self.assertTrue(ctrl_job.done)
+
+                # 3b. Cancelled control on exact same valid two-tone fixture (fresh proposal cache!): 0 Jev.ask dispatches!
+                srv._runner.proposal_cache = finder.AutoProposalCache()
+                in_local = threading.Event()
+                release_local = threading.Event()
+                worker_exited = threading.Event()
+                real_shortlist = finder.shortlist
+
+                def _gated_shortlist(*args, **kwargs):
+                    in_local.set()
+                    self.assertTrue(release_local.wait(timeout=5.0))
+                    return real_shortlist(*args, **kwargs)
+
+                def _tracked_run_hunt(*args, **kwargs):
+                    try:
+                        return real_run_hunt(*args, **kwargs)
+                    finally:
+                        worker_exited.set()
+
+                with (
+                    mock.patch.object(finder, "shortlist", side_effect=_gated_shortlist),
+                    mock.patch.object(jev.Jev, "ask", side_effect=AssertionError("billable Jev.ask must not run")) as ask_mock,
+                    mock.patch.object(srv._runner, "run_hunt_job", side_effect=_tracked_run_hunt),
+                ):
+                    job = srv._create_hunt_job(
+                        {
+                            "mode": "logo",
+                            "board_id": board_item["id"],
+                            "logo_id": logo_item["id"],
+                            "api_key": "placeholder-auto-cancel",
+                        }
+                    )
+                    self.assertTrue(in_local.wait(timeout=5.0))
+                    cancelled, target_id = srv._runner.cancel_job(job.job_id)
+                    self.assertTrue(cancelled)
+                    self.assertEqual(target_id, job.job_id)
+                    self.assertTrue(job.is_cancelled)
+                    self.assertTrue(job.done)
+                    release_local.set()
+                    self.assertTrue(worker_exited.wait(timeout=5.0))
+                    self.assertEqual(ask_mock.call_count, 0)
+            finally:
+                srv.stop()
+
+    def test_overlapping_searches_enforce_newest_request_wins_and_client_gen(self) -> None:
+        """Astra P1 #7: slow request A finishing prep after newer request B MUST NOT cancel or replace B."""
+        import threading
+
+        from jev_finder import finder
+
+        with tempfile.TemporaryDirectory(prefix="jev_overlap_race_") as td:
+            root = Path(td)
+            srv = WebPreviewServer(data_dir=root / "data", port=0)
+            try:
+                def _png(color: tuple[int, int, int]) -> bytes:
+                    b = io.BytesIO()
+                    Image.new("RGB", (64, 48), color).save(b, format="PNG")
+                    return b.getvalue()
+
+                raw_a, raw_b = _png((220, 20, 20)), _png((20, 20, 220))
+                board_a = srv._store.add_board("board_a.png", raw_a, ".png")
+                board_b = srv._store.add_board("board_b.png", raw_b, ".png")
+
+                a_in_prep = threading.Event()
+                release_a = threading.Event()
+                b_in_solver = threading.Event()
+                release_b = threading.Event()
+                real_decode_board = srv._runner.decode_board
+                ran_queries: list[str] = []
+
+                def _gated_decode(raw: bytes):
+                    if raw == raw_a:
+                        a_in_prep.set()
+                        self.assertTrue(release_a.wait(timeout=5.0))
+                    return real_decode_board(raw)
+
+                def _fake_find_anything(board_bgr, query, api_key, **kwargs):
+                    ran_queries.append(query)
+                    if query == "newer_b":
+                        b_in_solver.set()
+                        self.assertTrue(release_b.wait(timeout=5.0))
+                    return {
+                        "status": "found",
+                        "decision": "causal_verified",
+                        "box_xywh": [10, 10, 20, 20],
+                        "matches": [{"box_xywh": [10, 10, 20, 20], "score": 0.91, "hidden": 0.04, "causal_drop": 0.87}],
+                        "metrics": {"requests": 1, "input_tokens": 500},
+                        "search_ms": 50.0,
+                    }
+
+                job_a_holder: list[object] = []
+                with (
+                    mock.patch.object(srv._runner, "decode_board", side_effect=_gated_decode),
+                    mock.patch.object(finder, "find_anything", side_effect=_fake_find_anything),
+                ):
+                    t_a = threading.Thread(
+                        target=lambda: job_a_holder.append(
+                            srv._create_hunt_job(
+                                {
+                                    "mode": "find",
+                                    "query": "slow_a",
+                                    "board_id": board_a["id"],
+                                    "api_key": "placeholder-race-key",
+                                }
+                            )
+                        )
+                    )
+                    t_a.start()
+                    self.assertTrue(a_in_prep.wait(timeout=5.0))
+
+                    # Newer request B arrives, preps quickly, registers, and enters solver
+                    job_b = srv._create_hunt_job(
+                        {
+                            "mode": "find",
+                            "query": "newer_b",
+                            "board_id": board_b["id"],
+                            "api_key": "placeholder-race-key",
+                        }
+                    )
+                    self.assertTrue(b_in_solver.wait(timeout=5.0))
+
+                    # Release slow request A — A MUST exit superseded and leave B active & uncancelled!
+                    release_a.set()
+                    t_a.join(timeout=5.0)
+                    self.assertEqual(len(job_a_holder), 1)
+                    job_a = job_a_holder[0]
+                    self.assertTrue(job_a.is_cancelled)
+                    self.assertTrue(job_a.done)
+                    self.assertFalse(job_b.is_cancelled)
+                    self.assertEqual(srv._runner._active_job_id, job_b.job_id)
+
+                    release_b.set()
+                    with job_b.cond:
+                        self.assertTrue(job_b.cond.wait_for(lambda: job_b.done, timeout=5.0))
+                    self.assertEqual(job_b.events[-1]["type"], "complete")
+
+                    # Phase 2: Out-of-order stale client_gen is rejected without cancelling newer client_gen
+                    gen2_job = srv._create_hunt_job(
+                        {
+                            "mode": "find",
+                            "query": "gen2",
+                            "board_id": board_b["id"],
+                            "api_key": "placeholder-race-key",
+                            "client_id": "tab_1",
+                            "client_gen": 5,
+                        }
+                    )
+                    stale_client_job = srv._create_hunt_job(
+                        {
+                            "mode": "find",
+                            "query": "gen1_late",
+                            "board_id": board_a["id"],
+                            "api_key": "placeholder-race-key",
+                            "client_id": "tab_1",
+                            "client_gen": 4,
+                        }
+                    )
+                    self.assertTrue(stale_client_job.is_cancelled)
+                    self.assertFalse(gen2_job.is_cancelled)
+                    with gen2_job.cond:
+                        self.assertTrue(gen2_job.cond.wait_for(lambda: gen2_job.done, timeout=5.0))
+                    self.assertEqual(gen2_job.events[-1]["type"], "complete")
+                self.assertEqual(ran_queries, ["newer_b", "gen2"])
+            finally:
+                srv.stop()
+
+    def test_board_switch_upload_clears_match_grid_pending_image_gates_overlays_and_missing_logo_rejected(self) -> None:
+        """Astra P1 #8: board changes clear all state/grid, pending board suppresses overlays, missing logo_id returns 400."""
+        import urllib.error
+
+        from jev_finder import finder
+
+        # 1 & 2. Studio JS board-switch reset & pending-image overlay gating + onerror handling
+        self._run_hunt_canvas(r"""
+        globalThis.fetch = async () => ({ok: true, json: async () => ({ok: true})});
+        libraryState.boards = [
+          {id: "board_a", name: "Board A", width: 1000, height: 560, url: "/api/library/image/board/board_a"},
+          {id: "board_b", name: "Board B", width: 1200, height: 700, url: "/api/library/image/board/board_b"},
+        ];
+        libraryState.selected_board_id = "board_a";
+
+        // Populate Board A hits and open Match Grid [G]
+        emit({...match, type: "causal_check", accepted: true});
+        emit({type: "complete", status: "found", epistemic_status: "verified", matches: [match]});
+        frame();
+        handlers.keydown({key: "g", preventDefault: noop});
+        frame();
+        assert.equal(state().viewMode, "arrange");
+        assert.equal(state().cardRects.length, 1);
+
+        // Select Board B: MUST reset Match Grid, matches, checks, vetoes, Loupe, and switch to workspace
+        (async () => {
+          await window.selectBoardById("board_b");
+          assert.equal(state().scene, "workspace");
+          assert.equal(state().matches, 0);
+          assert.equal(state().viewMode, "inspect");
+          assert.equal(hunt.checks.length, 0);
+          assert.equal(hunt.rankedVetoes.length, 0);
+          assert.equal(hunt.loupeFocus, null);
+
+          // Pressing G on Board B MUST NOT reopen Board A's match grid!
+          handlers.keydown({key: "g", preventDefault: noop});
+          assert.equal(state().scene, "workspace");
+          assert.equal(state().matches, 0);
+          assert.equal(state().cardRects.length, 0);
+
+          // Custom upload ALSO clears all prior Match Grid / hit / veto state
+          currentScene = "hunt";
+          resetHuntState({mode: "find_all"});
+          emit({...match, type: "causal_check", accepted: true});
+          emit({type: "complete", status: "found", epistemic_status: "verified", matches: [match]});
+          enterArrangeMode();
+          frame();
+          assert.equal(state().viewMode, "arrange");
+          assert.equal(state().cardRects.length, 1);
+          globalThis.FileReader = class {
+            readAsDataURL() { this.result = "data:image/png;base64,AA=="; this.onload(); }
+          };
+          globalThis.fetch = async () => ({
+            ok: true,
+            json: async () => ({
+              ok: true,
+              item: {id: "b_uploaded", name: "custom.png", width: 800, height: 600, url: "/api/library/image/board/b_uploaded"},
+            }),
+          });
+          await uploadAndSaveBoard({name: "custom.png"});
+          assert.equal(state().scene, "workspace");
+          assert.equal(state().matches, 0);
+          assert.equal(state().viewMode, "inspect");
+          handlers.keydown({key: "g", preventDefault: noop});
+          assert.equal(state().scene, "workspace");
+          assert.equal(state().matches, 0);
+
+          // Pending/unready board image suppresses scan, stroke-veto, and hit overlays while LOADING BOARD IMAGE is shown
+          currentScene = "hunt";
+          resetHuntState({mode: "logo", useLiveImg: true});
+          liveBoardReady = false;
+          emit({type: "init", mode: "logo", size_wh: [1000, 560], query: "logo"});
+          emit({type: "locate_tile", box_xywh: [100, 100, 200, 200], score: 0.9});
+          emit({type: "causal_check", index: 0, box_xywh: [200, 180, 60, 60], score: 0.80,
+            stroke_distance: 7.5, max_distance: 4.0, rejection_reasons: ["stroke_distance"],
+            accepted: false, match_kind: "rank", verification_method: "logo_rank"});
+          emit({type: "causal_check", index: 1, box_xywh: [320, 180, 60, 60], score: 0.88,
+            stroke_distance: 1.5, max_distance: 4.0, accepted: true,
+            match_kind: "rank", verification_method: "logo_rank"});
+          frame();
+          assert.ok(labels.some(s => s.includes("LOADING BOARD IMAGE")));
+          assert.equal(state().vetoRects.length, 0, "Pending board must suppress veto overlays");
+          assert.equal(hunt.hitTargets.length, 0, "Pending board must suppress hit overlays");
+          assert.equal(activeView, null, "Pending board must not expose stale activeView");
+
+          // Image load error renders clean BOARD IMAGE FAILED TO LOAD without overlays
+          liveBoardError = "Failed to load board image.";
+          frame();
+          assert.ok(labels.some(s => s.includes("BOARD IMAGE FAILED TO LOAD")));
+          assert.equal(state().vetoRects.length, 0);
+          assert.equal(hunt.hitTargets.length, 0);
+        })().catch(err => { console.error(err); process.exit(1); });
+        """)
+
+        # 3. Explicitly selecting a missing/deleted logo_id returns HTTP 400 (never silently falls back to bundled logo!)
+        with tempfile.TemporaryDirectory(prefix="jev_missing_logo_") as td:
+            srv = WebPreviewServer(data_dir=Path(td), port=0)
+            url = srv.start(open_browser=False)
+            try:
+                csrf = self._fetch_csrf(url)
+                with mock.patch.object(finder, "find", side_effect=AssertionError("must not fall back to bundled logo")):
+                    for payload in (
+                        {
+                            "mode": "logo",
+                            "offline": False,
+                            "board_id": "default:typesafe",
+                            "logo_id": "l_deleted_missing_999",
+                            "api_key": "placeholder-logo-check",
+                        },
+                        {
+                            "mode": "logo",
+                            "offline": True,
+                            "board_id": "default:typesafe",
+                            "logo_id": "l_deleted_missing_999",
+                        },
+                    ):
+                        req = self._json_post_req(url, "/api/search/start", payload, csrf=csrf)
+                        with self.assertRaises(urllib.error.HTTPError) as http_err:
+                            urllib.request.urlopen(req, timeout=5)
+                        self.assertEqual(http_err.exception.code, 400)
+                        body = json.loads(http_err.exception.read().decode("utf-8"))
+                        self.assertFalse(body["ok"])
+                        self.assertIn("logo", body["error"].lower())
+            finally:
+                srv.stop()
+
+    def test_windows_acl_before_write_failure_preserves_key_and_offline_demo_credential_isolation(self) -> None:
+        """Astra P1 #9: real Windows ACL, ACL-before-write fail-closed preservation, and offline/demo key isolation."""
+        from jev_finder.tui import library_store
+        from jev_finder.tui.library_store import LibraryStore
+
+        with tempfile.TemporaryDirectory(prefix="jev_acl_sec_") as td:
+            root = Path(td)
+            store = LibraryStore(
+                data_dir=root / "data",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+
+            # 1. Real Windows ACL verification using real icacls (on Windows)
+            self.assertTrue(store.save_api_key("placeholder-initial-key-1111"))
+            self.assertEqual(store.get_saved_api_key(), "placeholder-initial-key-1111")
+            if os.name == "nt":
+                icacls_proc = subprocess.run(
+                    ["icacls", str(store.key_file)],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=5,
+                )
+                acl_out = icacls_proc.stdout
+                user = os.environ.get("USERNAME", "").strip()
+                if user:
+                    self.assertIn(user.lower(), acl_out.lower())
+                self.assertIn("(F)", acl_out)
+                for broad in ("BUILTIN\\Users", "Everyone", "NT AUTHORITY\\Authenticated Users", "(I)"):
+                    self.assertNotIn(broad, acl_out, f"Unexpected broad/inherited ACL grant {broad!r} in:\n{acl_out}")
+
+            # 2. Simulated ACL failure: verify 0 bytes written before ACL, temp removed, existing key preserved!
+            observed_tmp_sizes: list[int] = []
+            observed_tmp_bytes: list[bytes] = []
+            real_run = library_store.subprocess.run
+
+            def _failing_acl_run(cmd, *args, **kwargs):
+                if isinstance(cmd, list) and cmd and str(cmd[0]).lower() == "icacls":
+                    tmp_path = Path(cmd[1])
+                    observed_tmp_sizes.append(tmp_path.stat().st_size)
+                    observed_tmp_bytes.append(tmp_path.read_bytes())
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="access denied")
+                return real_run(cmd, *args, **kwargs)
+
+            if os.name == "nt":
+                with (
+                    mock.patch.object(library_store.subprocess, "run", side_effect=_failing_acl_run),
+                    self.assertRaises(OSError),
+                ):
+                        store.save_api_key("placeholder-new-secret-2222")
+                self.assertEqual(observed_tmp_sizes, [0])
+                self.assertEqual(observed_tmp_bytes, [b""])
+            else:
+                def _fail_chmod(path, mode):
+                    p = Path(path)
+                    observed_tmp_sizes.append(p.stat().st_size)
+                    observed_tmp_bytes.append(p.read_bytes())
+                    raise OSError("chmod failed")
+
+                with (
+                    mock.patch.object(library_store.os, "chmod", side_effect=_fail_chmod),
+                    self.assertRaises(OSError),
+                ):
+                        store.save_api_key("placeholder-new-secret-2222")
+                self.assertEqual(observed_tmp_sizes, [0])
+                self.assertEqual(observed_tmp_bytes, [b""])
+
+            # Zero leftover .tmp files and pre-existing key is completely untouched!
+            self.assertEqual(list(store.root.glob("saved_api_key.*.tmp")), [])
+            self.assertEqual(store.get_saved_api_key(), "placeholder-initial-key-1111")
+
+            # 3. Offline & pre-recorded demo jobs NEVER call get_saved_api_key() or read ambient env keys!
+            srv = WebPreviewServer(data_dir=root / "srv_data", port=0)
+            url = srv.start(open_browser=False)
+            try:
+                csrf = self._fetch_csrf(url)
+                seen_api_keys: list[str] = []
+                real_run_hunt = srv._runner.run_hunt_job
+
+                def _spy_run_hunt(job, req, mode, is_demo, api_key, *args, **kwargs):
+                    seen_api_keys.append(api_key)
+                    return real_run_hunt(job, req, mode, is_demo, api_key, *args, **kwargs)
+
+                with (
+                    mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "placeholder-ambient-env-999"}),
+                    mock.patch.object(
+                        srv._store,
+                        "get_saved_api_key",
+                        side_effect=AssertionError("offline/demo must not read saved key"),
+                    ),
+                    mock.patch.object(srv._runner, "run_hunt_job", side_effect=_spy_run_hunt),
+                ):
+                    for body in (
+                        {"offline": True, "mode": "logo", "use_sample": True},
+                        {"demo": True, "mode": "demo", "fast": True},
+                    ):
+                        req = self._json_post_req(url, "/api/search/stream", body, csrf=csrf)
+                        with urllib.request.urlopen(req, timeout=15) as resp:
+                            self.assertEqual(resp.status, 200)
+                            resp.read()
+                self.assertEqual(seen_api_keys, ["", ""])
+            finally:
+                srv.stop()
+
+    def test_decoupled_find_and_offline_result_streaming_storage_containment_lock_and_csp(self) -> None:
+        """Astra P2s: decoupled Find/offline result events, storage containment & thumb lock, CSP + honest toasts."""
+        import threading
+
+        from jev_finder import finder, replay
+        from jev_finder.tui import library_store, web_preview
+        from jev_finder.tui.library_store import LibraryStore
+
+        # 1. Studio CSP permits YouTube embed frame without weakening script-src, and boot() skips eager mountYT
+        self.assertIn("frame-src https://www.youtube.com https://www.youtube-nocookie.com;", web_preview.STUDIO_CSP)
+        self.assertIn("script-src 'self' 'unsafe-inline';", web_preview.STUDIO_CSP)
+        self.assertNotIn("mountYT(false)", web_preview._HTML_PAGE)
+
+        # 2. Honest "Auto-saved to Replays." gating: never on demo or empty saved_run_id
+        self._run_hunt_canvas(r"""
+        let lastEs = null;
+        globalThis.EventSource = class {
+          constructor(url) { this.url = url; lastEs = this; }
+          close() {}
+        };
+        globalThis.fetch = async (url) => {
+          if (url === "/api/search/start") {
+            return {ok: true, json: async () => ({ok: true, job_id: "j1", stream_url: "/api/search/events/j1"})};
+          }
+          return {ok: true, json: async () => ({ok: true})};
+        };
+        (async () => {
+          // 2a. Pre-recorded demo playback must NEVER claim "Auto-saved to Replays."
+          await launchStreamHunt({demo: true, mode: "find_all", query: "octopus"});
+          lastEs.onmessage({data: JSON.stringify({type: "complete", demo: true, status: "found", match_count: 3, search_ms: 400, matches: [match]})});
+          assert.ok(!liveStatus.textContent.includes("Auto-saved to Replays"), liveStatus.textContent);
+
+          // 2b. Live run with empty saved_run_id must NEVER claim "Auto-saved to Replays."
+          await launchStreamHunt({demo: false, mode: "find", query: "star"});
+          lastEs.onmessage({data: JSON.stringify({type: "complete", demo: false, saved_run_id: "", status: "found", match_count: 1, search_ms: 200, matches: [match]})});
+          assert.ok(!liveStatus.textContent.includes("Auto-saved to Replays"), liveStatus.textContent);
+
+          // 2c. Live run with non-empty saved_run_id DOES announce "Auto-saved to Replays."
+          await launchStreamHunt({demo: false, mode: "find", query: "star"});
+          lastEs.onmessage({data: JSON.stringify({type: "complete", demo: false, saved_run_id: "run_abc123", status: "found", match_count: 1, search_ms: 200, matches: [match]})});
+          assert.ok(liveStatus.textContent.includes("Auto-saved to Replays"), liveStatus.textContent);
+        })().catch(err => { console.error(err); process.exit(1); });
+        """)
+
+        # 3. Decoupled completion: Find AND offline jobs emit `result` BEFORE slow replay.render finishes!
+        with tempfile.TemporaryDirectory(prefix="jev_decoupled_") as td:
+            root = Path(td)
+            srv = WebPreviewServer(data_dir=root / "data", port=0)
+            try:
+                replay_entered = threading.Event()
+                release_replay = threading.Event()
+
+                def _slow_replay(*args, **kwargs):
+                    replay_entered.set()
+                    self.assertTrue(release_replay.wait(timeout=5.0))
+                    return "<!doctype html><html><body>slow replay</body></html>"
+
+                def _fast_find_anything(board_bgr, query, api_key, **kwargs):
+                    return {
+                        "status": "found",
+                        "decision": "causal_verified",
+                        "box_xywh": [40, 40, 24, 24],
+                        "matches": [{"box_xywh": [40, 40, 24, 24], "score": 0.92, "hidden": 0.04, "causal_drop": 0.88}],
+                        "metrics": {"requests": 1, "input_tokens": 900},
+                        "search_ms": 80.0,
+                    }
+
+                with (
+                    mock.patch.object(finder, "find_anything", side_effect=_fast_find_anything),
+                    mock.patch.object(replay, "render", side_effect=_slow_replay),
+                ):
+                    job = srv._create_hunt_job(
+                        {"mode": "find", "query": "star", "use_sample": True, "api_key": "placeholder-decouple"}
+                    )
+                    try:
+                        self.assertTrue(replay_entered.wait(timeout=5.0))
+                        self.assertFalse(job.done)
+                        self.assertEqual(job.events[-1]["type"], "result")
+                        self.assertTrue(job.events[-1].get("saved_run_id"))
+                    finally:
+                        release_replay.set()
+                        with job.cond:
+                            self.assertTrue(job.cond.wait_for(lambda: job.done, timeout=5.0))
+                    self.assertEqual(job.events[-1]["type"], "complete")
+                    self.assertTrue(job.events[-1]["has_replay_html"])
+                    self.assertTrue(job.events[-1]["replay_url"].endswith("/replay"))
+
+                # Offline logo match also emits `result` before slow replay.render finishes
+                replay_entered.clear()
+                release_replay.clear()
+                with mock.patch.object(replay, "render", side_effect=_slow_replay):
+                    off_job = srv._create_hunt_job({"mode": "logo", "offline": True, "use_sample": True})
+                    try:
+                        self.assertTrue(replay_entered.wait(timeout=5.0))
+                        self.assertFalse(off_job.done)
+                        self.assertEqual(off_job.events[-1]["type"], "result")
+                        self.assertEqual(off_job.events[-1]["epistemic_status"], "proposal")
+                    finally:
+                        release_replay.set()
+                        with off_job.cond:
+                            self.assertTrue(off_job.cond.wait_for(lambda: off_job.done, timeout=5.0))
+                    self.assertEqual(off_job.events[-1]["type"], "complete")
+                    self.assertTrue(off_job.events[-1]["has_replay_html"])
+            finally:
+                srv.stop()
+
+            # 4. Storage containment in list_runs() & thumbnail cache deletion race safety
+            store = LibraryStore(
+                data_dir=root / "store_lock",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            bad_dir = store.runs_dir / "run_tampered"
+            bad_dir.mkdir(parents=True, exist_ok=True)
+            (bad_dir / "meta.json").write_text(
+                json.dumps({"id": "../escaped_id", "query": "evil"}),
+                encoding="utf-8",
+            )
+            self.assertEqual(store.list_runs(), [])
+
+            buf = io.BytesIO()
+            Image.new("RGB", (64, 48), (12, 34, 56)).save(buf, format="PNG")
+            added = store.add_board("race.png", buf.getvalue(), ".png")
+            thumb_entered = threading.Event()
+            release_thumb = threading.Event()
+            real_encode_thumb = library_store._encode_thumbnail
+
+            def _slow_thumb(*args, **kwargs):
+                thumb_entered.set()
+                self.assertTrue(release_thumb.wait(timeout=5.0))
+                return real_encode_thumb(*args, **kwargs)
+
+            with mock.patch.object(library_store, "_encode_thumbnail", side_effect=_slow_thumb):
+                t = threading.Thread(target=lambda: store.resolve_thumbnail_bytes("board", added["id"]))
+                t.start()
+                self.assertTrue(thumb_entered.wait(timeout=5.0))
+                store.remove_board(added["id"])
+                release_thumb.set()
+                t.join(timeout=5.0)
+            self.assertNotIn(("board", added["id"]), store._thumb_cache)
+
+    def test_studio_canonical_epistemic_states_interrupted_frames_legacy_rank_and_box_specific_lookup(self) -> None:
+        """Astra P1 #1: canonical failed/partial states, interrupted rank/causal frames, legacy rank & box-specific lookup."""
+        from jev_finder.tui import hunt_codec
+
+        # 1. Box-specific lookup_hidden_from_checks never borrows hidden from unrelated accepted checks
+        unrelated_checks = [
+            {"estimate": [10, 10, 20, 20], "score": 0.91, "hidden": 0.08, "causal_drop": 0.83, "accepted": True},
+        ]
+        self.assertIsNone(
+            hunt_codec.lookup_hidden_from_checks(
+                [100, 100, 20, 20],
+                unrelated_checks,
+                score=0.69,
+                causal_drop=None,
+            )
+        )
+        self.assertEqual(
+            hunt_codec.lookup_hidden_from_checks(
+                [10, 10, 20, 20],
+                unrelated_checks,
+                score=0.91,
+                causal_drop=None,
+            ),
+            0.08,
+        )
+        sparse_norm = hunt_codec.normalize_matches(
+            {
+                "status": "found",
+                "matches": [{"box_xywh": [100, 100, 20, 20], "score": 0.69}],
+                "checks": unrelated_checks,
+            }
+        )
+        self.assertEqual(len(sparse_norm), 1)
+        self.assertIsNone(sparse_norm[0]["hidden"])
+        self.assertIsNone(sparse_norm[0]["causal_drop"])
+
+        # Legacy verified_rank with historical fabricated hidden=0, causal_drop=0.9 stays strictly rank
+        legacy_rank_norm = hunt_codec.normalize_matches(
+            {
+                "status": "found",
+                "decision": "verified_rank",
+                "matches": [{"box_xywh": [200, 180, 60, 60], "score": 0.90, "hidden": 0.0, "causal_drop": 0.90}],
+            }
+        )
+        self.assertEqual(legacy_rank_norm[0]["match_kind"], "rank")
+        self.assertIsNone(legacy_rank_norm[0]["hidden"])
+        self.assertIsNone(legacy_rank_norm[0]["causal_drop"])
+
+        # 2. Studio canvas canonical presentation checks
+        self._run_hunt_canvas(r"""
+        // 2a. Failed result with empty matches -> FAILED · EXIT 1 (NEVER NO VERIFIED MATCH · EXIT 2)
+        start();
+        emit({type: "complete", status: "failed", epistemic_status: "failed", matches: []});
+        frame();
+        assert.equal(state().epistemicStatus, "failed");
+        assert.ok(labels.some(s => s.includes("FAILED · EXIT 1")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => s.includes("NO VERIFIED MATCH")), JSON.stringify(labels));
+
+        // 2b. Category-only truncation / canonical partial -> PARTIAL · 1 HIT (NEVER LOCKED · 1 HIT)
+        start();
+        emit({
+          type: "complete",
+          status: "found",
+          epistemic_status: "partial",
+          matches: [match],
+          categories: [{index: 0, query: "food", count: 1, truncated: true, stop_reason: "max_matches", matches: [match]}],
+        });
+        frame();
+        assert.equal(state().epistemicStatus, "partial");
+        assert.equal(state().truncated, true);
+        assert.ok(labels.some(s => s.includes("PARTIAL · 1 HIT")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => s.startsWith("LOCKED ·")), JSON.stringify(labels));
+
+        // Also when top-level epistemic_status is omitted and only category.truncated is true
+        start();
+        emit({
+          type: "complete",
+          status: "found",
+          matches: [match],
+          categories: [{index: 0, query: "food", count: 1, truncated: true, stop_reason: "budget_exhausted", matches: [match]}],
+        });
+        frame();
+        assert.equal(state().epistemicStatus, "partial");
+        assert.ok(labels.some(s => s.includes("PARTIAL · 1 HIT")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => s.startsWith("LOCKED ·")), JSON.stringify(labels));
+
+        // 2c. Accepted rank check followed by cancelled -> CANCELLED with ZERO RANK VERIFIED visible
+        start();
+        emit({
+          type: "causal_check", index: 0, box_xywh: [200, 180, 60, 60], score: 0.85,
+          accepted: true, match_kind: "rank", verification_method: "logo_rank",
+        });
+        emit({type: "cancelled"});
+        frame();
+        assert.equal(state().epistemicStatus, "failed");
+        assert.ok(labels.some(s => s === "CANCELLED"), JSON.stringify(labels));
+        assert.ok(!labels.some(s => /RANK VERIFIED/i.test(s)), "Cancelled run must not show RANK VERIFIED: " + JSON.stringify(labels));
+
+        // 2d. Accepted causal check followed by stream error -> STREAM ERROR with ZERO LOCK visible
+        start();
+        emit({
+          type: "causal_check", index: 0, box_xywh: [200, 180, 60, 60], score: 0.85,
+          hidden: 0.10, causal_drop: 0.75, accepted: true, match_kind: "causal",
+        });
+        emit({type: "error", error: "Upstream failure"});
+        frame();
+        assert.equal(state().epistemicStatus, "failed");
+        assert.ok(labels.some(s => s === "STREAM ERROR"), JSON.stringify(labels));
+        assert.ok(!labels.some(s => /\bLOCK(ED)?\b/i.test(s)), "Errored run must not show LOCK: " + JSON.stringify(labels));
+
+        // 2e. Legacy verified_rank with historical fabricated hidden:0, causal_drop:0.9 -> strictly rank (NEVER SHOW->HIDE or LOCKED)
+        start();
+        emit({
+          type: "complete",
+          status: "found",
+          epistemic_status: "verified",
+          decision: "verified_rank",
+          matches: [{box_xywh: [200, 180, 60, 60], score: 0.90, hidden: 0, causal_drop: 0.90}],
+          metrics: {requests: 1, input_tokens: 900, cost_usd: 0.00002},
+        });
+        frame();
+        assert.equal(hunt.matches[0].hidden, null);
+        assert.equal(hunt.matches[0].causal_drop, null);
+        assert.ok(labels.some(s => s.includes("RANK VERIFIED")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => /SHOW\s+\d+%.*HIDE/i.test(s)), JSON.stringify(labels));
+        assert.ok(!labels.some(s => /\bLOCK(ED)?\b/i.test(s)), JSON.stringify(labels));
+        """)
+
+    def test_early_client_gen_eviction_protection_delayed_upload_and_rejected_start_reset(self) -> None:
+        """Astra P1 #4: early client_gen guard (no save_api_key/equal reject), active eviction guard, delayed upload & rejected start."""
+        import threading
+
+        from jev_finder import finder
+
+        with tempfile.TemporaryDirectory(prefix="jev_gen_guards_") as td:
+            root = Path(td)
+            srv = WebPreviewServer(data_dir=root / "data", port=0)
+            try:
+                started_evt = threading.Event()
+                release_evt = threading.Event()
+                run_calls: list[str] = []
+
+                def _slow_find(board_bgr, query, api_key, **kwargs):
+                    run_calls.append(query)
+                    started_evt.set()
+                    release_evt.wait(timeout=5.0)
+                    return {
+                        "status": "found",
+                        "decision": "causal_verified",
+                        "box_xywh": [10, 10, 20, 20],
+                        "matches": [{"box_xywh": [10, 10, 20, 20], "score": 0.9, "hidden": 0.05, "causal_drop": 0.85}],
+                        "metrics": {"requests": 1, "input_tokens": 500},
+                        "search_ms": 50.0,
+                    }
+
+                with (
+                    mock.patch.object(finder, "find_anything", side_effect=_slow_find),
+                    mock.patch.object(srv._store, "save_api_key", wraps=srv._store.save_api_key) as save_key_mock,
+                ):
+                    # 1. Gen 2 starts and persists key once
+                    active_job = srv._create_hunt_job(
+                        {
+                            "mode": "find",
+                            "query": "active_gen2",
+                            "use_sample": True,
+                            "api_key": "placeholder-gen2-key",
+                            "save_key": True,
+                            "client_id": "tab_gen",
+                            "client_gen": 2,
+                        }
+                    )
+                    self.assertTrue(started_evt.wait(timeout=5.0))
+                    self.assertEqual(save_key_mock.call_count, 1)
+
+                    # 2. Stale Gen 1 with save_key=True MUST NOT persist credentials or replace active_job
+                    stale_job = srv._create_hunt_job(
+                        {
+                            "mode": "find",
+                            "query": "stale_gen1",
+                            "use_sample": True,
+                            "api_key": "placeholder-stale-gen1",
+                            "save_key": True,
+                            "client_id": "tab_gen",
+                            "client_gen": 1,
+                        }
+                    )
+                    self.assertTrue(stale_job.is_cancelled)
+                    self.assertEqual(save_key_mock.call_count, 1)
+                    self.assertEqual(srv._store.get_saved_api_key(), "placeholder-gen2-key")
+
+                    # 3. Equal Gen 2 MUST NOT restart work or save key again
+                    equal_job = srv._create_hunt_job(
+                        {
+                            "mode": "find",
+                            "query": "dup_gen2",
+                            "use_sample": True,
+                            "api_key": "placeholder-dup-gen2",
+                            "save_key": True,
+                            "client_id": "tab_gen",
+                            "client_gen": 2,
+                        }
+                    )
+                    self.assertTrue(equal_job.is_cancelled)
+                    self.assertEqual(save_key_mock.call_count, 1)
+
+                    # 4. 25 stale registrations MUST NOT evict the active running job!
+                    for _ in range(25):
+                        sj = srv._create_hunt_job(
+                            {
+                                "mode": "find",
+                                "query": "stale_flood",
+                                "use_sample": True,
+                                "api_key": "placeholder-flood",
+                                "client_id": "tab_gen",
+                                "client_gen": 1,
+                            }
+                        )
+                        self.assertTrue(sj.is_cancelled)
+                    self.assertIs(srv._runner.get_job(active_job.job_id), active_job)
+                    cancelled, cancelled_id = srv._runner.cancel_job(active_job.job_id)
+                    self.assertTrue(cancelled)
+                    self.assertEqual(cancelled_id, active_job.job_id)
+                    release_evt.set()
+                self.assertEqual(run_calls, ["active_gen2"])
+            finally:
+                srv.stop()
+
+        # 5 & 6. Studio JS: delayed upload A isolation + rejected replacement start resets running=false
+        self._run_hunt_canvas(r"""
+        let resolveUploadA = null;
+        let cancelPosts = [];
+        globalThis.FileReader = class {
+          readAsDataURL() { this.result = "data:image/png;base64,AA=="; this.onload(); }
+        };
+        globalThis.EventSource = class {
+          constructor(url) { this.url = url; }
+          close() {}
+        };
+        libraryState.boards = [
+          {id: "board_b", name: "Board B", width: 800, height: 600, url: "/api/library/image/board/board_b"},
+        ];
+        libraryState.selected_board_id = "board_b";
+
+        globalThis.fetch = (url, opts) => {
+          if (url === "/api/library/boards") {
+            return new Promise(res => { resolveUploadA = res; });
+          }
+          if (url === "/api/search/cancel") {
+            cancelPosts.push(JSON.parse(opts.body || "{}"));
+            return Promise.resolve({ok: true, json: async () => ({ok: true})});
+          }
+          if (url === "/api/search/start") {
+            return Promise.resolve({ok: true, json: async () => ({ok: true, job_id: "job_b", stream_url: "/api/search/events/job_b"})});
+          }
+          return Promise.resolve({ok: true, json: async () => ({ok: true})});
+        };
+
+        (async () => {
+          // Kick off slow Upload A and let it enter in-flight POST /api/library/boards
+          const uploadPromise = uploadAndSaveBoard({name: "board_a.png"});
+          await Promise.resolve();
+          assert.equal(typeof resolveUploadA, "function", "Upload A must be in-flight before Board B switch");
+          // While Upload A is in-flight, select Board B and launch search on Board B
+          await window.selectBoardById("board_b");
+          await launchStreamHunt({mode: "find", query: "target_b", board_id: "board_b"});
+          assert.equal(state().scene, "hunt");
+          assert.equal(state().running, true);
+          assert.equal(activeJobId, "job_b");
+          const cancelsBefore = cancelPosts.length;
+
+          // Now delayed Upload A resolves! It MUST NOT cancel Board B or overwrite Board B state!
+          resolveUploadA({
+            ok: true,
+            json: async () => ({
+              ok: true,
+              item: {id: "board_a", name: "board_a.png", width: 640, height: 480, url: "/api/library/image/board/board_a"},
+              library: {
+                boards: [
+                  {id: "board_a", name: "board_a.png", width: 640, height: 480, url: "/api/library/image/board/board_a"},
+                  {id: "board_b", name: "Board B", width: 800, height: 600, url: "/api/library/image/board/board_b"},
+                ],
+                selected_board_id: "board_a",
+              },
+            }),
+          });
+          await uploadPromise;
+          assert.equal(state().scene, "hunt");
+          assert.equal(state().running, true);
+          assert.equal(activeJobId, "job_b");
+          assert.equal(state().selectedBoardId, "board_b");
+          assert.equal(cancelPosts.length, cancelsBefore, "Delayed upload A must never cancel Board B");
+
+          // Rejected replacement start (HTTP 400) MUST reset running=false!
+          globalThis.fetch = async (url) => {
+            if (url === "/api/search/start") {
+              return {ok: false, status: 400, json: async () => ({ok: false, error: "Rejected start"})};
+            }
+            return {ok: true, json: async () => ({ok: true})};
+          };
+          await launchStreamHunt({mode: "find", query: "rejected_replacement"});
+          assert.equal(state().running, false, "Rejected start must reset running=false");
+          assert.equal(state().epistemicStatus, "failed");
+
+          // Network throw on replacement start also resets running=false!
+          hunt.running = true;
+          hunt.done = false;
+          globalThis.fetch = async (url) => {
+            if (url === "/api/search/start") throw new Error("network down");
+            return {ok: true, json: async () => ({ok: true})};
+          };
+          await launchStreamHunt({mode: "find", query: "thrown_replacement"});
+          assert.equal(state().running, false, "Thrown start must reset running=false");
+        })().catch(err => { console.error(err); process.exit(1); });
+        """)
+
+    def test_offline_requests_never_execute_live_and_legacy_search_offline_guard(self) -> None:
+        """Astra P1 #5: unsupported offline modes rejected with 0 key lookups; omitted offline routes to logo; legacy /api/search respects offline/demo."""
+        import urllib.error
+
+        from jev_finder import finder
+        from jev_finder.tui import web_preview
+
+        with tempfile.TemporaryDirectory(prefix="jev_offline_guard_") as td:
+            srv = WebPreviewServer(data_dir=Path(td), port=0)
+            url = srv.start(open_browser=False)
+            try:
+                csrf = self._fetch_csrf(url)
+                with (
+                    mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "placeholder-ambient-forbidden"}),
+                    mock.patch.object(
+                        srv._store,
+                        "get_saved_api_key",
+                        side_effect=AssertionError("offline/invalid mode must perform 0 saved-key lookups"),
+                    ),
+                    mock.patch.object(
+                        finder,
+                        "find_anything",
+                        side_effect=AssertionError("offline/invalid mode must never invoke live find_anything"),
+                    ),
+                ):
+                    # 1. Unsupported offline modes & omitted/invalid non-offline modes -> HTTP 400 + 0 key lookups
+                    for bad_payload in (
+                        {"offline": True, "mode": "find", "query": "star"},
+                        {"offline": True, "mode": "find_all", "query": "star"},
+                        {"offline": True, "mode": "demo"},
+                        {"offline": False, "mode": "bogus"},
+                        {"offline": False, "query": "star"},
+                    ):
+                        req = self._json_post_req(url, "/api/search/start", bad_payload, csrf=csrf)
+                        with self.assertRaises(urllib.error.HTTPError) as http_err:
+                            urllib.request.urlopen(req, timeout=5)
+                        self.assertEqual(http_err.exception.code, 400, f"Expected 400 for {bad_payload}")
+
+                    # 2. Omitted mode with offline=True & mode="offline" route strictly to offline logo match (0 key lookups!)
+                    for ok_offline in (
+                        {"offline": True, "use_sample": True},
+                        {"mode": "offline", "use_sample": True},
+                    ):
+                        req = self._json_post_req(url, "/api/search/stream", ok_offline, csrf=csrf)
+                        with urllib.request.urlopen(req, timeout=15) as resp:
+                            self.assertEqual(resp.status, 200)
+                            evs = [json.loads(ln[6:]) for ln in resp.read().decode("utf-8").splitlines() if ln.startswith("data: ")]
+                        self.assertEqual(evs[-1]["type"], "complete")
+                        self.assertEqual(evs[-1]["epistemic_status"], "proposal")
+                        self.assertTrue(evs[-1]["offline"])
+
+                    # 3. Legacy /api/search respects offline and demo flags without executing live
+                    buf_b = io.BytesIO()
+                    Image.new("RGB", (64, 48), (240, 240, 240)).save(buf_b, format="PNG")
+                    board_du = "data:image/png;base64," + base64.b64encode(buf_b.getvalue()).decode("ascii")
+
+                    ref_im = Image.new("RGB", (24, 24), (245, 245, 245))
+                    for py in range(6, 18):
+                        for px in range(6, 18):
+                            ref_im.putpixel((px, py), (15, 15, 15))
+                    buf_l = io.BytesIO()
+                    ref_im.save(buf_l, format="PNG")
+                    logo_du = "data:image/png;base64," + base64.b64encode(buf_l.getvalue()).decode("ascii")
+
+                    with mock.patch.object(
+                        web_preview,
+                        "run_live_search",
+                        side_effect=AssertionError("legacy /api/search must not execute live for offline/demo"),
+                    ):
+                        for bad_legacy in (
+                            {"offline": True, "mode": "find", "board_data_url": board_du, "prompt": "star"},
+                            {"offline": True, "board_data_url": board_du, "prompt": "star"},
+                            {"demo": True, "board_data_url": board_du},
+                        ):
+                            req = self._json_post_req(url, "/api/search", bad_legacy, csrf=csrf)
+                            with self.assertRaises(urllib.error.HTTPError) as http_err:
+                                urllib.request.urlopen(req, timeout=5)
+                            self.assertEqual(http_err.exception.code, 400, f"Expected 400 for {bad_legacy}")
+
+                        # Valid offline logo match on legacy /api/search runs offline without live search
+                        req_off_ok = self._json_post_req(
+                            url,
+                            "/api/search",
+                            {"offline": True, "board_data_url": board_du, "logo_data_url": logo_du},
+                            csrf=csrf,
+                        )
+                        with urllib.request.urlopen(req_off_ok, timeout=10) as resp:
+                            self.assertEqual(resp.status, 200)
+                            body = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(body["ok"])
+                        self.assertEqual(body["result"]["mode"], "offline")
+            finally:
+                srv.stop()
+
+    def test_board_load_error_missing_toys_demo_run_identity_persistence_toast_and_board_sha256(self) -> None:
+        """Astra P1 #6 & P2s: failed custom board, missing Toys demo, get_run identity, persistence toast, finder board_sha256."""
+        from jev_finder import evidence, finder
+        from jev_finder.tui import web_preview
+        from jev_finder.tui.library_store import LibraryStore
+
+        # 1. Studio JS: failed custom board never falls back to TypeSafe READY; failed save+export toast never lies
+        self._run_hunt_canvas(r"""
+        // 1a. Custom board load error renders BOARD IMAGE FAILED TO LOAD, NOT TypeSafe READY
+        currentScene = "workspace";
+        boardReady = true;
+        libraryState.boards = [
+          {id: "default:typesafe", name: "TypeSafe Board", width: 1000, height: 560, url: "/api/board"},
+          {id: "b_custom", name: "broken.png", width: 800, height: 600, url: "/api/library/image/board/b_custom"},
+        ];
+        libraryState.selected_board_id = "b_custom";
+        workspaceImgLabel = "broken.png (800x600)";
+        workspaceImg.onerror();
+        labels.length = keyButtonTargets.length = 0;
+        activeView = null;
+        renderWorkspace(1.0);
+        assert.equal(state().boardLoadError, true);
+        assert.equal(activeView, null, "Errored board must disable interactive overlays");
+        assert.ok(labels.some(s => s.includes("BOARD IMAGE FAILED TO LOAD")), JSON.stringify(labels));
+        assert.ok(labels.some(s => s.includes("BOARD ERROR")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => s.includes("READY")), "Errored custom board must never show READY: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => s.includes("TypeSafe Board")), "Errored custom board must never fall back to TypeSafe Board");
+        const prevZoom = wsCam.zoom;
+        window.toggleZoom();
+        assert.equal(wsCam.zoom, prevZoom, "Zoom must stay disabled when boardLoadError is true");
+
+        // 1b. Logo completion with empty saved_run_id + stale export_warning never claims 'run history saved'
+        let lastEs = null;
+        globalThis.EventSource = class {
+          constructor(url) { this.url = url; lastEs = this; }
+          close() {}
+        };
+        globalThis.fetch = async (url) => {
+          if (url === "/api/search/start") {
+            return {ok: true, json: async () => ({ok: true, job_id: "j_warn", stream_url: "/api/search/events/j_warn"})};
+          }
+          return {ok: true, json: async () => ({ok: true})};
+        };
+        (async () => {
+          await launchStreamHunt({mode: "logo", query: "logo match"});
+          lastEs.onmessage({data: JSON.stringify({type: "result", status: "found", match_count: 1, search_ms: 100, saved_run_id: "", matches: [match]})});
+          lastEs.onmessage({data: JSON.stringify({
+            type: "complete",
+            status: "found",
+            match_count: 1,
+            search_ms: 100,
+            saved_run_id: "",
+            has_replay_html: false,
+            export_warning: "Replay export unavailable; run history saved.",
+            matches: [match],
+          })});
+          assert.ok(!/run history saved/i.test(liveStatus.textContent), liveStatus.textContent);
+        })().catch(err => { console.error(err); process.exit(1); });
+        """)
+
+        with tempfile.TemporaryDirectory(prefix="jev_p1_6_p2_") as td:
+            root = Path(td)
+            # 2. Missing Toys demo assets emit honest failed/error event (NEVER 5 synthetic hits / 8,420 tokens!)
+            srv = WebPreviewServer(data_dir=root / "data", port=0)
+            try:
+                srv._runner.toys_board_path = root / "missing_toys_spread.jpg"
+                srv._runner.toys_batch_json = root / "missing_toys_batch.json"
+                job = srv._create_hunt_job({"demo": True, "preset": "toys_batch", "mode": "find_all", "fast": True})
+                with job.cond:
+                    self.assertTrue(job.cond.wait_for(lambda: job.done, timeout=5.0))
+                self.assertTrue(job.events)
+                self.assertEqual(job.events[-1]["type"], "error")
+                self.assertEqual(job.events[-1]["epistemic_status"], "failed")
+                self.assertEqual(job.events[-1]["decision"], "missing_demo_assets")
+                self.assertFalse(any(e.get("type") == "complete" for e in job.events))
+            finally:
+                srv.stop()
+
+            # 3. Simultaneous history-save AND replay-export failure never claims 'run history saved'
+            srv2 = WebPreviewServer(data_dir=root / "data2", port=0)
+            try:
+                outcome = {
+                    "mode": "rank",
+                    "requested_mode": "auto",
+                    "status": "found",
+                    "decision": "verified_rank",
+                    "box_xywh": [20, 40, 25, 30],
+                    "size_wh": [320, 180],
+                    "search_ms": 120.0,
+                    "metrics": {"requests": 1, "input_tokens": 250},
+                }
+                with (
+                    mock.patch.object(finder, "find", return_value=outcome),
+                    mock.patch.object(srv2._store, "save_run", side_effect=OSError("history disk full")),
+                    mock.patch.object(web_preview, "save_live_run_artifacts", side_effect=OSError("export disk full")),
+                ):
+                    job2 = srv2._create_hunt_job({"mode": "logo", "use_sample": True, "api_key": "placeholder-both-fail"})
+                    with job2.cond:
+                        self.assertTrue(job2.cond.wait_for(lambda: job2.done, timeout=5.0))
+                done2 = [e for e in job2.events if e["type"] == "complete"][-1]
+                self.assertFalse(done2.get("saved_run_id"))
+                self.assertNotIn("run history saved", str(done2.get("export_warning") or "").lower())
+                self.assertIn("unavailable", str(done2.get("export_warning") or "").lower())
+            finally:
+                srv2.stop()
+
+            # 4. LibraryStore.get_run rejects mismatched metadata id (run_A directory containing run_B meta)
+            store = LibraryStore(
+                data_dir=root / "store_id",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 32), (10, 20, 30)).save(buf, format="PNG")
+            meta_a = store.save_run(
+                mode="find",
+                query="run a",
+                board_name="a.png",
+                board_bytes=buf.getvalue(),
+                board_ext=".png",
+                events=[{"type": "complete", "status": "found"}],
+                complete_event={"type": "complete", "status": "found", "match_count": 1},
+            )
+            run_a_dir = store.runs_dir / meta_a["id"]
+            tampered_meta = json.loads((run_a_dir / "meta.json").read_text(encoding="utf-8"))
+            tampered_meta["id"] = "run_B_forged"
+            tampered_meta["board_url"] = "/api/runs/run_B_forged/board"
+            (run_a_dir / "meta.json").write_text(json.dumps(tampered_meta), encoding="utf-8")
+            self.assertIsNone(store.get_run(meta_a["id"]))
+            self.assertIsNone(store.get_run_board(meta_a["id"]))
+
+            # 5. finder.py stamps deterministic board_sha256 on offline, live find, and find_anything outputs
+            board_arr = np.full((64, 64, 3), 240, dtype=np.uint8)
+            board_arr[16:32, 16:32] = 15
+            ref_arr = np.full((24, 24, 3), 240, dtype=np.uint8)
+            ref_arr[4:20, 4:20] = 15
+            expected_sha = evidence.compute_board_sha256(board_arr)
+
+            off_res = finder.find(board_arr, ref_arr, key=None)
+            self.assertEqual(off_res.get("board_sha256"), expected_sha)
+
+            with mock.patch.object(
+                finder.pyramid,
+                "search_query",
+                return_value={"status": "uncertain", "box_xywh": None, "matches": [], "waves": 1},
+            ):
+                fa_res = finder.find_anything(board_arr, "dark square", "placeholder-sha-key")
+            self.assertEqual(fa_res.get("board_sha256"), expected_sha)
+
+            with mock.patch.object(
+                finder,
+                "hybrid",
+                return_value={"mode": "rank", "status": "uncertain", "box_xywh": None, "waves": 1},
+            ):
+                rk_res = finder.find(board_arr, ref_arr, "placeholder-sha-key", mode="rank")
+            self.assertEqual(rk_res.get("board_sha256"), expected_sha)
+
+    def test_slice_b_p1_1_sparse_causal_partial_ambiguous_screen_score_and_logo_toast(self) -> None:
+        """Astra Slice B P1-1: sparse causal labels, partial+ambiguous canonical parity, absent screen box & logo toast."""
+        from jev_finder import finder
+        from jev_finder.tui import hunt_codec
+
+        # 1. Winner absent from screen MUST NOT inherit another box's score (e.g. 0.89)
+        absent_no_score = hunt_codec.normalize_matches(
+            {
+                "status": "found",
+                "mode": "rank",
+                "decision": "verified_rank",
+                "box_xywh": [99, 99, 20, 20],
+                "screen": [
+                    {"box_xywh": [10, 10, 20, 20], "score": 0.89, "rank": 1, "stroke_distance": 1.2},
+                    {"box_xywh": [40, 40, 20, 20], "score": 0.42, "rank": 2, "stroke_distance": 3.5},
+                ],
+            }
+        )
+        self.assertEqual(len(absent_no_score), 1)
+        self.assertIsNone(absent_no_score[0]["score"])
+        self.assertEqual(absent_no_score[0]["runner_up"], 0.89)
+        self.assertNotIn("rank", absent_no_score[0])
+        self.assertNotIn("stroke_distance", absent_no_score[0])
+
+        # Winner absent from screen preserves its own explicit score without borrowing 0.89
+        absent_with_own_score = hunt_codec.normalize_matches(
+            {
+                "status": "found",
+                "mode": "rank",
+                "decision": "verified_rank",
+                "box_xywh": [99, 99, 20, 20],
+                "score": 0.72,
+                "screen": [
+                    {"box_xywh": [10, 10, 20, 20], "score": 0.89, "rank": 1},
+                ],
+            }
+        )
+        self.assertEqual(absent_with_own_score[0]["score"], 0.72)
+        self.assertEqual(absent_with_own_score[0]["runner_up"], 0.89)
+
+        # 2. hunt_runner find outcome does not fabricate match_kind="causal" on sparse matches without hidden/drop
+        with tempfile.TemporaryDirectory(prefix="jev_sparse_find_") as td:
+            srv = WebPreviewServer(data_dir=Path(td), port=0)
+            try:
+                sparse_res = {
+                    "status": "found",
+                    "decision": "verified_find",
+                    "box_xywh": [120, 140, 40, 40],
+                    "matches": [{"box_xywh": [120, 140, 40, 40], "score": 0.69}],
+                    "metrics": {"requests": 2, "input_tokens": 800},
+                    "search_ms": 95.0,
+                }
+                with mock.patch.object(finder, "find_anything", return_value=sparse_res):
+                    job = srv._create_hunt_job(
+                        {"mode": "find", "query": "emblem", "use_sample": True, "api_key": "placeholder-sparse"}
+                    )
+                    with job.cond:
+                        self.assertTrue(job.cond.wait_for(lambda: job.done, timeout=5.0))
+                done = [e for e in job.events if e["type"] == "complete"][-1]
+                self.assertEqual(done["epistemic_status"], "verified")
+                self.assertEqual(done["match_kind"], "")
+                self.assertIsNone(done["matches"][0]["hidden"])
+                self.assertIsNone(done["matches"][0]["causal_drop"])
+            finally:
+                srv.stop()
+
+        # 3. Studio JS canvas + toast checks for all P1-1 regressions
+        self._run_hunt_canvas(r"""
+        // 3a. Sparse causal match (score 0.69, hidden: null, causal_drop: null):
+        //     renders neutral VERIFIED · SCORE 69%, NEVER RANK VERIFIED, NEVER SHOW->HIDE, NEVER LOCKED!
+        resetHuntState({mode: "find"});
+        emit({type: "init", mode: "find", size_wh: [1000, 560], query: "emblem"});
+        emit({
+          type: "complete",
+          status: "found",
+          epistemic_status: "verified",
+          decision: "causal_verified",
+          match_kind: "causal",
+          matches: [{box_xywh: [200, 180, 60, 60], score: 0.69, hidden: null, causal_drop: null}],
+          metrics: {requests: 2, input_tokens: 900, cost_usd: 0.00002},
+          search_ms: 110,
+        });
+        frame();
+        assert.ok(labels.some(s => s.includes("VERIFIED · SCORE 69%")), JSON.stringify(labels));
+        assert.ok(labels.some(s => s.includes("VERIFIED · 1 HIT")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => /RANK VERIFIED|\bRANK\b/i.test(s)), "Sparse causal must never render RANK: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => /SHOW\s+\d+%.*HIDE/i.test(s)), "Sparse causal must never fabricate SHOW->HIDE: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => /\bLOCK(ED)?\b/i.test(s)), "Sparse causal must never render LOCK/LOCKED: " + JSON.stringify(labels));
+        // Also check Match Grid [G] card for sparse causal match
+        enterArrangeMode();
+        frame();
+        assert.ok(labels.some(s => s.includes("VERIFIED · SCORE 69%")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => /RANK VERIFIED|\bRANK\b/i.test(s)), "Sparse causal Match Grid must never render RANK: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => /SHOW\s+\d+%.*HIDE/i.test(s)), JSON.stringify(labels));
+
+        // 3b. Category truncation + ambiguous_match -> canonical partial in BOTH Inspect AND Match Grid (NEVER AMBIGUOUS · EXIT 2!)
+        resetHuntState({mode: "find_all"});
+        emit({type: "init", mode: "find_all", size_wh: [1000, 560], categories: ["target"]});
+        emit({
+          type: "complete",
+          status: "found",
+          epistemic_status: "partial",
+          decision: "ambiguous_match",
+          matches: [match],
+          categories: [{index: 0, query: "target", count: 1, truncated: true, stop_reason: "max_matches", matches: [match]}],
+        });
+        frame();
+        assert.equal(state().epistemicStatus, "partial");
+        assert.ok(labels.some(s => s.includes("PARTIAL · 1 HIT")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => s.includes("AMBIGUOUS · EXIT 2")), "Partial must never display AMBIGUOUS · EXIT 2: " + JSON.stringify(labels));
+        assert.ok(!labels.some(s => /\bAMBIGUOUS\b/i.test(s)), "Partial must never display AMBIGUOUS: " + JSON.stringify(labels));
+        enterArrangeMode();
+        frame();
+        assert.ok(labels.some(s => s.includes("PARTIAL · 1 HIT")), JSON.stringify(labels));
+        assert.ok(!labels.some(s => /\bAMBIGUOUS\b/i.test(s)), "Partial Match Grid must never display AMBIGUOUS: " + JSON.stringify(labels));
+
+        // 3c. Logo completion toast derives strictly from epistemic_status + match_kind
+        let lastEs = null;
+        globalThis.EventSource = class {
+          constructor(url) { this.url = url; lastEs = this; }
+          close() {}
+        };
+        globalThis.fetch = async (url) => {
+          if (url === "/api/search/start") {
+            return {ok: true, json: async () => ({ok: true, job_id: "j_toast", stream_url: "/api/search/events/j_toast"})};
+          }
+          return {ok: true, json: async () => ({ok: true})};
+        };
+        (async () => {
+          // Partial causal logo -> NEVER "Rank match verified."
+          await launchStreamHunt({mode: "logo", query: "logo"});
+          lastEs.onmessage({data: JSON.stringify({
+            type: "result", status: "found", epistemic_status: "partial", match_kind: "causal",
+            truncated: true, stop_reason: "max_matches", match_count: 1, search_ms: 120,
+            matches: [match],
+          })});
+          assert.ok(liveStatus.textContent.includes("Partial match — search truncated before completing."), liveStatus.textContent);
+          assert.ok(!/Rank match verified/i.test(liveStatus.textContent), liveStatus.textContent);
+
+          // Verified causal logo (Auto->Pyramid fallback) -> "Causal match verified."
+          await launchStreamHunt({mode: "logo", query: "logo"});
+          lastEs.onmessage({data: JSON.stringify({
+            type: "result", status: "found", epistemic_status: "verified", match_kind: "causal",
+            match_count: 1, search_ms: 140, matches: [match],
+          })});
+          assert.ok(liveStatus.textContent.includes("Causal match verified."), liveStatus.textContent);
+          assert.ok(!/Rank match verified/i.test(liveStatus.textContent), liveStatus.textContent);
+
+          // Verified rank logo -> "Rank match verified."
+          await launchStreamHunt({mode: "logo", query: "logo"});
+          lastEs.onmessage({data: JSON.stringify({
+            type: "result", status: "found", epistemic_status: "verified", match_kind: "logo_rank",
+            decision: "verified_rank", match_count: 1, search_ms: 90,
+            matches: [{box_xywh: [200, 180, 60, 60], score: 0.91, match_kind: "logo_rank"}],
+          })});
+          assert.ok(liveStatus.textContent.includes("Rank match verified."), liveStatus.textContent);
+
+          // Verified sparse/generic logo -> "Match verified."
+          await launchStreamHunt({mode: "logo", query: "logo"});
+          lastEs.onmessage({data: JSON.stringify({
+            type: "result", status: "found", epistemic_status: "verified", match_count: 1, search_ms: 95,
+            matches: [{box_xywh: [200, 180, 60, 60], score: 0.69}],
+          })});
+          assert.ok(liveStatus.textContent.includes("Match verified."), liveStatus.textContent);
+          assert.ok(!/Rank match verified/i.test(liveStatus.textContent), liveStatus.textContent);
+
+          // Failed logo -> "Search failed."
+          await launchStreamHunt({mode: "logo", query: "logo"});
+          lastEs.onmessage({data: JSON.stringify({
+            type: "result", status: "failed", epistemic_status: "failed", match_count: 0, search_ms: 50, matches: [],
+          })});
+          assert.ok(liveStatus.textContent.includes("Search failed."), liveStatus.textContent);
+
+          // No match logo -> "No verified match."
+          await launchStreamHunt({mode: "logo", query: "logo"});
+          lastEs.onmessage({data: JSON.stringify({
+            type: "result", status: "uncertain", epistemic_status: "no_match", match_count: 0, search_ms: 80, matches: [],
+          })});
+          assert.ok(liveStatus.textContent.includes("No verified match."), liveStatus.textContent);
+        })().catch(err => { console.error(err); process.exit(1); });
+        """)
+
+    def test_slice_b_p1_4_atomic_key_save_zero_client_gen_upload_select_and_rejected_replay(self) -> None:
+        """Astra Slice B P1-4: atomic save_api_key serialization, client_gen=0 guard, delayed upload select:false & replay running reset."""
+        import threading
+
+        from jev_finder import finder
+
+        def _png(color: tuple[int, int, int]) -> bytes:
+            b = io.BytesIO()
+            Image.new("RGB", (64, 48), color).save(b, format="PNG")
+            return b.getvalue()
+
+        # 1. Paused gen 1 right before credential commit CANNOT overwrite gen 2's saved key (save order NEVER [2, 1])!
+        with tempfile.TemporaryDirectory(prefix="jev_atomic_key_") as td:
+            srv = WebPreviewServer(data_dir=Path(td), port=0)
+            try:
+                raw_1, raw_2 = _png((210, 40, 40)), _png((40, 40, 210))
+                b1 = srv._store.add_board("b1.png", raw_1, ".png")
+                b2 = srv._store.add_board("b2.png", raw_2, ".png")
+
+                gen1_paused = threading.Event()
+                gen1_release = threading.Event()
+                real_decode = srv._runner.decode_board
+                real_save_key = srv._store.save_api_key
+                save_order: list[str] = []
+
+                def _gated_decode(raw: bytes):
+                    arr = real_decode(raw)
+                    if raw == raw_1:
+                        gen1_paused.set()
+                        self.assertTrue(gen1_release.wait(timeout=5.0))
+                    return arr
+
+                def _tracked_save(key: str) -> bool:
+                    save_order.append(key)
+                    return real_save_key(key)
+
+                def _quick_find(*_args, **_kwargs):
+                    return {
+                        "status": "found",
+                        "decision": "causal_verified",
+                        "box_xywh": [10, 10, 20, 20],
+                        "matches": [{"box_xywh": [10, 10, 20, 20], "score": 0.9, "hidden": 0.05, "causal_drop": 0.85}],
+                        "metrics": {"requests": 1, "input_tokens": 500},
+                        "search_ms": 20.0,
+                    }
+
+                gen1_jobs: list[object] = []
+                with (
+                    mock.patch.object(srv._runner, "decode_board", side_effect=_gated_decode),
+                    mock.patch.object(srv._store, "save_api_key", side_effect=_tracked_save),
+                    mock.patch.object(finder, "find_anything", side_effect=_quick_find),
+                ):
+                    t1 = threading.Thread(
+                        target=lambda: gen1_jobs.append(
+                            srv._create_hunt_job(
+                                {
+                                    "mode": "find",
+                                    "query": "q1",
+                                    "board_id": b1["id"],
+                                    "api_key": "placeholder-atomic-gen1",
+                                    "save_key": True,
+                                    "client_id": "tab_atomic",
+                                    "client_gen": 1,
+                                }
+                            )
+                        )
+                    )
+                    t1.start()
+                    self.assertTrue(gen1_paused.wait(timeout=5.0))
+
+                    # Gen 2 runs and saves key 2 while Gen 1 is paused right before credential persistence
+                    job2 = srv._create_hunt_job(
+                        {
+                            "mode": "find",
+                            "query": "q2",
+                            "board_id": b2["id"],
+                            "api_key": "placeholder-atomic-gen2",
+                            "save_key": True,
+                            "client_id": "tab_atomic",
+                            "client_gen": 2,
+                        }
+                    )
+                    with job2.cond:
+                        self.assertTrue(job2.cond.wait_for(lambda: job2.done, timeout=5.0))
+
+                    # Resume Gen 1 — MUST be superseded atomically without saving key 1!
+                    gen1_release.set()
+                    t1.join(timeout=5.0)
+                    self.assertEqual(len(gen1_jobs), 1)
+                    self.assertTrue(gen1_jobs[0].is_cancelled)
+                    self.assertFalse(job2.is_cancelled)
+                    self.assertEqual(save_order, ["placeholder-atomic-gen2"])
+                    self.assertEqual(srv._store.get_saved_api_key(), "placeholder-atomic-gen2")
+            finally:
+                srv.stop()
+
+        # 2. client_gen=0, negative, and omitted client_gen after gen 2 rejected BEFORE decode, save, or cancel!
+        with tempfile.TemporaryDirectory(prefix="jev_zero_cgen_") as td:
+            srv = WebPreviewServer(data_dir=Path(td), port=0)
+            try:
+                raw_a = _png((15, 180, 90))
+                board_a = srv._store.add_board("a.png", raw_a, ".png")
+                b_in_solver = threading.Event()
+                release_b = threading.Event()
+
+                def _blocking_find(*_args, **_kwargs):
+                    b_in_solver.set()
+                    self.assertTrue(release_b.wait(timeout=5.0))
+                    return {
+                        "status": "found",
+                        "decision": "causal_verified",
+                        "box_xywh": [10, 10, 20, 20],
+                        "matches": [{"box_xywh": [10, 10, 20, 20], "score": 0.9, "hidden": 0.05, "causal_drop": 0.85}],
+                        "metrics": {"requests": 1, "input_tokens": 500},
+                        "search_ms": 20.0,
+                    }
+
+                with (
+                    mock.patch.object(finder, "find_anything", side_effect=_blocking_find),
+                    mock.patch.object(srv._runner, "decode_board", wraps=srv._runner.decode_board) as decode_spy,
+                    mock.patch.object(srv._store, "save_api_key", wraps=srv._store.save_api_key) as save_spy,
+                ):
+                    gen2_job = srv._create_hunt_job(
+                        {
+                            "mode": "find",
+                            "query": "gen2",
+                            "board_id": board_a["id"],
+                            "api_key": "placeholder-gen2-live",
+                            "save_key": True,
+                            "client_id": "tab_zero",
+                            "client_gen": 2,
+                        }
+                    )
+                    self.assertTrue(b_in_solver.wait(timeout=5.0))
+                    decodes_before = decode_spy.call_count
+                    saves_before = save_spy.call_count
+
+                    for stale_extra in (
+                        {"client_gen": 0},
+                        {"client_gen": -3},
+                        {},
+                    ):
+                        sj = srv._create_hunt_job(
+                            {
+                                "mode": "find",
+                                "query": "stale_zero",
+                                "board_id": board_a["id"],
+                                "api_key": "placeholder-stale-zero",
+                                "save_key": True,
+                                "client_id": "tab_zero",
+                                **stale_extra,
+                            }
+                        )
+                        self.assertTrue(sj.is_cancelled, f"Expected stale cancel for {stale_extra}")
+                        self.assertEqual(decode_spy.call_count, decodes_before)
+                        self.assertEqual(save_spy.call_count, saves_before)
+                        self.assertFalse(gen2_job.is_cancelled)
+                        self.assertEqual(srv._store.get_saved_api_key(), "placeholder-gen2-live")
+
+                    for bad_cgen in ("0", True, 1.5):
+                        with self.assertRaises(ValueError):
+                            srv._create_hunt_job(
+                                {
+                                    "mode": "find",
+                                    "query": "bad_cgen",
+                                    "board_id": board_a["id"],
+                                    "api_key": "placeholder-bad-cgen",
+                                    "save_key": True,
+                                    "client_id": "tab_zero",
+                                    "client_gen": bad_cgen,
+                                }
+                            )
+                        self.assertEqual(decode_spy.call_count, decodes_before)
+                        self.assertEqual(save_spy.call_count, saves_before)
+                        self.assertFalse(gen2_job.is_cancelled)
+
+                    release_b.set()
+                    with gen2_job.cond:
+                        self.assertTrue(gen2_job.cond.wait_for(lambda: gen2_job.done, timeout=5.0))
+            finally:
+                srv.stop()
+
+        # 3. Server-side delayed upload A (select: false) + stale select_board never clobber Board B!
+        with tempfile.TemporaryDirectory(prefix="jev_delayed_board_") as td:
+            srv = WebPreviewServer(data_dir=Path(td), port=0)
+            url = srv.start(open_browser=False)
+            try:
+                csrf = self._fetch_csrf(url)
+                du_a = "data:image/png;base64," + base64.b64encode(_png((220, 30, 30))).decode("ascii")
+                du_b = "data:image/png;base64," + base64.b64encode(_png((30, 30, 220))).decode("ascii")
+
+                # Upload B and select B (gen 2)
+                req_b = self._json_post_req(
+                    url,
+                    "/api/library/boards",
+                    {"name": "board_b.png", "data_url": du_b, "select": False},
+                    csrf=csrf,
+                )
+                with urllib.request.urlopen(req_b, timeout=5) as resp_b:
+                    item_b = json.loads(resp_b.read().decode("utf-8"))["item"]
+                req_sel_b = self._json_post_req(
+                    url,
+                    "/api/library/boards/select",
+                    {"id": item_b["id"], "client_id": "tab_sel", "selection_gen": 2},
+                    csrf=csrf,
+                )
+                with urllib.request.urlopen(req_sel_b, timeout=5) as resp_sb:
+                    snap_sb = json.loads(resp_sb.read().decode("utf-8"))["library"]
+                self.assertEqual(snap_sb["selected_board_id"], item_b["id"])
+
+                # Delayed Upload A arrives with select: false -> MUST NOT clobber server selected_board_id!
+                req_a = self._json_post_req(
+                    url,
+                    "/api/library/boards",
+                    {"name": "board_a.png", "data_url": du_a, "select": False},
+                    csrf=csrf,
+                )
+                with urllib.request.urlopen(req_a, timeout=5) as resp_a:
+                    body_a = json.loads(resp_a.read().decode("utf-8"))
+                self.assertEqual(body_a["library"]["selected_board_id"], item_b["id"])
+
+                # Stale select A (selection_gen=1 < 2) also ignored!
+                req_sel_a_stale = self._json_post_req(
+                    url,
+                    "/api/library/boards/select",
+                    {"id": body_a["item"]["id"], "client_id": "tab_sel", "selection_gen": 1},
+                    csrf=csrf,
+                )
+                with urllib.request.urlopen(req_sel_a_stale, timeout=5) as resp_sa:
+                    snap_sa = json.loads(resp_sa.read().decode("utf-8"))["library"]
+                self.assertEqual(snap_sa["selected_board_id"], item_b["id"])
+            finally:
+                srv.stop()
+
+        # 4. Studio JS: Upload A sends select:false, post-search refresh preserves Board B, and rejected saved replay resets running=false!
+        self._run_hunt_canvas(r"""
+        let resolveUploadA = null;
+        let lastEs = null;
+        const postedBodies = [];
+        globalThis.FileReader = class {
+          readAsDataURL() { this.result = "data:image/png;base64,AA=="; this.onload(); }
+        };
+        globalThis.EventSource = class {
+          constructor(url) { this.url = url; lastEs = this; }
+          close() {}
+        };
+        libraryState.boards = [
+          {id: "board_b", name: "Board B", width: 800, height: 600, url: "/api/library/image/board/board_b"},
+        ];
+        libraryState.selected_board_id = "board_b";
+
+        globalThis.fetch = (url, opts) => {
+          if (opts && opts.body) postedBodies.push({url, body: JSON.parse(opts.body)});
+          if (url === "/api/library/boards") {
+            return new Promise(res => { resolveUploadA = res; });
+          }
+          if (url === "/api/library") {
+            // Even if a stale server snapshot tries to report board_a, active local board_b MUST win!
+            return Promise.resolve({
+              ok: true,
+              json: async () => ({
+                boards: [
+                  {id: "board_a", name: "board_a.png", width: 640, height: 480, url: "/api/library/image/board/board_a"},
+                  {id: "board_b", name: "Board B", width: 800, height: 600, url: "/api/library/image/board/board_b"},
+                ],
+                logos: [],
+                runs: [],
+                selected_board_id: "board_a",
+              }),
+            });
+          }
+          if (url === "/api/search/start") {
+            return Promise.resolve({ok: true, json: async () => ({ok: true, job_id: "job_b", stream_url: "/api/search/events/job_b"})});
+          }
+          return Promise.resolve({ok: true, json: async () => ({ok: true})});
+        };
+
+        (async () => {
+          const uploadPromise = uploadAndSaveBoard({name: "board_a.png"});
+          await Promise.resolve();
+          const uploadPost = postedBodies.find(p => p.url === "/api/library/boards");
+          assert.ok(uploadPost, "Upload A must POST /api/library/boards");
+          assert.equal(uploadPost.body.select, false, "Upload must send select:false");
+
+          await window.selectBoardById("board_b");
+          await launchStreamHunt({mode: "find", query: "target_b", board_id: "board_b"});
+          resolveUploadA({
+            ok: true,
+            json: async () => ({
+              ok: true,
+              item: {id: "board_a", name: "board_a.png", width: 640, height: 480, url: "/api/library/image/board/board_a"},
+              library: {
+                boards: [
+                  {id: "board_a", name: "board_a.png", width: 640, height: 480, url: "/api/library/image/board/board_a"},
+                  {id: "board_b", name: "Board B", width: 800, height: 600, url: "/api/library/image/board/board_b"},
+                ],
+                selected_board_id: "board_b",
+              },
+            }),
+          });
+          await uploadPromise;
+          // Complete Search B with saved_run_id -> triggers loadLibrary()
+          lastEs.onmessage({data: JSON.stringify({
+            type: "complete", status: "found", epistemic_status: "verified",
+            saved_run_id: "run_b_1", match_count: 1, search_ms: 80, matches: [match],
+          })});
+          await Promise.resolve();
+          await Promise.resolve();
+          assert.equal(state().selectedBoardId, "board_b", "Post-search refresh must NEVER restore delayed board_a");
+
+          // Rejected saved-replay replacement (HTTP 404) MUST reset running=false!
+          hunt.running = true;
+          hunt.done = false;
+          globalThis.fetch = async (url) => {
+            if (url.startsWith("/api/runs/")) {
+              return {ok: false, status: 404, json: async () => ({ok: false, error: "Saved run not found."})};
+            }
+            return {ok: true, json: async () => ({ok: true})};
+          };
+          await window.replaySavedRun("run_missing_404");
+          assert.equal(state().running, false, "Rejected saved replay must reset running=false");
+          assert.equal(state().epistemicStatus, "failed");
+
+          // Thrown saved-replay replacement MUST also reset running=false!
+          hunt.running = true;
+          hunt.done = false;
+          globalThis.fetch = async (url) => {
+            if (url.startsWith("/api/runs/")) throw new Error("replay fetch failed");
+            return {ok: true, json: async () => ({ok: true})};
+          };
+          await window.replaySavedRun("run_net_err");
+          assert.equal(state().running, false, "Thrown saved replay must reset running=false");
+          assert.equal(state().epistemicStatus, "failed");
+        })().catch(err => { console.error(err); process.exit(1); });
+        """)
+
+    def test_slice_b_p1_5_strict_offline_flags_jev_presend_cancel_and_replay_html_identity(self) -> None:
+        """Astra Slice B P1-5, P2-3 footnote & P2-6 footnote: strict offline flag 400, jev.py 0-byte pre-send cancel, get_run_replay_html identity."""
+        import threading
+        import urllib.error
+
+        from jev_finder import finder, jev
+        from jev_finder.tui import web_preview
+        from jev_finder.tui.library_store import LibraryStore
+
+        # 1. P1-5: Unrecognized offline/demo flag strings rejected with HTTP 400 + 0 key lookups + 0 solver calls on BOTH endpoints!
+        with tempfile.TemporaryDirectory(prefix="jev_strict_offline_") as td:
+            srv = WebPreviewServer(data_dir=Path(td), port=0)
+            url = srv.start(open_browser=False)
+            try:
+                csrf = self._fetch_csrf(url)
+                buf_b = io.BytesIO()
+                Image.new("RGB", (64, 48), (240, 240, 240)).save(buf_b, format="PNG")
+                board_du = "data:image/png;base64," + base64.b64encode(buf_b.getvalue()).decode("ascii")
+
+                with (
+                    mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "placeholder-ambient-forbidden"}),
+                    mock.patch.object(
+                        srv._store,
+                        "get_saved_api_key",
+                        side_effect=AssertionError("malformed offline/demo flag must perform 0 key lookups"),
+                    ),
+                    mock.patch.object(
+                        finder,
+                        "find_anything",
+                        side_effect=AssertionError("malformed offline/demo flag must never invoke find_anything"),
+                    ),
+                    mock.patch.object(
+                        web_preview,
+                        "run_live_search",
+                        side_effect=AssertionError("malformed offline/demo flag must never invoke run_live_search"),
+                    ),
+                ):
+                    for bad_val in ("offline", "enabled", "maybe", "on", 2, -1):
+                        for payload in (
+                            {"mode": "find", "query": "star", "offline": bad_val},
+                            {"mode": "find", "query": "star", "demo": bad_val},
+                        ):
+                            req_start = self._json_post_req(url, "/api/search/start", payload, csrf=csrf)
+                            with self.assertRaises(urllib.error.HTTPError) as http_err:
+                                urllib.request.urlopen(req_start, timeout=5)
+                            self.assertEqual(http_err.exception.code, 400, f"/api/search/start expected 400 for {payload}")
+
+                            req_legacy = self._json_post_req(
+                                url,
+                                "/api/search",
+                                {**payload, "board_data_url": board_du, "prompt": "star"},
+                                csrf=csrf,
+                            )
+                            with self.assertRaises(urllib.error.HTTPError) as http_err2:
+                                urllib.request.urlopen(req_legacy, timeout=5)
+                            self.assertEqual(http_err2.exception.code, 400, f"/api/search expected 400 for {payload}")
+
+                    # Explicit truthy offline strings ("true", "1", "yes") still work as offline logo match!
+                    for truthy in ("true", "1", "yes"):
+                        req_ok = self._json_post_req(
+                            url,
+                            "/api/search/stream",
+                            {"offline": truthy, "mode": "logo", "use_sample": True},
+                            csrf=csrf,
+                        )
+                        with urllib.request.urlopen(req_ok, timeout=15) as resp:
+                            self.assertEqual(resp.status, 200)
+                            evs = [
+                                json.loads(ln[6:])
+                                for ln in resp.read().decode("utf-8").splitlines()
+                                if ln.startswith("data: ")
+                            ]
+                        self.assertEqual(evs[-1]["epistemic_status"], "proposal")
+            finally:
+                srv.stop()
+
+        # 2. P2-3 footnote: jev.py cancellation immediately after lock check / before send reports 0 sends, 0 requests, 0 upload_bytes!
+        cancel_ev = threading.Event()
+        client = jev.Jev("placeholder-presend-cancel", cancel_event=cancel_ev)
+        try:
+            fake_session = mock.MagicMock()
+            fake_session.send.side_effect = AssertionError("session.send must not execute on pre-send cancel")
+            real_check = client._check_cancelled
+            check_calls = 0
+
+            def _hooked_check() -> None:
+                nonlocal check_calls
+                check_calls += 1
+                real_check()
+                # Call #1: top of ask(); #2: pre-lock; #3: inside _lock -> set cancel right after lock check!
+                if check_calls == 3:
+                    cancel_ev.set()
+
+            with (
+                mock.patch.object(client, "_session", return_value=fake_session),
+                mock.patch.object(client, "_check_cancelled", side_effect=_hooked_check),
+                self.assertRaises(jev.SearchCancelledError),
+            ):
+                client.ask(
+                    {"target": "x"},
+                    {"q": {"type": "noul", "instructions": "test"}},
+                    {},
+                )
+            self.assertEqual(fake_session.send.call_count, 0)
+            self.assertEqual(client.requests, 0)
+            self.assertEqual(client.upload_bytes, 0)
+        finally:
+            client.close()
+
+        # 3. P2-6 footnote: get_run_replay_html AND GET /api/runs/<id>/replay reject mismatched metadata ID with None / HTTP 404!
+        with tempfile.TemporaryDirectory(prefix="jev_replay_id_") as td:
+            root = Path(td)
+            store = LibraryStore(
+                data_dir=root / "store",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            buf = io.BytesIO()
+            Image.new("RGB", (32, 32), (10, 20, 30)).save(buf, format="PNG")
+            meta = store.save_run(
+                mode="find",
+                query="replay id check",
+                board_name="b.png",
+                board_bytes=buf.getvalue(),
+                board_ext=".png",
+                events=[{"type": "complete", "status": "found"}],
+                complete_event={"type": "complete", "status": "found", "match_count": 1},
+            )
+            run_id = meta["id"]
+            self.assertTrue(store.attach_replay_html(run_id, "<!doctype html><html><body>ok</body></html>"))
+            self.assertIsNotNone(store.get_run_replay_html(run_id))
+
+            # Tamper meta.json id -> direct get_run_replay_html returns None AND HTTP /replay returns 404!
+            run_dir = store.runs_dir / run_id
+            tampered = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+            tampered["id"] = "run_forged_other_id"
+            (run_dir / "meta.json").write_text(json.dumps(tampered), encoding="utf-8")
+            self.assertIsNone(store.get_run_replay_html(run_id))
+
+            srv = WebPreviewServer(data_dir=root / "store", port=0)
+            url = srv.start(open_browser=False)
+            try:
+                with self.assertRaises(urllib.error.HTTPError) as http_err:
+                    urllib.request.urlopen(url + f"api/runs/{run_id}/replay", timeout=5)
+                self.assertEqual(http_err.exception.code, 404)
+            finally:
+                srv.stop()
+
+    def test_v3_rejected_check_exclusion_active_watermark_retention_and_startup_snapshot_guard(self):
+        """Astra v3 P1-1/P1-3/P1-4: accepted check priority, active watermark retention, startup snapshot guard."""
+        import threading
+
+        from jev_finder.tui import hunt_codec
+        from jev_finder.tui.hunt_runner import HuntRunner
+        from jev_finder.tui.library_store import LibraryStore
+
+        # 1. P1-1: Rejected viewport check with identical box MUST NOT contaminate accepted winner proof!
+        winner_box = [100, 120, 44, 52]
+        result_with_rejected_first = {
+            "mode": "find",
+            "status": "found",
+            "decision": "causal_verified",
+            "box_xywh": winner_box,
+            "presence": 0.97,
+            "checks": [
+                {
+                    "box_xywh": winner_box,
+                    "estimate": winner_box,
+                    "score": 0.11,
+                    "hidden": 0.10,
+                    "causal_drop": 0.01,
+                    "accepted": False,
+                },
+                {
+                    "box_xywh": [90, 110, 64, 72],
+                    "estimate": winner_box,
+                    "score": 0.97,
+                    "hidden": 0.20,
+                    "causal_drop": 0.77,
+                    "accepted": True,
+                },
+            ],
+        }
+        hi = hunt_codec.lookup_hidden_from_checks(
+            winner_box,
+            result_with_rejected_first["checks"],
+            score=0.97,
+            causal_drop=None,
+        )
+        self.assertAlmostEqual(hi, 0.20, places=4)
+        matches = hunt_codec.normalize_matches(result_with_rejected_first)
+        self.assertEqual(len(matches), 1)
+        self.assertAlmostEqual(matches[0]["score"], 0.97, places=4)
+        self.assertAlmostEqual(matches[0]["hidden"], 0.20, places=4)
+        self.assertAlmostEqual(matches[0]["causal_drop"], 0.77, places=4)
+
+        # 2. P1-4: 64 other client IDs failing board validation MUST NOT evict active client's watermark!
+        with tempfile.TemporaryDirectory(prefix="jev_v3_watermark_") as td:
+            root = Path(td)
+            store = LibraryStore(
+                data_dir=root / "store",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            runner = HuntRunner(
+                store=store,
+                board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+                toys_batch_json=REPO_ROOT / "example" / "toys_batch.json",
+            )
+            hold_worker = threading.Event()
+            worker_entered = threading.Event()
+
+            def _blocking_worker(job, *_a, **_kw):
+                worker_entered.set()
+                hold_worker.wait(timeout=5.0)
+                job.finish()
+
+            save_key_calls: list[str] = []
+            with (
+                mock.patch.object(runner, "run_hunt_job", side_effect=_blocking_worker),
+                mock.patch.object(store, "save_api_key", side_effect=save_key_calls.append),
+            ):
+                active_job = runner.create_hunt_job(
+                    {
+                        "mode": "logo",
+                        "offline": False,
+                        "api_key": "unit-test-active-key-2",
+                        "save_key": True,
+                        "client_id": "tab_active",
+                        "client_gen": 2,
+                    }
+                )
+                self.assertTrue(worker_entered.wait(timeout=3.0))
+                self.assertEqual(save_key_calls, ["unit-test-active-key-2"])
+
+                # 70 other client IDs fail board validation — none should evict tab_active's watermark!
+                for idx in range(70):
+                    with self.assertRaises(ValueError):
+                        runner.create_hunt_job(
+                            {
+                                "mode": "logo",
+                                "offline": True,
+                                "board_id": f"missing_board_{idx}",
+                                "client_id": f"attacker_{idx}",
+                                "client_gen": 1,
+                            }
+                        )
+
+                # Now tab_active sends stale gen 1 and omitted gen -> both rejected with 0 key saves and active_job untouched!
+                stale_1 = runner.create_hunt_job(
+                    {
+                        "mode": "logo",
+                        "offline": False,
+                        "api_key": "unit-test-stale-key-1",
+                        "save_key": True,
+                        "client_id": "tab_active",
+                        "client_gen": 1,
+                    }
+                )
+                stale_none = runner.create_hunt_job(
+                    {
+                        "mode": "logo",
+                        "offline": False,
+                        "api_key": "unit-test-stale-key-none",
+                        "save_key": True,
+                        "client_id": "tab_active",
+                    }
+                )
+                self.assertTrue(stale_1.cancelled)
+                self.assertTrue(stale_none.cancelled)
+                self.assertFalse(active_job.cancelled)
+                self.assertEqual(runner._active_job_id, active_job.job_id)
+                self.assertEqual(save_key_calls, ["unit-test-active-key-2"])
+                hold_worker.set()
+
+            # Same protection in LibraryStore.select_board: 70 other clients cannot evict selected board owner's watermark!
+            store.select_board("default:toys", client_id="tab_owner", selection_gen=2)
+            for idx in range(70):
+                store.select_board("missing_board", client_id=f"invalid_{idx}", selection_gen=1)
+            store.select_board("default:typesafe", client_id="tab_owner", selection_gen=1)
+            self.assertEqual(store.get_snapshot()["selected_board_id"], "default:toys")
+
+        # 3. P1-4: Delayed startup /api/state + /api/library snapshot MUST NOT restore A after user selected B!
+        if shutil.which("node"):
+            studio_js_path = REPO_ROOT / "jev_finder" / "tui" / "static" / "studio.js"
+            script = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+// Verify boot() guards applyLibrarySnapshot with bootLibGen === libraryGen && bootBoardGen === boardSelectionGen
+if (!src.includes('const bootLibGen = ++libraryGen;') || !src.includes('bootLibGen === libraryGen && bootBoardGen === boardSelectionGen')) {
+  throw new Error('boot() missing generation guard around applyLibrarySnapshot');
+}
+// Simulate exact B -> delayed startup A -> refresh [A,B] sequence!
+let libraryGen = 0;
+let boardSelectionGen = 0;
+let libraryState = { boards: [{ id: 'A' }], selected_board_id: 'A' };
+function applyLibrarySnapshot(snap, opts = {}) {
+  const prev = libraryState.selected_board_id;
+  const nextBoards = Array.isArray(snap.boards) ? snap.boards : [];
+  const preserve = opts.preserveSelectedBoard !== undefined ? Boolean(opts.preserveSelectedBoard) : boardSelectionGen > 0;
+  const keepLocal = Boolean(preserve && prev && nextBoards.some(b => b && b.id === prev));
+  libraryState = { ...libraryState, ...snap, boards: nextBoards, selected_board_id: keepLocal ? prev : snap.selected_board_id };
+}
+// Step 1: boot() starts with gen 1 / boardGen 0
+const bootLibGen = ++libraryGen;
+const bootBoardGen = boardSelectionGen;
+// Step 2: before boot resolves, user uploads and selects B
+++libraryGen;
+++boardSelectionGen;
+applyLibrarySnapshot({ boards: [{ id: 'A' }, { id: 'B' }], selected_board_id: 'B' }, { preserveSelectedBoard: false });
+if (libraryState.selected_board_id !== 'B') throw new Error('expected B after select');
+// Step 3: delayed boot() resolves with stale snapshot containing only [A]
+const staleBootSnap = { boards: [{ id: 'A' }], selected_board_id: 'A' };
+if (bootLibGen === libraryGen && bootBoardGen === boardSelectionGen) {
+  applyLibrarySnapshot(staleBootSnap);
+}
+if (libraryState.selected_board_id !== 'B') throw new Error('stale boot restored ' + libraryState.selected_board_id);
+// Step 4: subsequent refresh with [A,B] and B selected stays B
+applyLibrarySnapshot({ boards: [{ id: 'A' }, { id: 'B' }], selected_board_id: 'B' }, { preserveSelectedBoard: true });
+if (libraryState.selected_board_id !== 'B') throw new Error('refresh flipped to ' + libraryState.selected_board_id);
+console.log('BOOT_SNAPSHOT_GUARD_OK');
+"""
+            proc = subprocess.run(
+                ["node", "-e", script, str(studio_js_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+            self.assertIn("BOOT_SNAPSHOT_GUARD_OK", proc.stdout)
+
+        # 4. Astra v4 counterexamples:
+        # 4a. Two accepted checks refining to same box: highest drop (97% / 20% / 77%) wins over first (86% / 31% / 55%).
+        two_acc = {
+            "mode": "pure",
+            "status": "found",
+            "decision": "causal_verified",
+            "box_xywh": winner_box,
+            "presence": 0.97,
+            "checks": [
+                {"estimate": winner_box, "score": 0.86, "hidden": 0.31, "causal_drop": 0.55, "accepted": True},
+                {"estimate": winner_box, "score": 0.97, "hidden": 0.20, "causal_drop": 0.77, "accepted": True},
+            ],
+        }
+        m_two = hunt_codec.normalize_matches(two_acc)
+        self.assertEqual(len(m_two), 1)
+        self.assertAlmostEqual(m_two[0]["hidden"], 0.20, places=4)
+        self.assertAlmostEqual(m_two[0]["causal_drop"], 0.77, places=4)
+
+        # 4b. Overlapping same-client A3/A4 failures after A2 active MUST NOT leave phantom watermark 3 blocking corrected A3!
+        with tempfile.TemporaryDirectory(prefix="jev_v4_transact_") as td:
+            root = Path(td)
+            store = LibraryStore(
+                data_dir=root / "store",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            runner = HuntRunner(
+                store=store,
+                board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+                toys_batch_json=REPO_ROOT / "example" / "toys_batch.json",
+            )
+            with mock.patch.object(runner, "run_hunt_job", side_effect=lambda j, *_a, **_k: j.finish()):
+                j2 = runner.create_hunt_job({"mode": "logo", "offline": True, "client_id": "tab_A", "client_gen": 2})
+                self.assertFalse(j2.cancelled)
+
+                a3_entered = threading.Event()
+                a4_entered = threading.Event()
+                release_a3 = threading.Event()
+                release_a4 = threading.Event()
+                orig_resolve = store.resolve_board_bytes
+
+                def _controlled_resolve(bid):
+                    if bid == "fail_a3":
+                        a3_entered.set()
+                        release_a3.wait(timeout=3.0)
+                        return None
+                    if bid == "fail_a4":
+                        a4_entered.set()
+                        release_a4.wait(timeout=3.0)
+                        return None
+                    return orig_resolve(bid)
+
+                errs: list[str] = []
+
+                def _run_fail(bid, cgen):
+                    try:
+                        runner.create_hunt_job(
+                            {"mode": "logo", "offline": True, "board_id": bid, "client_id": "tab_A", "client_gen": cgen}
+                        )
+                    except ValueError as exc:
+                        errs.append(f"{bid}:{exc}")
+
+                with mock.patch.object(store, "resolve_board_bytes", side_effect=_controlled_resolve):
+                    t3 = threading.Thread(target=_run_fail, args=("fail_a3", 3))
+                    t4 = threading.Thread(target=_run_fail, args=("fail_a4", 4))
+                    t3.start()
+                    self.assertTrue(a3_entered.wait(timeout=2.0))
+                    t4.start()
+                    self.assertTrue(a4_entered.wait(timeout=2.0))
+                    # Fail A3 first, then fail A4!
+                    release_a3.set()
+                    t3.join(timeout=3.0)
+                    release_a4.set()
+                    t4.join(timeout=3.0)
+
+                self.assertEqual(len(errs), 2)
+                # Corrected A3 MUST succeed (watermark rolled back cleanly to 2, never phantom 3)!
+                j3_ok = runner.create_hunt_job({"mode": "logo", "offline": True, "client_id": "tab_A", "client_gen": 3})
+                self.assertFalse(j3_ok.cancelled)
+
+            # 4c. 70 injected board-save failures MUST NOT evict active owner watermark in LibraryStore!
+            store.select_board("default:toys", client_id="owner_B", selection_gen=2)
+            with mock.patch.object(store, "_save_state_unlocked", side_effect=OSError("disk full")):
+                for idx in range(70):
+                    with self.assertRaises(OSError):
+                        store.select_board("default:typesafe", client_id=f"fail_client_{idx}", selection_gen=1)
+            # Stale gen 1 from owner_B MUST still be rejected!
+            store.select_board("default:typesafe", client_id="owner_B", selection_gen=1)
+            self.assertEqual(store.get_snapshot()["selected_board_id"], "default:toys")
+
+        # 4d. postLibraryJson forwards opts unchanged (so omitted preserveSelectedBoard preserves newer board B on logo POST)!
+        if shutil.which("node"):
+            studio_js_path = REPO_ROOT / "jev_finder" / "tui" / "static" / "studio.js"
+            src = studio_js_path.read_text(encoding="utf-8")
+            self.assertIn("applyLibrarySnapshot(data.library, opts);", src)
+            self.assertNotIn(
+                "applyLibrarySnapshot(data.library, { preserveSelectedBoard: Boolean(opts.preserveSelectedBoard) });",
+                src,
+            )
 
 
 if __name__ == "__main__":

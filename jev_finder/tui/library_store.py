@@ -9,6 +9,7 @@ and `uvx` runs without ever touching the repository working tree.
 from __future__ import annotations
 
 import contextlib
+import csv
 import getpass
 import io
 import json
@@ -17,6 +18,7 @@ import mimetypes
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -27,6 +29,8 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageOps
+
+from jev_finder.evidence import normalize_epistemic_status
 
 _LOG = logging.getLogger(__name__)
 
@@ -76,25 +80,51 @@ def _sanitize_ext(raw_ext: str, default: str = ".jpg") -> str:
     return default
 
 
-def _restrict_windows_acl(path: Path) -> None:
-    """Restrict NTFS ACLs on Windows to the current user only (best-effort, never logs key bytes)."""
-    if os.name != "nt":
-        return
+def _resolve_windows_user_principal() -> str:
+    """Resolve current Windows user SID (preferred) or DOMAIN\\User for icacls."""
+    try:
+        proc = subprocess.run(
+            ["whoami", "/user", "/fo", "csv", "/nh"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            for row in csv.reader(io.StringIO(proc.stdout.strip())):
+                if len(row) >= 2:
+                    sid = row[1].strip()
+                    if sid.startswith("S-1-"):
+                        return f"*{sid}"
+    except (OSError, subprocess.SubprocessError):
+        pass
     user = os.environ.get("USERNAME", "").strip()
     if not user:
         with contextlib.suppress(OSError, KeyError):
             user = getpass.getuser()
     if not user:
-        return
+        raise OSError("Could not determine current Windows user principal for API key ACL restriction.")
     domain = os.environ.get("USERDOMAIN", "").strip()
-    principal = f"{domain}\\{user}" if domain else user
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run(
-            ["icacls", str(path), "/inheritance:r", "/grant:r", f"{principal}:(R,W)"],
+    return f"{domain}\\{user}" if domain else user
+
+
+def _restrict_windows_acl(path: Path) -> None:
+    """Restrict NTFS ACLs on Windows strictly to the current user; fail closed on any error."""
+    if os.name != "nt":
+        return
+    principal = _resolve_windows_user_principal()
+    try:
+        proc = subprocess.run(
+            ["icacls", str(path), "/inheritance:r", "/grant:r", f"{principal}:(F)"],
             capture_output=True,
+            text=True,
             timeout=5,
             check=False,
         )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OSError("Failed to apply restrictive Windows ACL to API key file.") from exc
+    if proc.returncode != 0:
+        raise OSError(f"icacls failed to restrict API key permissions (exit code {proc.returncode}).")
 
 
 def _write_text_atomic(path: Path, text: str) -> None:
@@ -170,6 +200,9 @@ class LibraryStore:
         self.toys_board_path = toys_board_path
         self._lock = threading.Lock()
         self._thumb_cache: OrderedDict[tuple[str, str], tuple[bytes, str]] = OrderedDict()
+        self._thumb_gen: dict[tuple[str, str], int] = {}
+        self._board_select_gens: dict[str, int] = {}
+        self._selected_board_client_id: str = ""
 
         for d in (self.root, self.boards_dir, self.logos_dir, self.runs_dir):
             d.mkdir(parents=True, exist_ok=True)
@@ -180,7 +213,9 @@ class LibraryStore:
         return _safe_child_path(self.runs_dir, run_id)
 
     def _drop_thumb_unlocked(self, kind: str, item_id: str) -> None:
-        self._thumb_cache.pop((kind, item_id), None)
+        key = (kind, item_id)
+        self._thumb_cache.pop(key, None)
+        self._thumb_gen[key] = self._thumb_gen.get(key, 0) + 1
 
     # ------------------------------------------------------------------
     # Internal state helpers
@@ -321,25 +356,38 @@ class LibraryStore:
         payload = clean.encode("utf-8")
         with self._lock:
             tmp = self.root / f"saved_api_key.{uuid.uuid4().hex[:8]}.tmp"
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            create_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            write_flags = os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
             try:
-                fd = os.open(str(tmp), flags, 0o600)
+                # 1. Create an empty (0-byte) temp file first — zero secret bytes on disk yet.
+                fd = os.open(str(tmp), create_flags, 0o600)
+                os.close(fd)
+
+                # 2. Enforce and verify restrictive current-user-only permissions BEFORE writing bytes.
+                if os.name == "nt":
+                    _restrict_windows_acl(tmp)
+                else:
+                    os.chmod(tmp, 0o600)
+                    mode = stat.S_IMODE(os.stat(tmp).st_mode)
+                    if mode != 0o600:
+                        raise OSError(f"Failed to verify 0600 permissions on API key file (got {oct(mode)}).")
+
+                # 3. ONLY AFTER permissions are confirmed, write credential bytes to the restricted file.
+                wfd = os.open(str(tmp), write_flags)
                 try:
-                    fh = os.fdopen(fd, "wb")
+                    fh = os.fdopen(wfd, "wb")
                 except BaseException:
                     with contextlib.suppress(OSError):
-                        os.close(fd)
+                        os.close(wfd)
                     raise
                 with fh:
                     fh.write(payload)
                     fh.flush()
-                with contextlib.suppress(OSError):
-                    os.chmod(tmp, 0o600)
-                _restrict_windows_acl(tmp)
-                tmp.replace(self.key_file)
-                with contextlib.suppress(OSError):
-                    os.chmod(self.key_file, 0o600)
-                _restrict_windows_acl(self.key_file)
+                    with contextlib.suppress(OSError):
+                        os.fsync(fh.fileno())
+
+                # 4. Atomically publish over target; any prior failure preserves existing key_file.
+                os.replace(tmp, self.key_file)
             finally:
                 if tmp.exists():
                     with contextlib.suppress(OSError):
@@ -438,7 +486,14 @@ class LibraryStore:
             "runs": runs,
         }
 
-    def add_board(self, name: str, raw: bytes, fallback_ext: str = ".jpg") -> dict[str, Any]:
+    def add_board(
+        self,
+        name: str,
+        raw: bytes,
+        fallback_ext: str = ".jpg",
+        *,
+        select: bool = True,
+    ) -> dict[str, Any]:
         w, h, ext, _ctype = _guess_image_meta(raw, fallback_ext)
         item_id = f"b_{uuid.uuid4().hex[:10]}"
         filename = f"{item_id}{ext}"
@@ -458,7 +513,8 @@ class LibraryStore:
                 "added_at": datetime.now(timezone.utc).isoformat(),
             }
             st["boards"].insert(0, entry)
-            st["selected_board_id"] = item_id
+            if select:
+                st["selected_board_id"] = item_id
             self._save_state_unlocked(st)
         return {
             "id": item_id,
@@ -524,13 +580,50 @@ class LibraryStore:
             "thumb_url": f"/api/library/thumb/logo/{item_id}",
         }
 
-    def select_board(self, item_id: str) -> None:
+    def select_board(
+        self,
+        item_id: str,
+        *,
+        client_id: str = "",
+        selection_gen: int | None = None,
+    ) -> None:
         if not _is_safe_id(item_id):
             return
+        cid = str(client_id or "").strip()[:64]
         with self._lock:
             st = self._load_state_unlocked()
+            known_ids = {DEFAULT_BOARD_TYPESAFE, DEFAULT_BOARD_TOYS} | {
+                str(b.get("id") or "") for b in st.get("boards", []) if isinstance(b, dict)
+            }
+            if item_id not in known_ids:
+                return
+            if cid:
+                prev_gen = self._board_select_gens.get(cid)
+                if selection_gen is not None:
+                    if selection_gen <= (prev_gen if prev_gen is not None else 0):
+                        return
+                elif prev_gen is not None:
+                    return
+            # Persist BEFORE mutating in-memory watermarks/evicting owners so save failures are transactional!
             st["selected_board_id"] = item_id
             self._save_state_unlocked(st)
+            if cid:
+                if selection_gen is not None:
+                    self._board_select_gens.pop(cid, None)
+                    self._board_select_gens[cid] = selection_gen
+                    while len(self._board_select_gens) > 64:
+                        evict_cid = next(
+                            (
+                                k
+                                for k in self._board_select_gens
+                                if k != self._selected_board_client_id and k != cid
+                            ),
+                            None,
+                        )
+                        if evict_cid is None:
+                            break
+                        self._board_select_gens.pop(evict_cid, None)
+                self._selected_board_client_id = cid
 
     def select_logo(self, item_id: str) -> None:
         if not _is_safe_id(item_id):
@@ -643,43 +736,83 @@ class LibraryStore:
                     st["selected_logo_id"] = DEFAULT_LOGO_TYPESAFE
             self._save_state_unlocked(st)
 
-    def resolve_board_bytes(self, item_id: str) -> tuple[bytes, str, str, str] | None:
-        """Return `(raw_bytes, ext, content_type, display_name)` for a board ID."""
+    def _resolve_board_bytes_unlocked(self, item_id: str) -> tuple[bytes, str, str, str] | None:
         if not _is_safe_id(item_id):
             return None
         if item_id == DEFAULT_BOARD_TYPESAFE and self.default_board_path.is_file():
-            return (self.default_board_path.read_bytes(), ".jpg", "image/jpeg", "HZicDELakAAsa1W.jpg")
+            try:
+                return (self.default_board_path.read_bytes(), ".jpg", "image/jpeg", "HZicDELakAAsa1W.jpg")
+            except OSError:
+                return None
         if item_id == DEFAULT_BOARD_TOYS and self.toys_board_path.is_file():
-            return (self.toys_board_path.read_bytes(), ".jpg", "image/jpeg", "toys_spread.jpg")
-        with self._lock:
-            st = self._load_state_unlocked()
-            match = next((b for b in st.get("boards") or [] if b.get("id") == item_id), None)
+            try:
+                return (self.toys_board_path.read_bytes(), ".jpg", "image/jpeg", "toys_spread.jpg")
+            except OSError:
+                return None
+        st = self._load_state_unlocked()
+        match = next((b for b in st.get("boards") or [] if b.get("id") == item_id), None)
         if not match:
             return None
         p = _safe_child_path(self.boards_dir, str(match.get("filename") or ""))
         if p is None or not p.is_file():
             return None
-        raw = p.read_bytes()
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            return None
         ctype = mimetypes.guess_type(str(p))[0] or "image/jpeg"
         return (raw, p.suffix or ".jpg", ctype, str(match.get("name") or p.name))
 
-    def resolve_logo_bytes(self, item_id: str) -> tuple[bytes, str, str, str] | None:
-        """Return `(raw_bytes, ext, content_type, display_name)` for a logo ID."""
+    def resolve_board_bytes(self, item_id: str) -> tuple[bytes, str, str, str] | None:
+        """Return `(raw_bytes, ext, content_type, display_name)` for a board ID."""
+        with self._lock:
+            return self._resolve_board_bytes_unlocked(item_id)
+
+    def _resolve_logo_bytes_unlocked(self, item_id: str) -> tuple[bytes, str, str, str] | None:
         if not _is_safe_id(item_id):
             return None
         if item_id == DEFAULT_LOGO_TYPESAFE and self.default_logo_path.is_file():
-            return (self.default_logo_path.read_bytes(), ".png", "image/png", "typesafeLogo.png")
-        with self._lock:
-            st = self._load_state_unlocked()
-            match = next((lg for lg in st.get("logos") or [] if lg.get("id") == item_id), None)
+            try:
+                return (self.default_logo_path.read_bytes(), ".png", "image/png", "typesafeLogo.png")
+            except OSError:
+                return None
+        st = self._load_state_unlocked()
+        match = next((lg for lg in st.get("logos") or [] if lg.get("id") == item_id), None)
         if not match:
             return None
         p = _safe_child_path(self.logos_dir, str(match.get("filename") or ""))
         if p is None or not p.is_file():
             return None
-        raw = p.read_bytes()
+        try:
+            raw = p.read_bytes()
+        except OSError:
+            return None
         ctype = mimetypes.guess_type(str(p))[0] or "image/png"
         return (raw, p.suffix or ".png", ctype, str(match.get("name") or p.name))
+
+    def resolve_logo_bytes(self, item_id: str) -> tuple[bytes, str, str, str] | None:
+        """Return `(raw_bytes, ext, content_type, display_name)` for a logo ID."""
+        with self._lock:
+            return self._resolve_logo_bytes_unlocked(item_id)
+
+    def _item_exists_unlocked(self, kind: str, item_id: str) -> bool:
+        if kind == "board":
+            if item_id in (DEFAULT_BOARD_TYPESAFE, DEFAULT_BOARD_TOYS):
+                return True
+            st = self._load_state_unlocked()
+            return any(b.get("id") == item_id for b in st.get("boards") or [])
+        if kind == "logo":
+            if item_id == DEFAULT_LOGO_TYPESAFE:
+                return True
+            st = self._load_state_unlocked()
+            return any(lg.get("id") == item_id for lg in st.get("logos") or [])
+        if kind == "run":
+            rdir = self._safe_run_dir(item_id)
+            if rdir is None:
+                return False
+            meta_p = _safe_child_path(rdir, "meta.json")
+            return meta_p is not None and meta_p.is_file()
+        return False
 
     def resolve_thumbnail_bytes(self, kind: str, item_id: str) -> tuple[bytes, str] | None:
         """Return compact cached `(thumb_bytes, content_type)` for sidebar board/logo/run cards."""
@@ -687,26 +820,26 @@ class LibraryStore:
         if clean_kind not in ("board", "logo", "run") or not _is_safe_id(item_id):
             return None
         cache_key = (clean_kind, item_id)
+        raw: bytes | None = None
+        fallback_ctype = "image/jpeg"
         with self._lock:
             cached = self._thumb_cache.get(cache_key)
             if cached is not None:
                 self._thumb_cache.move_to_end(cache_key)
                 return cached
-
-        raw: bytes | None = None
-        fallback_ctype = "image/jpeg"
-        if clean_kind == "board":
-            resolved = self.resolve_board_bytes(item_id)
-            if resolved is not None:
-                raw, _ext, fallback_ctype, _name = resolved
-        elif clean_kind == "logo":
-            resolved = self.resolve_logo_bytes(item_id)
-            if resolved is not None:
-                raw, _ext, fallback_ctype, _name = resolved
-        elif clean_kind == "run":
-            rb = self.get_run_board(item_id)
-            if rb is not None:
-                raw, fallback_ctype = rb
+            start_gen = self._thumb_gen.get(cache_key, 0)
+            if clean_kind == "board":
+                resolved = self._resolve_board_bytes_unlocked(item_id)
+                if resolved is not None:
+                    raw, _ext, fallback_ctype, _name = resolved
+            elif clean_kind == "logo":
+                resolved = self._resolve_logo_bytes_unlocked(item_id)
+                if resolved is not None:
+                    raw, _ext, fallback_ctype, _name = resolved
+            elif clean_kind == "run":
+                rb = self._get_run_board_unlocked(item_id)
+                if rb is not None:
+                    raw, fallback_ctype = rb
 
         if raw is None:
             return None
@@ -720,10 +853,14 @@ class LibraryStore:
             thumb = (raw, fallback_ctype)
 
         with self._lock:
-            self._thumb_cache[cache_key] = thumb
-            self._thumb_cache.move_to_end(cache_key)
-            while len(self._thumb_cache) > MAX_THUMB_CACHE:
-                self._thumb_cache.popitem(last=False)
+            if (
+                self._thumb_gen.get(cache_key, 0) == start_gen
+                and self._item_exists_unlocked(clean_kind, item_id)
+            ):
+                self._thumb_cache[cache_key] = thumb
+                self._thumb_cache.move_to_end(cache_key)
+                while len(self._thumb_cache) > MAX_THUMB_CACHE:
+                    self._thumb_cache.popitem(last=False)
         return thumb
 
     # ------------------------------------------------------------------
@@ -752,6 +889,10 @@ class LibraryStore:
         ext = _sanitize_ext(board_ext, ".jpg")
         board_file = f"board{ext}"
         metrics = complete_event.get("metrics") or {}
+        raw_epi = str(complete_event.get("epistemic_status") or "").strip()
+        norm_epi = normalize_epistemic_status(raw_epi) if raw_epi else ""
+        raw_tok = metrics.get("input_tokens")
+        raw_cost = metrics.get("cost_usd")
         meta: dict[str, Any] = {
             "id": run_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -762,13 +903,13 @@ class LibraryStore:
             "logo_name": str(logo_name or ""),
             "ref_count": max(0, int(ref_count or 0)),
             "status": str(complete_event.get("status") or "uncertain"),
-            "epistemic_status": str(complete_event.get("epistemic_status") or ""),
+            "epistemic_status": norm_epi,
             "truncated": bool(complete_event.get("truncated", False)),
             "stop_reason": complete_event.get("stop_reason"),
             "match_count": int(complete_event.get("match_count") or 0),
             "requests": int(metrics.get("requests") or 0),
-            "tokens": int(metrics.get("input_tokens") or 0),
-            "cost_usd": float(metrics.get("cost_usd") or 0.0),
+            "tokens": int(raw_tok) if raw_tok is not None else None,
+            "cost_usd": float(raw_cost) if raw_cost is not None else None,
             "search_ms": float(complete_event.get("search_ms") or 0.0),
             "offline": bool(offline),
             "model": "offline" if offline else str(complete_event.get("model") or model or "jev-1.16.0"),
@@ -802,6 +943,10 @@ class LibraryStore:
                 meta = json.loads(meta_p.read_text(encoding="utf-8"))
                 if not isinstance(meta, dict):
                     return False
+                meta_id = str(meta.get("id") or "").strip()
+                if meta_id != run_id:
+                    _LOG.warning("Refusing replay HTML attach for run %s: mismatched metadata id %r", run_id, meta_id)
+                    return False
                 _write_text_atomic(replay_p, html_text)
                 meta["has_replay_html"] = True
                 meta["replay_url"] = f"/api/runs/{run_id}/replay"
@@ -817,8 +962,20 @@ class LibraryStore:
         if rdir is None:
             return None
         with self._lock:
+            meta_p = _safe_child_path(rdir, "meta.json")
             replay_p = _safe_child_path(rdir, "replay.html")
-            if replay_p is None or not replay_p.is_file():
+            if meta_p is None or replay_p is None or not (meta_p.is_file() and replay_p.is_file()):
+                return None
+            try:
+                meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                _LOG.warning("Could not load saved run replay metadata %s: %s", run_id, exc)
+                return None
+            if not isinstance(meta, dict):
+                return None
+            meta_id = str(meta.get("id") or "").strip()
+            if meta_id != run_id:
+                _LOG.warning("Rejecting saved run replay %s with mismatched metadata id %r", run_id, meta_id)
                 return None
             try:
                 return replay_p.read_bytes()
@@ -826,14 +983,28 @@ class LibraryStore:
                 _LOG.warning("Could not read replay HTML for run %s: %s", run_id, exc)
                 return None
 
+    def _iter_contained_run_dirs_unlocked(self) -> list[tuple[str, Path, Path]]:
+        """Enumerate run directories strictly via `_safe_run_dir` and `_safe_child_path`."""
+        contained: list[tuple[str, Path, Path]] = []
+        if not self.runs_dir.is_dir():
+            return contained
+        for entry in self.runs_dir.iterdir():
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            rdir = self._safe_run_dir(entry.name)
+            if rdir is None:
+                continue
+            meta_p = _safe_child_path(rdir, "meta.json")
+            if meta_p is None or not meta_p.is_file():
+                continue
+            contained.append((entry.name, rdir, meta_p))
+        contained.sort(key=lambda item: item[0], reverse=True)
+        return contained
+
     def _prune_runs_unlocked(self) -> None:
-        dirs = sorted(
-            (d for d in self.runs_dir.iterdir() if d.is_dir() and (d / "meta.json").is_file()),
-            key=lambda p: p.name,
-            reverse=True,
-        )
-        for old in dirs[MAX_SAVED_RUNS:]:
-            self._drop_thumb_unlocked("run", old.name)
+        dirs = self._iter_contained_run_dirs_unlocked()
+        for run_name, old, _meta_p in dirs[MAX_SAVED_RUNS:]:
+            self._drop_thumb_unlocked("run", run_name)
             try:
                 shutil.rmtree(old)
             except OSError as exc:
@@ -842,26 +1013,26 @@ class LibraryStore:
     def list_runs(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         with self._lock:
-            if not self.runs_dir.is_dir():
-                return out
-            dirs = sorted(
-                (d for d in self.runs_dir.iterdir() if d.is_dir() and (d / "meta.json").is_file()),
-                key=lambda p: p.name,
-                reverse=True,
-            )
-            for d in dirs[:MAX_SAVED_RUNS]:
+            dirs = self._iter_contained_run_dirs_unlocked()
+            for run_name, rdir, meta_p in dirs[:MAX_SAVED_RUNS]:
                 try:
-                    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+                    meta = json.loads(meta_p.read_text(encoding="utf-8"))
                     if isinstance(meta, dict) and meta.get("id"):
-                        rid = str(meta["id"])
-                        meta.setdefault("board_url", f"/api/runs/{rid}/board")
-                        meta.setdefault("thumb_url", f"/api/library/thumb/run/{rid}")
-                        has_html = (d / "replay.html").is_file()
+                        rid = str(meta["id"]).strip()
+                        if rid != run_name or self._safe_run_dir(rid) is None:
+                            continue
+                        raw_epi = str(meta.get("epistemic_status") or "").strip()
+                        if raw_epi:
+                            meta["epistemic_status"] = normalize_epistemic_status(raw_epi)
+                        meta["board_url"] = f"/api/runs/{rid}/board"
+                        meta["thumb_url"] = f"/api/library/thumb/run/{rid}"
+                        replay_p = _safe_child_path(rdir, "replay.html")
+                        has_html = replay_p is not None and replay_p.is_file()
                         meta["has_replay_html"] = has_html
                         meta["replay_url"] = f"/api/runs/{rid}/replay" if has_html else ""
                         out.append(meta)
                 except (OSError, json.JSONDecodeError, ValueError) as exc:
-                    _LOG.warning("Skipping unreadable run metadata in %s: %s", d, exc)
+                    _LOG.warning("Skipping unreadable run metadata in %s: %s", rdir, exc)
                     continue
         return out
 
@@ -880,36 +1051,60 @@ class LibraryStore:
             except (OSError, json.JSONDecodeError, ValueError) as exc:
                 _LOG.warning("Could not load saved run %s: %s", run_id, exc)
                 return None
-            if not isinstance(meta, dict):
+            if not isinstance(meta, dict) or not isinstance(events, list):
                 return None
-            has_html = (rdir / "replay.html").is_file()
-            meta.setdefault("board_url", f"/api/runs/{run_id}/board")
-            meta.setdefault("thumb_url", f"/api/library/thumb/run/{run_id}")
+            meta_id = str(meta.get("id") or "").strip()
+            if meta_id != run_id:
+                _LOG.warning("Rejecting saved run %s with mismatched metadata id %r", run_id, meta_id)
+                return None
+            raw_epi = str(meta.get("epistemic_status") or "").strip()
+            if raw_epi:
+                meta["epistemic_status"] = normalize_epistemic_status(raw_epi)
+            for ev in events:
+                if isinstance(ev, dict):
+                    ev_epi = str(ev.get("epistemic_status") or "").strip()
+                    if ev_epi:
+                        ev["epistemic_status"] = normalize_epistemic_status(ev_epi)
+            replay_p = _safe_child_path(rdir, "replay.html")
+            has_html = replay_p is not None and replay_p.is_file()
+            meta["id"] = run_id
+            meta["board_url"] = f"/api/runs/{run_id}/board"
+            meta["thumb_url"] = f"/api/library/thumb/run/{run_id}"
             meta["has_replay_html"] = has_html
             meta["replay_url"] = f"/api/runs/{run_id}/replay" if has_html else ""
             return {"meta": meta, "events": events}
 
-    def get_run_board(self, run_id: str) -> tuple[bytes, str] | None:
+    def _get_run_board_unlocked(self, run_id: str) -> tuple[bytes, str] | None:
         rdir = self._safe_run_dir(run_id)
         if rdir is None:
             return None
-        with self._lock:
-            meta_p = _safe_child_path(rdir, "meta.json")
-            if meta_p is None or not meta_p.is_file():
-                return None
-            try:
-                meta = json.loads(meta_p.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError, ValueError) as exc:
-                _LOG.warning("Could not load saved run board metadata %s: %s", run_id, exc)
-                return None
-            if not isinstance(meta, dict):
-                return None
-            bf = _safe_child_path(rdir, str(meta.get("board_file") or "board.jpg"))
-            if bf is None or not bf.is_file():
-                return None
+        meta_p = _safe_child_path(rdir, "meta.json")
+        if meta_p is None or not meta_p.is_file():
+            return None
+        try:
+            meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _LOG.warning("Could not load saved run board metadata %s: %s", run_id, exc)
+            return None
+        if not isinstance(meta, dict):
+            return None
+        meta_id = str(meta.get("id") or "").strip()
+        if meta_id != run_id:
+            _LOG.warning("Rejecting saved run board %s with mismatched metadata id %r", run_id, meta_id)
+            return None
+        bf = _safe_child_path(rdir, str(meta.get("board_file") or "board.jpg"))
+        if bf is None or not bf.is_file():
+            return None
+        try:
             raw = bf.read_bytes()
+        except OSError:
+            return None
         ctype = mimetypes.guess_type(str(bf))[0] or "image/jpeg"
         return raw, ctype
+
+    def get_run_board(self, run_id: str) -> tuple[bytes, str] | None:
+        with self._lock:
+            return self._get_run_board_unlocked(run_id)
 
     def delete_run(self, run_id: str) -> bool:
         rdir = self._safe_run_dir(run_id)
