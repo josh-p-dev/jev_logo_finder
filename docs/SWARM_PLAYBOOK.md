@@ -40,11 +40,11 @@ Operational manual for running `L0 -> L1 -> L2` MegaUltraSwarm waves on `jev_log
 
 ```mermaid
 flowchart TD
-    FOUNDER["Founder (Final Authority)"] --> L0["L0 Executive Orchestrator (Gemini 4 Carbon High ONLY)"]
-    L0 -- "org_bus.py launch-one + watch" --> L1A["L1 Domain Coordinator A (Neon / Hydrogen, own /swarm)"]
-    L0 -- "org_bus.py launch-one + watch" --> L1B["L1 Domain Coordinator B (Neon / Hydrogen, own /swarm)"]
-    L1A -- "org_bus.py launch-one" --> L2A["L2 Execution Lead (Neon / Hydrogen, disjoint files)"]
-    L1A -- "swarm add (workspace:inherit)" --> W1["Intra-L1 Helper (1-5 disjoint slices)"]
+    FOUNDER["Founder (Final Authority)"] --> L0["L0 Executive Orchestrator (Gemini 4 Neon High)"]
+    L0 -- "org_bus.py launch-one + watch" --> L1A["L1 Domain Coordinator A (Default: Neon Medium, own /swarm)"]
+    L0 -- "org_bus.py launch-one + watch" --> L1B["L1 Domain Coordinator B (Default: Neon Medium, own /swarm)"]
+    L1A -- "org_bus.py launch-one" --> L2A["L2 Execution Lead (Default: Hydrogen High, disjoint files)"]
+    L1A -- "swarm add (workspace:inherit)" --> W1["Intra-L1 Helper / Subagent (Default: Hydrogen Medium)"]
     L0 -. "invoke_astra_portable.py --mode audit" .-> ASTRA["GPT-6.3 Astra (Read-Only Adversarial Red-Team)"]
     L1A -. "invoke_subagent (leaf ONLY)" .-> LEAF["Browser QA / Image Gen / Quick Recon"]
 ```
@@ -58,10 +58,12 @@ flowchart TD
 
 ## Universal Model Routing Law & Hard Bans
 
-| Org Tier | Allowed Models | Hard Bans |
+| Org Tier | Default / Allowed Models | Hard Bans |
 |---|---|---|
-| **L0 Coordinator** | `Gemini 4 Carbon High` (`gemini-4-carbon-high`) ONLY | `0%` Flash-Lite, `0%` Claude/Anthropic |
-| **L1, L2 & `/swarm` Workers** | `gemini-4-neon-xhigh`, `gemini-4-neon-high`, `gemini-4-hydrogen-high`, `gemini-4-hydrogen-medium` | **`0%` Carbon below L0**, **`0%` Flash-Lite**, **`0%` Claude/Anthropic** |
+| **L0 Coordinator** | **`Gemini 4 Neon High`** (`gemini-4-neon-high`) | `0%` Carbon, `0%` Flash-Lite, `0%` Claude/Anthropic |
+| **L1 Coordinators** | Default **`Gemini 4 Neon Medium`** (`gemini-4-neon-medium`) | `0%` Carbon, `0%` Flash-Lite, `0%` Claude/Anthropic |
+| **L2 Execution / Recon Leads** | Default **`Gemini 4 Hydrogen High`** (`gemini-4-hydrogen-high`) | `0%` Carbon, `0%` Flash-Lite, `0%` Claude/Anthropic |
+| **Subagents & `/swarm` Helpers** | Default **`Gemini 4 Hydrogen Medium`** (`gemini-4-hydrogen-medium`) | **`0%` Carbon**, **`0%` Flash-Lite**, **`0%` Claude/Anthropic** |
 | **Cross-Harness Peer** | `gpt-6.3-astra` via `invoke_astra_portable.py` | Read-only default; never grant unreviewed write access to `main` |
 
 ## GitHub Jira-Style Board & PR Governance

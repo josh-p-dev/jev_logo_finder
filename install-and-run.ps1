@@ -229,6 +229,21 @@ function Resolve-VenvPython {
     return $winCandidate
 }
 
+function Expand-ZipArchive {
+    param(
+        [string]$ZipPath,
+        [string]$DestinationPath
+    )
+    if (Test-Path -LiteralPath $DestinationPath) {
+        Remove-Item -LiteralPath $DestinationPath -Recurse -Force
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    [System.IO.Compression.ZipFile]::ExtractToDirectory(
+        (Resolve-Path -LiteralPath $ZipPath).Path,
+        $DestinationPath
+    )
+}
+
 function Install-RepoBundle {
     param([string]$TargetDir)
 
@@ -390,8 +405,7 @@ function Install-RepoBundle {
             }
         }
 
-        New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-        Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force
+        Expand-ZipArchive -ZipPath $zipFile -DestinationPath $extractDir
 
         $sourceDir = $null
         if (Test-RepoRoot $extractDir) {

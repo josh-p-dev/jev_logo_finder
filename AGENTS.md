@@ -7,7 +7,7 @@
 - **Honesty Ladder:** Never conflate *Intended*, *Implemented*, *Unit-Verified*, *Integrated*, *Live-Run*, *Experientially Evaluated*, and *Founder-Accepted*.
 - **Anti-Monkey-Paw & Anti-Lobotomy:** Optimize for real human outcomes, never toy fixtures or capability-cutting shortcuts; delete dead shims when replaced.
 - **Safety Rails:** Zero secrets in logs/git (`typesafeAPI_key.txt`, `.env*`, `.local/saved_api_key.txt`); real GitHub Issues + feature-branch PRs only (no force-push, direct push to `main`, `--no-verify`, or `> 50 MB` blobs); exact numeric PID kills only; `git worktree remove` (never `rm -rf`); zero unapproved billable spend.
-- **Org Routing:** Launch `L0 -> L1 -> L2` `/swarm` coordinators via `.agents/plugins/megaultraswarm/scripts/org_bus.py` (`Carbon High` L0 ONLY; `gemini-4-neon-{xhigh,high}` & `gemini-4-hydrogen-{high,medium}` below L0; `0%` Carbon below L0, `0%` Flash-Lite, `0%` Claude; `gpt-6.3-astra` via `.agents/plugins/megaultraswarm/scripts/invoke_astra_portable.py --mode audit`).
+- **Org Routing:** Launch `L0 -> L1 -> L2` `/swarm` coordinators via `.agents/plugins/megaultraswarm/scripts/org_bus.py` (L0 = `gemini-4-neon-high`; default L1 = `gemini-4-neon-medium`; default L2 = `gemini-4-hydrogen-high`; default subagent/helper = `gemini-4-hydrogen-medium`; `0%` Carbon, `0%` Flash-Lite, `0%` Claude; `gpt-6.3-astra` via `.agents/plugins/megaultraswarm/scripts/invoke_astra_portable.py --mode audit`).
 
 ## Vision & Non-Negotiable Engineering Rules
 Generalizable, ultra-fast visual logo & object finder powered by **TypeSafe AI's Jev (`jev-1.16.0` LTSafe)** (Python 3.10+ + optional Rust `jev_fast` cdylib).

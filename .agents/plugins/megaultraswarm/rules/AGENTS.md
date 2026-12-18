@@ -11,9 +11,11 @@ Always-on org rules across every project where `megaultraswarm` is active. **Pro
 - **Shipping Velocity Laws (Zero Mud):** (1) **Turn-0 Worktree Parallelism:** Spawn all independent Epics concurrently at Turn 1 using isolated data-drive git worktrees + per-worktree build dirs (`CARGO_TARGET_DIR`). (2) **Concurrent Draft-PR CI:** Push branch & open Draft PR as soon as Round-0 unit tests pass so GitHub CI runs *in parallel* with Astra + live gates. (3) **10-Minute Executive Watch:** Use `--max-wait 600` on `org_bus.py watch` during active build/review waves so L0 intervenes fast on loops.
 
 ## 2. Universal Model Routing Law
-- **L0 ONLY:** `Gemini 4 Carbon High` (`gemini-4-carbon-high`).
-- **L1, L2 & `/swarm` Workers:** Strictly `Gemini 4 Neon` (`xhigh`/`high`) or `Gemini 4 Hydrogen` (`high`/`medium`).
-- **Hard Bans:** **`0%` Carbon below L0**, **`0%` Flash-Lite**, and **`0%` Claude / Anthropic models** anywhere.
+- **L0 Executive Orchestrator:** `Gemini 4 Neon High` (`gemini-4-neon-high`).
+- **Default L1 Domain Coordinators:** `Gemini 4 Neon Medium` (`gemini-4-neon-medium`).
+- **Default L2 Execution / Recon Leads:** `Gemini 4 Hydrogen High` (`gemini-4-hydrogen-high`).
+- **Default Subagents & Intra-Swarm Workers:** `Gemini 4 Hydrogen Medium` (`gemini-4-hydrogen-medium`).
+- **Hard Bans:** **`0%` Carbon**, **`0%` Flash-Lite**, and **`0%` Claude / Anthropic models** anywhere.
 - **Cross-Harness Peer:** `gpt-6.3-astra` via `invoke_astra_portable.py`.
 
 ## 3. Scientific Precision, Honesty & Anti-Monkey-Paw Laws

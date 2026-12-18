@@ -32,7 +32,14 @@ if str(_THIS_DIR) not in sys.path:
 
 import pcp_engine  # noqa: E402
 
-# Hard model policy below L0: 0% Carbon, 0% Flash-Lite, 0% Claude.
+# Canonical Org Model Tiering (0% Carbon, 0% Flash-Lite, 0% Claude):
+#   L0: gemini-4-neon-high | Default L1: gemini-4-neon-medium
+#   Default L2: gemini-4-hydrogen-high | Default Subagent/Helper: gemini-4-hydrogen-medium
+DEFAULT_L0_MODEL = "gemini-4-neon-high"
+DEFAULT_L1_MODEL = "gemini-4-neon-medium"
+DEFAULT_L2_MODEL = "gemini-4-hydrogen-high"
+DEFAULT_SUBAGENT_MODEL = "gemini-4-hydrogen-medium"
+
 ALLOWED_CHILD_MODELS = frozenset({
     "gemini-4-neon-xhigh",
     "gemini-4-neon-high",
@@ -44,13 +51,11 @@ ALLOWED_CHILD_MODELS = frozenset({
     "gemini-4-hydrogen-low",
 })
 ALLOWED_L0_MODELS = frozenset({
-    "gemini-4-carbon-xhigh",
-    "gemini-4-carbon-high",
-    "gemini-4-carbon-medium",
-    "gemini-4-carbon-low",
+    "gemini-4-neon-high",
+    "gemini-4-neon-xhigh",
 })
 BANNED_MODEL_SUBSTRINGS = ("carbon", "flash_lite", "flash-lite", "claude", "anthropic", "opus", "sonnet", "haiku")
-UNIVERSAL_BANNED_SUBSTRINGS = ("flash_lite", "flash-lite", "claude", "anthropic", "opus", "sonnet", "haiku")
+UNIVERSAL_BANNED_SUBSTRINGS = ("carbon", "flash_lite", "flash-lite", "claude", "anthropic", "opus", "sonnet", "haiku")
 VALID_DONE_STATUSES = frozenset({"completed", "blocked", "handoff_requested"})
 VALID_TRIGGER_LEVELS = frozenset({"yellow", "red", "phase_boundary", "emergency_recovery"})
 
@@ -134,7 +139,7 @@ def validate_child_model(model: str, *, allow_l0: bool = False) -> None:
     allowed = (ALLOWED_CHILD_MODELS | ALLOWED_L0_MODELS) if allow_l0 else ALLOWED_CHILD_MODELS
     if model not in allowed:
         raise ValueError(
-            f"Model {model!r} forbidden (allow_l0={allow_l0}; 0% Carbon below L0, 0% Flash-Lite, 0% Claude). "
+            f"Model {model!r} forbidden (allow_l0={allow_l0}; 0% Carbon, 0% Flash-Lite, 0% Claude). "
             f"Allowed values: {sorted(allowed)}."
         )
 
@@ -659,15 +664,18 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def _run_self_test() -> int:
-    # 1. Model policy enforcement
-    validate_child_model("gemini-4-neon-xhigh")
-    validate_child_model("gemini-4-hydrogen-high")
+    # 1. Model policy enforcement (L0=neon-high, L1=neon-medium, L2=hydrogen-high, subagent=hydrogen-medium; 0% Carbon)
+    validate_child_model(DEFAULT_L0_MODEL, allow_l0=True)
+    validate_child_model(DEFAULT_L1_MODEL)
+    validate_child_model(DEFAULT_L2_MODEL)
+    validate_child_model(DEFAULT_SUBAGENT_MODEL)
     for bad in ("gemini-4-carbon-high", "flash_lite", "claude-opus-4"):
-        try:
-            validate_child_model(bad)
-            raise AssertionError(f"Expected rejection for {bad}")
-        except ValueError:
-            pass
+        for l0_flag in (False, True):
+            try:
+                validate_child_model(bad, allow_l0=l0_flag)
+                raise AssertionError(f"Expected rejection for {bad} (allow_l0={l0_flag})")
+            except ValueError:
+                pass
     # 2. Project ID resolution from .ops/ORG_CONFIG.json
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td) / "proj"
@@ -772,7 +780,7 @@ def main() -> int:
     p_one.add_argument("--custom-layer", action="append", default=[], help="Extra PCP layer path or inline note (repeatable)")
     p_one.add_argument("--repo-root", default="", help="Workspace root for shift card index lookup")
     p_one.add_argument("--shifts-dir", default="", help="Override shifts index directory")
-    p_one.add_argument("--allow-l0-model", action="store_true", help="Allow Carbon models strictly for L0 shift rotation (--level L0 required)")
+    p_one.add_argument("--allow-l0-model", action="store_true", help="Allow L0-tier model (gemini-4-neon-high) for L0 shift rotation (--level L0 required)")
     p_one.add_argument("--no-gh-sync", action="store_true", help="Skip automatic GitHub Issue status:in-progress claim on spawn")
     p_one.set_defaults(func=cmd_launch_one)
 

@@ -13,9 +13,10 @@
   "antigravity_project_id": "",
   "current_state_path": ".ops/CURRENT.md",
   "ops_runtime_dir": "",
-  "default_l1_model": "gemini-4-neon-xhigh",
-  "default_l2_model": "gemini-4-neon-high",
-  "default_l2_fast_model": "gemini-4-hydrogen-high",
+  "default_l0_model": "gemini-4-neon-high",
+  "default_l1_model": "gemini-4-neon-medium",
+  "default_l2_model": "gemini-4-hydrogen-high",
+  "default_subagent_model": "gemini-4-hydrogen-medium",
   "forbidden_path_patterns": [
     "typesafeAPI_key.txt",
     ".env*",
