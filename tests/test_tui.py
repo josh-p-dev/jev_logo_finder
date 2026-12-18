@@ -2654,7 +2654,10 @@ class TestLauncherTui(unittest.TestCase):
             )
             with mock.patch.object(library_store, "_restrict_windows_acl") as acl_mock:
                 self.assertTrue(store.save_api_key("placeholder-atomic-key-1234"))
-                self.assertGreaterEqual(acl_mock.call_count, 1)
+                if os.name == "nt":
+                    self.assertGreaterEqual(acl_mock.call_count, 1)
+                else:
+                    self.assertEqual(store.key_file.stat().st_mode & 0o777, 0o600)
             self.assertEqual(store.get_saved_api_key(), "placeholder-atomic-key-1234")
 
             # Tamper library.json with a traversal filename pointing at saved_api_key.txt
@@ -2848,7 +2851,7 @@ class TestLauncherTui(unittest.TestCase):
 
         node = shutil.which("node")
         if node is not None:
-            m = re.search(r"<script>\s*(.*?)\s*</script>", rendered, re.S)
+            m = re.search(r"<script>\s*(.*?)\s*</script>", rendered, re.DOTALL)
             self.assertIsNotNone(m)
             script_body = m.group(1) if m is not None else ""
             idx_end = script_body.index("const stageEl")

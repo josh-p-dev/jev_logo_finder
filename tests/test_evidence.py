@@ -2086,17 +2086,17 @@ class EvidenceTests(unittest.TestCase):
                     mock.patch.object(
                         comp_mod,
                         "draw_tracked_text",
-                        side_effect=lambda draw, pos, text, *a, **kw: (
-                            drawn_labels.append(text),
-                            orig_text(draw, pos, text, *a, **kw),
+                        side_effect=lambda draw, pos, text, *a, _dl=drawn_labels, _ot=orig_text, **kw: (
+                            _dl.append(text),
+                            _ot(draw, pos, text, *a, **kw),
                         )[1],
                     ),
                     mock.patch.object(
                         comp_mod,
                         "draw_pill",
-                        side_effect=lambda img, pos, text, *a, **kw: (
-                            drawn_labels.append(text),
-                            orig_pill(img, pos, text, *a, **kw),
+                        side_effect=lambda img, pos, text, *a, _dl=drawn_labels, _op=orig_pill, **kw: (
+                            _dl.append(text),
+                            _op(img, pos, text, *a, **kw),
                         )[1],
                     ),
                 ):

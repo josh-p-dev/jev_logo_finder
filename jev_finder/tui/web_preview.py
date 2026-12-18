@@ -115,8 +115,8 @@ _STATIC_DIR = Path(__file__).with_name("static")
 __all__ = [
     "MAX_UPLOAD_BYTES",
     "STUDIO_CSP",
-    "WebPreviewServer",
     "_HTML_PAGE",
+    "WebPreviewServer",
     "_HuntJob",
     "_decode_data_url",
     "_decode_data_url_bytes",
@@ -204,9 +204,7 @@ def _is_allowed_loopback_host(host_header: str | None) -> bool:
     hostname = parts[0].lower()
     if hostname not in ("127.0.0.1", "localhost"):
         return False
-    if len(parts) == 2 and not _is_valid_port(parts[1]):
-        return False
-    return True
+    return len(parts) != 2 or _is_valid_port(parts[1])
 
 
 def _is_allowed_loopback_origin(url_value: str | None) -> bool:

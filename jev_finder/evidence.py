@@ -151,16 +151,22 @@ def _is_finite_number(value: Any) -> bool:
 
 
 def _norm_box(value: Any) -> list[int] | None:
-    if isinstance(value, (list, tuple)) and len(value) == 4:
-        if all(_is_finite_number(v) for v in value):
-            return [round(v) for v in value]
+    if (
+        isinstance(value, (list, tuple))
+        and len(value) == 4
+        and all(_is_finite_number(v) for v in value)
+    ):
+        return [round(v) for v in value]
     return None
 
 
 def _norm_xy(value: Any) -> list[int] | None:
-    if isinstance(value, (list, tuple)) and len(value) == 2:
-        if all(_is_finite_number(v) for v in value):
-            return [round(v) for v in value]
+    if (
+        isinstance(value, (list, tuple))
+        and len(value) == 2
+        and all(_is_finite_number(v) for v in value)
+    ):
+        return [round(v) for v in value]
     return None
 
 
@@ -701,7 +707,7 @@ def normalize_evidence(
 ) -> dict[str, Any]:
     """Return a typed, loss-free epistemic evidence summary for any solver result."""
     if not isinstance(result, Mapping):
-        raise ValueError("Expected a solver result mapping")
+        raise TypeError("Expected a solver result mapping")
 
     epi = classify_epistemic_status(result, offline=offline)
     truncated = is_truncated(result)

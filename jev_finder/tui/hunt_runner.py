@@ -712,10 +712,10 @@ class HuntRunner:
         try:
             data = json.loads(self.toys_batch_json.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
-                raise ValueError("Invalid Toys Batch demo receipt format.")
+                raise TypeError("Invalid Toys Batch demo receipt format.")
             with Image.open(self.toys_board_path) as im:
                 bw, bh = im.size
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
             _LOG.warning("Could not load recorded Toys Batch demo assets: %s", exc)
             job.emit(
                 {

@@ -1154,9 +1154,7 @@ def payload_from_live_result(
 
         if s.get("accepted") is False or bool(s.get("rejection_reasons")):
             is_vetoed = True
-        elif is_ver:
-            is_vetoed = False
-        elif epistemic in ("proposal", "failed"):
+        elif is_ver or epistemic in ("proposal", "failed"):
             is_vetoed = False
         else:
             is_vetoed = True
