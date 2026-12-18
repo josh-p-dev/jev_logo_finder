@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="jev-csrf" content="%%JEV_CSRF_TOKEN%%" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23FF1E8A'/%3E%3C/svg%3E" />
+<title>*typesafe logo finder // JEV-1.16.0</title>
+<style>
+__STUDIO_CSS__
+</style>
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">
+      <span class="brand-sq">*</span>
+      <span>*typesafe logo finder</span>
+      <span class="brand-ver">jev-1.16.0</span>
+    </div>
+    <div class="grp">
+      <button id="btn-sidebar" type="button" class="active" onclick="toggleSearchPanel()">Search [S]</button>
+      <button id="btn-toys-demo" type="button" class="demo-btn" style="display:none;" onclick="runToysBatchDemo()">[D] Toys Batch Demo</button>
+      <button id="btn-open-replay" type="button" class="replay-btn" disabled onclick="openActiveReplay()">Open Replay</button>
+      <button id="btn-zoom" type="button" onclick="toggleZoom()">Zoom [Tab]</button>
+    </div>
+    <div class="grp">
+      <button id="audio-banner" type="button" onclick="unlockAudio()">&#9834; Play Music</button>
+      <span id="fps-pill">60 FPS</span>
+      <button id="btn-sfx" type="button" class="active" onclick="toggleSfx()">SFX: ON</button>
+      <button id="btn-quit" type="button" style="display:none;" onclick="quitApp()">Quit [Q]</button>
+    </div>
+  </header>
+
+  <div id="workspace">
+    <aside id="search-panel" aria-label="Search Controls">
+      <div class="panel-section">
+        <span class="panel-label">1. Mode</span>
+        <div class="mode-tabs">
+          <button id="m-logo" type="button" class="mode-btn sel" onclick="setHuntMode('logo')">Logo Match</button>
+          <button id="m-find" type="button" class="mode-btn" onclick="setHuntMode('find')">Find One</button>
+          <button id="m-all" type="button" class="mode-btn" onclick="setHuntMode('find_all')">Find All</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-head">
+          <span class="panel-label">2. Images</span>
+          <button id="btn-restore-boards" type="button" class="link-btn" style="display:none;" onclick="restoreDefaults('boards')">Restore defaults</button>
+        </div>
+        <div id="board-grid" class="sample-grid">
+          <div class="sample-card active" data-id="default:typesafe" onclick="selectBoardById('default:typesafe')">
+            <button type="button" class="card-rm" title="Remove image" onclick="removeBoard('default:typesafe', event)">&times;</button>
+            <img src="/api/library/thumb/board/default:typesafe" alt="TypeSafe Board" />
+            <span class="sample-name">TypeSafe Board</span>
+            <span class="sample-meta">1671×941 · Logo hunt</span>
+          </div>
+          <div class="sample-card" data-id="default:toys" onclick="selectBoardById('default:toys')">
+            <button type="button" class="card-rm" title="Remove image" onclick="removeBoard('default:toys', event)">&times;</button>
+            <img src="/api/library/thumb/board/default:toys" alt="Toys Spread" />
+            <span class="sample-name">Toys Spread</span>
+            <span class="sample-meta">2560×1595 · Crowd</span>
+          </div>
+        </div>
+        <div id="drop-zone" onclick="document.getElementById('in-board').click()">
+          <strong>+ Drop any image here</strong> or click to add &amp; save
+        </div>
+        <input id="in-board" class="file-hidden" type="file" accept="image/*" />
+      </div>
+
+      <div id="logo-field" class="panel-section">
+        <div class="panel-head">
+          <span id="logo-field-lbl" class="panel-label">Target Logo</span>
+          <div class="panel-head-actions">
+            <span id="logo-sel-badge" class="sel-count-badge" style="display:none;"></span>
+            <button id="btn-clear-refs" type="button" class="link-btn" style="display:none;" onclick="clearTargetRefs()">Clear</button>
+            <button id="btn-restore-logos" type="button" class="link-btn" style="display:none;" onclick="restoreDefaults('logos')">Restore default</button>
+          </div>
+        </div>
+        <div id="logo-grid" class="logo-grid"></div>
+        <button id="btn-add-logo" type="button" class="mini-btn" onclick="document.getElementById('in-logo').click()">+ Add Target Logo</button>
+        <div id="logo-field-hint" class="panel-hint" style="display:none;"></div>
+        <div id="logo-prep" class="panel-hint" hidden></div>
+        <input id="in-logo" class="file-hidden" type="file" accept="image/*" />
+      </div>
+
+      <div class="panel-section">
+        <label id="prompt-lbl" class="panel-label" for="in-prompt">Location Filter (optional --where)</label>
+        <input id="in-prompt" type="text" placeholder="e.g. left side of the board" />
+        <div id="max-matches-row" class="max-row" style="display:none;">
+          <label class="panel-label" for="in-max-matches">Max Matches (1–200)</label>
+          <input id="in-max-matches" type="number" min="1" max="200" step="1" value="48" />
+        </div>
+        <div id="prompt-hint" class="panel-hint">Optional in Logo Match. Separate multiple targets with commas in Find All.</div>
+      </div>
+
+      <div class="panel-section">
+        <label id="key-lbl" class="panel-label" for="in-key">TYPESAFE_API_KEY (saved locally)</label>
+        <div id="saved-key-pill" class="saved-key-pill">
+          <span id="saved-key-text">Saved locally</span>
+          <button id="btn-rm-key" type="button" class="saved-key-rm" title="Remove saved API key" onclick="removeSavedKey()">&times;</button>
+        </div>
+        <div id="key-input-row" class="key-row">
+          <input id="in-key" type="password" placeholder="Paste key (auto-saved locally)" />
+          <button id="btn-save-key" type="button" class="mini-btn" onclick="saveKeyNow()">Save</button>
+        </div>
+      </div>
+
+      <div class="action-stack">
+        <button id="btn-run-jev" type="button" class="run-btn" onclick="runLiveSearch()">Run with Jev (1.16)</button>
+        <button id="btn-offline" type="button" class="offline-btn" onclick="runOfflineLogoMatch()">Run Offline Logo Match (No Key)</button>
+        <button id="btn-cancel-hunt" type="button" class="cancel-btn" style="display:none;" onclick="cancelActiveHunt()">Cancel Active Search</button>
+      </div>
+
+      <div id="live-status">Ready. Pick a saved image or drop your own, then run with Jev 1.16 or test offline logo proposals.</div>
+
+      <div class="panel-section">
+        <div class="panel-head">
+          <span class="panel-label">Saved Runs (Replay)</span>
+          <span id="runs-count" class="panel-hint">0</span>
+        </div>
+        <div id="runs-list" class="runs-list">
+          <div class="empty-note">Runs auto-record here so you can replay any search.</div>
+        </div>
+      </div>
+    </aside>
+
+    <div id="stage-wrap">
+      <div id="stage">
+        <canvas id="canvas" width="1280" height="720"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <audio id="local-audio" preload="metadata" loop crossorigin="anonymous"></audio>
+  <div id="yt-wrap"></div>
+
+<script>
+window.__JEV_CSRF__ = "%%JEV_CSRF_TOKEN%%";
+__STUDIO_JS__
+</script>
+</body>
+</html>

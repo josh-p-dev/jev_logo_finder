@@ -22,6 +22,7 @@ import subprocess
 import threading
 import time
 import wave
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +34,63 @@ DEFAULT_TRACK_TITLE = "RiveR - Solo"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LOCAL_AUDIO_DIR = REPO_ROOT / ".local" / "audio"
 _AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".ogg", ".flac", ".opus")
+AUDIO_STREAM_CHUNK_BYTES = 65_536
+
+
+def parse_http_byte_range(range_header: str | None, total_size: int) -> tuple[int, int] | None:
+    """Parse an HTTP `Range: bytes=...` header into an inclusive `(start, end)` pair.
+
+    Returns `None` when no byte range is requested; raises `ValueError` for invalid
+    or unsatisfiable ranges (HTTP 416).
+    """
+    if not range_header:
+        return None
+    raw = range_header.strip()
+    if not raw.lower().startswith("bytes="):
+        return None
+    if total_size <= 0:
+        raise ValueError("Unsatisfiable byte range for empty resource.")
+    spec = raw.split("=", 1)[1].split(",", 1)[0].strip()
+    if "-" not in spec:
+        raise ValueError("Malformed byte range specification.")
+    s_part, e_part = (part.strip() for part in spec.split("-", 1))
+    if not s_part and not e_part:
+        raise ValueError("Empty byte range specification.")
+    if not s_part:
+        suffix_len = int(e_part)
+        if suffix_len <= 0:
+            raise ValueError("Suffix byte range must be positive.")
+        start = max(0, total_size - suffix_len)
+        end = total_size - 1
+    else:
+        start = int(s_part)
+        end = int(e_part) if e_part else total_size - 1
+        if start < 0 or start >= total_size or end < start:
+            raise ValueError("Requested byte range is out of bounds.")
+        end = min(end, total_size - 1)
+    return start, end
+
+
+def iter_file_range(
+    path: Path,
+    start: int,
+    end: int,
+    *,
+    chunk_size: int = AUDIO_STREAM_CHUNK_BYTES,
+) -> Iterator[bytes]:
+    """Yield inclusive byte slice `[start, end]` from `path` in bounded chunks."""
+    if start < 0 or end < start:
+        return
+    step = max(1024, int(chunk_size))
+    remaining = end - start + 1
+    with path.open("rb") as fh:
+        fh.seek(start)
+        while remaining > 0:
+            chunk = fh.read(min(step, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
 
 
 def _repo_common_audio_dir() -> Path | None:

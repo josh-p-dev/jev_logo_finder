@@ -12,7 +12,12 @@ from dataclasses import dataclass
 import cv2 as cv
 import numpy as np
 
-from jev_finder.jev import choice_probabilities, encode, score_mad_confidence
+from jev_finder.jev import (
+    SearchCancelledError,
+    choice_probabilities,
+    encode,
+    score_mad_confidence,
+)
 
 REF = "img-reference"
 MAX_TILES = 12
@@ -208,6 +213,7 @@ class _BudgetedClient:
             return False
 
     def ask(self, state, questions, images, **kwargs):
+        _check_cancelled(self._client)
         with self._lock:
             if self._hit:
                 raise _BudgetExhausted("search budget exhausted")
@@ -240,7 +246,39 @@ class _BudgetedClient:
         return getattr(self._client, name)
 
 
-def _wrap_budget_client(client, budget):
+def _check_cancelled(client, cancel_event=None) -> None:
+    """Raise SearchCancelledError immediately if cancellation has been requested."""
+    ev = cancel_event
+    if ev is None:
+        raw = getattr(client, "_cancel_event", None)
+        if isinstance(raw, threading.Event):
+            ev = raw
+    if ev is not None and ev.is_set() is True:
+        raise SearchCancelledError("Search cancelled")
+
+
+class _CancellableClient:
+    """Thin proxy enforcing cooperative cancel_event before every client.ask() dispatch."""
+
+    def __init__(self, client, cancel_event: threading.Event):
+        self._client = client
+        self._cancel_event = cancel_event
+
+    def ask(self, state, questions, images, **kwargs):
+        if self._cancel_event.is_set():
+            raise SearchCancelledError("Search cancelled")
+        return self._client.ask(state, questions, images, **kwargs)
+
+    def metrics(self, *args, **kwargs):
+        return self._client.metrics(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
+def _wrap_budget_client(client, budget, cancel_event=None):
+    if cancel_event is not None and getattr(client, "_cancel_event", None) is not cancel_event:
+        client = _CancellableClient(client, cancel_event)
     if budget is None or isinstance(client, _BudgetedClient):
         return client
     return _BudgetedClient(client, budget)
@@ -729,10 +767,12 @@ def midpoint(coarse, fine, shape):
 
 def frontier(client, board, reference):
     """For very large inputs, prune a coarse pyramid with batched region questions."""
+    _check_cancelled(client)
     h, w = board.shape[:2]
     beam = [((0, 0, w, h), 1.0)]
     levels = []
     while True:
+        _check_cancelled(client)
         # Preserve small details on dense boards within the concurrency budget.
         for side in (280, 384, 520):
             tiles = [b for region, _ in beam for b in split(region, side)]
@@ -765,13 +805,17 @@ def frontier(client, board, reference):
         beam = sorted(beam, key=lambda p: -p[1])[:2]
 
 
-def search(client, board, reference):
+def search(client, board, reference, *, cancel_event=None):
+    client = _wrap_budget_client(client, None, cancel_event=cancel_event)
+    _check_cancelled(client, cancel_event)
     ref, _ = frame(reference, 280)
     tiles, levels = frontier(client, board, ref)
+    _check_cancelled(client, cancel_event)
     with ThreadPoolExecutor(len(tiles)) as pool:
         regions = list(
             pool.map(lambda region: locate(client, board, ref, region), tiles)
         )
+    _check_cancelled(client, cancel_event)
     candidates = list(cluster(regions))[:6]
     checks = verify(client, board, ref, candidates) if candidates else []
     hits = [c for c in checks if c["accepted"]]
@@ -787,22 +831,36 @@ def search(client, board, reference):
             and c["overlap"] > 0
         ]
         if retry:
+            _check_cancelled(client, cancel_event)
             again = verify(client, board, ref, retry)
             for c in again:
                 c["recentered"] = True
             checks.extend(again)
             hits = [c for c in again if c["accepted"]]
             waves += 1
-    hits.sort(key=lambda c: c["score"] - c["hidden"], reverse=True)
+    hits.sort(
+        key=lambda c: (round(c["score"] - c["hidden"], 6), c["score"]),
+        reverse=True,
+    )
     unique = hits and all(
         iou(c["proposal"], hits[0]["proposal"]) > 0.3 for c in hits[1:]
     )
+    if unique:
+        hits[0]["winner"] = True
     box = hits[0]["estimate"] if unique else None
     return {
         "mode": "pure",
         "status": "found" if box else "uncertain",
         "box_xywh": box,
         "presence": hits[0]["score"] if unique else None,
+        "hidden": hits[0]["hidden"] if unique else None,
+        "causal_drop": (
+            round(hits[0]["score"] - hits[0]["hidden"], 4)
+            if unique
+            and hits[0].get("score") is not None
+            and hits[0].get("hidden") is not None
+            else None
+        ),
         "peak_visible": max((c["score"] for c in checks), default=0),
         "waves": waves,
         "levels": levels,
@@ -904,6 +962,7 @@ def _screen_query_tiles(
         c_false = "Only unrelated people, objects, symbols, or background appear in `tile`."
 
     def run_chunk(chunk):
+        _check_cancelled(client)
         if _budget_exhausted(budget, client, start_t):
             return []
         questions, images = {}, dict(ref_images)
@@ -1009,6 +1068,7 @@ def _screen_tiles_multi_category(
     budget_hit = {"value": False}
 
     def run_tile(region):
+        _check_cancelled(client)
         if _budget_exhausted(budget, client, start_t):
             budget_hit["value"] = True
             return None
@@ -1430,6 +1490,7 @@ def _locate_tile_with_ior(
     start_t=None,
 ):
     """Locate target(s) in one tile, optionally running neutral-gray masked IOR."""
+    _check_cancelled(client)
     if _budget_exhausted(budget, client, start_t):
         return []
     resolved_refs = _resolve_ref_assets(ref_assets, reference_images)
@@ -1472,6 +1533,7 @@ def _locate_tile_with_ior(
     total_repeats = 0
     budget_stopped = False
     while round_idx < max_rounds and len(detections) < max_per_tile:
+        _check_cancelled(client)
         if _budget_exhausted(budget, client, start_t):
             budget_stopped = True
             break
@@ -1558,6 +1620,7 @@ def refine_query(
     zoom_scale = 1.85 if single_instance else 3.0
 
     def run_one(item):
+        _check_cancelled(client)
         global_i, (box, support) = item
         if single_instance:
             bw, bh = box[2], box[3]
@@ -2214,6 +2277,7 @@ def verify_query(
     ]
 
     def run_unmasked(spec):
+        _check_cancelled(client)
         try:
             return client.ask(
                 spec["state_unmasked"],
@@ -2224,6 +2288,7 @@ def verify_query(
             return None
 
     def run_hide_chunk(chunk):
+        _check_cancelled(client)
         hide_state = {"target": query, **ref_state} if has_refs else {"target": query}
         hide_images = dict(ref_images)
         hide_questions = {}
@@ -3388,6 +3453,7 @@ def _run_refine_and_verify_wave(
     _stats=None,
 ):
     """Run Wave 2 refinement + Wave 3 causal/identity verification + recenter retry."""
+    _check_cancelled(client)
     if _budget_exhausted(budget, client, start_t):
         if _stats is not None:
             _stats["budget_hit"] = True
@@ -3414,6 +3480,7 @@ def _run_refine_and_verify_wave(
         else []
     )
     waves_spent = int(bool(refinements))
+    _check_cancelled(client)
     if _budget_exhausted(budget, client, start_t):
         if _stats is not None:
             _stats["budget_hit"] = True
@@ -3577,9 +3644,11 @@ def _search_single_query(
     precomputed_frontier=None,
     _precomputed_budget_hit=False,
     _precomputed_frontier_capped=False,
+    cancel_event=None,
 ):
     """Run reference-free or multimodal search for one normalized query string."""
-    client = _wrap_budget_client(client, budget)
+    client = _wrap_budget_client(client, budget, cancel_event=cancel_event)
+    _check_cancelled(client, cancel_event)
     start_t = time.monotonic() if _start_t is None else _start_t
     resolved_refs = _resolve_ref_assets(ref_assets, reference_images)
     _, ref_images, has_refs = resolved_refs
@@ -3772,6 +3841,7 @@ def _search_single_query(
         regions = []
         waves = len(levels)
     else:
+        _check_cancelled(client, cancel_event)
         with ThreadPoolExecutor(min(MAX_WORKERS_PARALLEL, len(tiles))) as pool:
             nested = list(
                 pool.map(
@@ -3926,6 +3996,7 @@ def _search_single_query(
                 break
             if _sync_budget_hit():
                 break
+            _check_cancelled(client, cancel_event)
 
             with ThreadPoolExecutor(min(MAX_WORKERS_PARALLEL, len(still_hot))) as pool:
                 p_nested = list(
@@ -4028,7 +4099,10 @@ def _search_single_query(
                 else:
                     global_pass_capped = True
 
-    hits.sort(key=lambda c: (c["score"] - c["hidden"], c["score"]), reverse=True)
+    hits.sort(
+        key=lambda c: (round(c["score"] - c["hidden"], 6), c["score"]),
+        reverse=True,
+    )
     peak_visible = max(
         (
             view["score"]
@@ -4043,6 +4117,8 @@ def _search_single_query(
         if len(_dedupe_hits(hits, max_matches + 1)) > max_matches:
             max_matches_hit = True
         unique_hits = _dedupe_hits(hits, max_matches)
+        for hit in unique_hits:
+            hit["winner"] = True
         matches = [
             _format_match(
                 hit,
@@ -4095,6 +4171,8 @@ def _search_single_query(
         )
 
     winner = _select_dominant_hit(hits)
+    if winner is not None:
+        winner["winner"] = True
     box = winner["estimate"] if winner is not None else None
     if box is not None:
         decision = "causal_verified"
@@ -4151,9 +4229,11 @@ def search_queries(
     on_event=None,
     reference_images=None,
     budget=None,
+    cancel_event=None,
 ):
     """Run concurrent multi-category --find --all search with per-category counts."""
-    client = _wrap_budget_client(client, budget)
+    client = _wrap_budget_client(client, budget, cancel_event=cancel_event)
+    _check_cancelled(client, cancel_event)
     start_t = time.monotonic()
     normalized = (
         parse_find_queries(queries)
@@ -4222,6 +4302,7 @@ def search_queries(
         )
 
     def run_category(item):
+        _check_cancelled(client, cancel_event)
         cat_idx, cat_query = item
         emit(
             {
@@ -4395,8 +4476,10 @@ def search_query(
     on_event=None,
     reference_images=None,
     budget=None,
+    cancel_event=None,
 ):
     """Reference-free or multimodal hierarchical beam search + zoom-refine + causal verification."""
+    _check_cancelled(client, cancel_event)
     parsed = parse_find_queries(query)
     if len(parsed) >= 2:
         return search_queries(
@@ -4407,6 +4490,7 @@ def search_query(
             on_event=on_event,
             reference_images=reference_images,
             budget=budget,
+            cancel_event=cancel_event,
         )
     ref_assets = _prepare_reference_assets(reference_images)
     ref_state, _, has_refs = ref_assets
@@ -4429,4 +4513,5 @@ def search_query(
         category_index=0,
         ref_assets=ref_assets,
         budget=budget,
+        cancel_event=cancel_event,
     )

@@ -149,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
                 key,
                 where=args.where,
                 find_query=args.find_query,
+                find_all=args.find_all,
                 mode=args.mode,
                 out_dir=args.out_dir,
             )
@@ -167,6 +168,10 @@ def main(argv: list[str] | None = None) -> int:
         args.export.parent.mkdir(parents=True, exist_ok=True)
         frame.save(args.export, format="PNG", optimize=True)
         print(args.export)
+        if is_live:
+            if payload.epistemic_status == "failed" or payload.status == "failed":
+                return int(payload.exit_code) if payload.exit_code > 0 else 1
+            return int(payload.exit_code) if payload.exit_code >= 0 else 1
         return 0
 
     config = AppConfig(
@@ -180,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         open_browser=not args.no_open,
         headless=args.headless,
         max_frames=args.frames,
-        autoplay_tour=False,
+        autoplay_tour=not args.no_tour,
         live_mode=is_live,
         live_logo=live_logo,
         live_board=live_board,

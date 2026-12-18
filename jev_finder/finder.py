@@ -15,6 +15,7 @@ import numpy as np
 import requests
 
 from jev_finder import pyramid, ranking
+from jev_finder.evidence import compute_board_sha256
 from jev_finder.fast_cv import (
     correlations,
     crop,
@@ -29,7 +30,7 @@ from jev_finder.fast_cv import (
     windows,
 )
 from jev_finder.imaging import read_image
-from jev_finder.jev import MODEL, Jev, encode
+from jev_finder.jev import MODEL, Jev, SearchCancelledError, encode
 from jev_finder.pyramid import parse_find_queries
 
 SLOTS = ("upper_left", "upper_right", "lower_left", "lower_right")
@@ -49,6 +50,7 @@ __all__ = [
     "COMPRESS_MODES",
     "SLOTS",
     "AutoProposalCache",
+    "SearchCancelledError",
     "ask",
     "build_parser",
     "correlations",
@@ -295,6 +297,11 @@ class AutoProposalCache:
         return scan
 
 
+def _check_cancelled(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise SearchCancelledError("Search cancelled")
+
+
 def hybrid(
     board,
     reference,
@@ -307,7 +314,9 @@ def hybrid(
     where=None,
     any_angle=False,
     proposal_cache=None,
+    cancel_event=None,
 ):
+    _check_cancelled(cancel_event)
     start = perf_counter()
     try_pair = adaptive and screen == 4
     if try_pair or rank:
@@ -325,6 +334,7 @@ def hybrid(
             any_angle=any_angle,
             return_angles=any_angle,
         )
+    _check_cancelled(cancel_event)
     probe = []
     probe_ms = 0.0
     if try_pair and len(candidates) >= 2:
@@ -334,6 +344,7 @@ def hybrid(
             _, pair = proposals(
                 board, ink, ref, candidates[:2], 2, quarter_turns, any_angle=any_angle
             )
+            _check_cancelled(cancel_event)
             then = perf_counter()
             pair_result = ranking.search(
                 client, ref, patches_for([ink], pair), pair, board.shape, None,
@@ -353,12 +364,15 @@ def hybrid(
                         "presence": probe[0]["score"],
                     }
     primary_windows = None
+    _check_cancelled(cancel_event)
     if scan is not None:
         primary_windows, reused = scan.primary_windows()
+    _check_cancelled(cancel_event)
     layers, items = proposals(
         board, ink, ref, candidates, screen, quarter_turns, any_angle=any_angle,
         primary_windows=primary_windows,
     )
+    _check_cancelled(cancel_event)
     result = {
         "mode": "hybrid" if client else "offline",
         "proposals": count,
@@ -375,7 +389,9 @@ def hybrid(
     if rank or adaptive:
         result["mode"] = "rank"
         if items:
+            _check_cancelled(cancel_event)
             patches = patches_for(layers, items)
+            _check_cancelled(cancel_event)
             ranked = ranking.search(
                 client,
                 ref,
@@ -430,6 +446,7 @@ def hybrid(
                             and round(winner["score"] - max(other_valid_scores), 9)
                             < ranking.COMPARATIVE_TRIGGER_MARGIN
                         ):
+                            _check_cancelled(cancel_event)
                             comp = ranking.comparative_verify(
                                 client,
                                 tile(ref),
@@ -466,6 +483,7 @@ def hybrid(
     tiles = make_tiles(layers, items)
     prior = None
     if screen > 4:
+        _check_cancelled(cancel_event)
         scores = verify_split(client, ref, tiles)
         ranked = sorted(range(len(items)), key=lambda i: -scores[i])
         top = scores[ranked[0]]
@@ -499,6 +517,7 @@ def hybrid(
         tiles = [tiles[i] for i in selected]
         prior = [scores[i] for i in selected]
         result["candidates"] = [items[i] for i in selected]
+    _check_cancelled(cancel_event)
     calls = judge(client, ref, tiles)
     result["waves"] += 1
     winner, tally, presence = decide(calls, len(tiles))
@@ -507,7 +526,11 @@ def hybrid(
     if sum(tally) <= len(calls) or max(tally) <= 2:
         winner = None
     elif presence > 0.5 and max(tally) < 2 * len(calls):
-        checks = prior if prior is not None else verify_split(client, ref, tiles)
+        if prior is None:
+            _check_cancelled(cancel_event)
+            checks = verify_split(client, ref, tiles)
+        else:
+            checks = prior
         result["waves"] += int(prior is None)
         result["individual_presence"] = checks
         strongest = int(np.argmax(checks))
@@ -658,7 +681,9 @@ def find(
     any_angle=False,
     compress="none",
     proposal_cache=None,
+    cancel_event=None,
 ):
+    _check_cancelled(cancel_event)
     # Keep the validated list for search, including when the caller passed a generator.
     reference_images = pyramid._extract_valid_reference_arrays(reference_images)
     screen = validate_options(
@@ -677,20 +702,38 @@ def find(
     )
     effective_mode = "find" if find_query is not None else mode
     start = perf_counter()
-    client = Jev(key, compress=compress) if key else None
+    if key:
+        client = (
+            Jev(key, compress=compress, cancel_event=cancel_event)
+            if cancel_event is not None
+            else Jev(key, compress=compress)
+        )
+    else:
+        client = None
     try:
+        _check_cancelled(cancel_event)
         if effective_mode == "find":
+            sq_kwargs = {
+                "find_all": find_all,
+                "max_matches": max_matches,
+                "on_event": on_event,
+                "reference_images": reference_images,
+            }
+            if cancel_event is not None:
+                sq_kwargs["cancel_event"] = cancel_event
             result = pyramid.search_query(
                 client,
                 board,
                 find_query.strip(),
-                find_all=find_all,
-                max_matches=max_matches,
-                on_event=on_event,
-                reference_images=reference_images,
+                **sq_kwargs,
             )
         elif effective_mode == "pure":
-            result = pyramid.search(client, board, reference)
+            if cancel_event is not None:
+                result = pyramid.search(
+                    client, board, reference, cancel_event=cancel_event
+                )
+            else:
+                result = pyramid.search(client, board, reference)
         else:
             result = hybrid(
                 board,
@@ -703,14 +746,22 @@ def find(
                 where=where,
                 any_angle=any_angle,
                 proposal_cache=proposal_cache,
+                cancel_event=cancel_event,
             )
+            _check_cancelled(cancel_event)
             # Escalate Auto to independent tile search when local proposals are
             # empty (`no_candidates`), or when retrieval completely failed on a
             # <=4K board (`uncertain`, 0/12 stroke passes, max local NCC < 0.72);
             # never escalate `uncertain` results on lookalike vetoes or >4K boards.
             if effective_mode == "auto" and _should_fallback_to_pyramid(board, result):
+                _check_cancelled(cancel_event)
                 first = result
-                result = pyramid.search(client, board, reference)
+                if cancel_event is not None:
+                    result = pyramid.search(
+                        client, board, reference, cancel_event=cancel_event
+                    )
+                else:
+                    result = pyramid.search(client, board, reference)
                 result["fallback_from"] = first
                 result["waves"] += first["waves"]
         if client:
@@ -724,6 +775,7 @@ def find(
     result.update(
         requested_mode=effective_mode,
         size_wh=list(board.shape[1::-1]),
+        board_sha256=compute_board_sha256(board),
         search_ms=round((perf_counter() - start) * 1000, 1),
     )
     if result["box_xywh"] is not None:
@@ -742,6 +794,7 @@ def find_anything(
     max_matches=64,
     on_event=None,
     reference_images=None,
+    cancel_event=None,
 ):
     """Plain-English and/or reference-image visual search via Jev 1.16."""
     return find(
@@ -755,6 +808,7 @@ def find_anything(
         on_event=on_event,
         reference_images=reference_images,
         compress=compress,
+        cancel_event=cancel_event,
     )
 
 
