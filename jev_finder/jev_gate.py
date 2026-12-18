@@ -1,4 +1,4 @@
-"""Executable System One Code & Benchmark Auditor powered by TypeSafe Jev (`jev-1.16.0`).
+"""Executable System One Code & Benchmark Auditor powered by TypeSafe Jev (`jev-1.16.0` LTSafe).
 
 Audits pull-request unified diffs (and optional benchmark metrics JSON) in one batched
 parallel-question `POST /v1/systemone` request per chunk (`6` atomic `noul` checks +
@@ -23,6 +23,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -31,10 +32,12 @@ if TYPE_CHECKING:
 
 import requests
 
+from jev_finder import jev as _jev
+
 SCHEMA_VERSION = "jev-gate/1.0"
-MODEL = "jev-1.16.0"
-ENDPOINT = "https://api.typesafe.ai/v1/systemone"
-INPUT_USD_PER_MILLION = 0.021
+MODEL = _jev.MODEL
+ENDPOINT = _jev.ENDPOINT
+INPUT_USD_PER_MILLION = _jev.PRICE_PER_1M_INPUT_TOKENS
 
 MAX_BODY_BYTES = 32 * 1024 * 1024
 MAX_JSON_DEPTH = 64
@@ -306,14 +309,23 @@ def estimate_json_tokens(obj: Any) -> int:
     return max(1, math.ceil(len(raw) / BYTES_PER_TOKEN_CONSERVATIVE))
 
 
-def estimate_cost_usd(input_tokens: int) -> float:
-    """Estimate USD cost at Jev 1.16 pricing ($0.021 / 1M promo through 2026-12-31 UTC; $0.042 std)."""
+def estimate_cost_usd(
+    input_tokens: int,
+    *,
+    model: str | None = None,
+    as_of: datetime | None = None,
+) -> float:
+    """Estimate USD cost by delegating to `jev_finder.jev.estimate_cost_usd`."""
     tokens = _require_non_negative_int(input_tokens, "input_tokens")
-    return tokens * INPUT_USD_PER_MILLION / 1_000_000.0
+    cost = _jev.estimate_cost_usd(
+        tokens, model=MODEL if model is None else model, as_of=as_of
+    )
+    assert cost is not None
+    return cost
 
 
 def build_request_headers(*, long_context: bool = False) -> dict[str, str]:
-    """Build pure-text Jev 1.14 HTTP headers (never sends TypeSafe-Danger-Zone-Images)."""
+    """Build pure-text Jev 1.16.0 (LTSafe) HTTP headers (never sends TypeSafe-Danger-Zone-Images)."""
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if long_context:
         headers["TypeSafe-Danger-Zone-Long-Context"] = "true"
@@ -626,7 +638,7 @@ def validate_request_payload(
     *,
     long_context: bool = False,
 ) -> RequestContextMetrics:
-    """Validate Jev 1.14 request payload against wire, schema, depth, and context limits."""
+    """Validate Jev 1.16.0 (LTSafe) request payload against wire, schema, depth, and context limits."""
     if not isinstance(body, Mapping):
         raise TypeError("Request body must be a JSON object")
     for required_key in ("model", "state", "questions"):
@@ -747,7 +759,7 @@ def validate_request_payload(
         state_tokens=state_tokens,
         per_question_tokens=per_question_tokens,
         per_request_tokens=per_request_tokens,
-        estimated_cost_usd=estimate_cost_usd(per_request_tokens),
+        estimated_cost_usd=estimate_cost_usd(per_request_tokens, model=body["model"]),
     )
 
 
@@ -922,7 +934,7 @@ def _make_hunk_entries(
 
 @dataclass(frozen=True)
 class PreparedChunkRequest:
-    """One validated Jev 1.14 chunk request plus optional rotated-verdict companion."""
+    """One validated Jev 1.16.0 (LTSafe) chunk request plus optional rotated-verdict companion."""
 
     chunk_index: int
     chunk_count: int
@@ -943,7 +955,7 @@ def build_gate_requests(
     verify_order: bool = False,
     max_chunk_tokens: int | None = None,
 ) -> list[PreparedChunkRequest]:
-    """Parse a unified diff into chunked, OpenAPI-compliant Jev 1.14 `POST /v1/systemone` calls."""
+    """Parse a unified diff into chunked, OpenAPI-compliant Jev 1.16.0 (LTSafe) `POST /v1/systemone` calls."""
     if not isinstance(model, str) or not model.strip():
         raise ValueError("model must be a non-empty string")
     if benchmark_metrics is not None:
@@ -2037,7 +2049,7 @@ def run_gate(
                 "input_tokens": None,
                 "output_tokens": None,
                 "estimated_input_tokens": est_tokens,
-                "estimated_cost_usd": estimate_cost_usd(est_tokens),
+                "estimated_cost_usd": estimate_cost_usd(est_tokens, model=model),
                 "actual_cost_usd": None,
             },
         }
@@ -2199,8 +2211,10 @@ def run_gate(
             "input_tokens": actual_in,
             "output_tokens": actual_out,
             "estimated_input_tokens": est_tokens,
-            "estimated_cost_usd": estimate_cost_usd(est_tokens),
-            "actual_cost_usd": None if actual_in is None else estimate_cost_usd(actual_in),
+            "estimated_cost_usd": estimate_cost_usd(est_tokens, model=model),
+            "actual_cost_usd": (
+                None if actual_in is None else estimate_cost_usd(actual_in, model=model)
+            ),
         },
     }
 
@@ -2406,7 +2420,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     """Build the CLI argument parser for `jev_gate.py`."""
     parser = _GateArgumentParser(
         prog="jev_gate.py",
-        description="System One Code & Benchmark PR Integrity Gate powered by Jev 1.14.",
+        description="System One Code & Benchmark PR Integrity Gate powered by Jev 1.16.0 (LTSafe).",
     )
     parser.add_argument(
         "--base",

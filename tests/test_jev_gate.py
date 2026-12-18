@@ -1,4 +1,4 @@
-"""Offline tests for `jev_gate.py` — System One PR Integrity Gate (`jev-1.14.0`)."""
+"""Offline tests for `jev_gate.py` — System One PR Integrity Gate (`jev-1.16.0` LTSafe)."""
 
 from __future__ import annotations
 
@@ -9,13 +9,14 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, call, patch
 
 import requests
 
-from jev_finder import jev_gate
+from jev_finder import jev, jev_gate
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OPENAPI_PATH = REPO_ROOT / "docs" / "jev" / "openapi.json"
@@ -732,7 +733,7 @@ class MalformedResponseAndTransportTests(unittest.TestCase):
         with patch("requests.Session.send") as send:
             real_resp = requests.Response()
             real_resp.status_code = 200
-            real_resp._content = b'{"model":"jev-1.14.0","answers":{"a":{"type":"noul","noul":NaN}}}'
+            real_resp._content = b'{"model":"jev-1.16.0","answers":{"a":{"type":"noul","noul":NaN}}}'
             send.return_value = real_resp
             with self.assertRaises(jev_gate.JevGateError):
                 transport(req, jev_gate.build_request_headers(long_context=False))
@@ -1132,6 +1133,33 @@ index 1111111,2222222..3333333
                 self.assertEqual(r1["usage"]["upload_bytes"], r2["usage"]["upload_bytes"])
                 self.assertEqual(transport.requests_sent, 3)
         self.assertIsNone(transport._session)
+
+    def test_model_alignment_and_cost_estimation_delegates_to_jev(self) -> None:
+        self.assertEqual(jev_gate.MODEL, "jev-1.16.0")
+        self.assertEqual(jev_gate.MODEL, jev.MODEL)
+        self.assertEqual(jev_gate.INPUT_USD_PER_MILLION, jev.PRICE_PER_1M_INPUT_TOKENS)
+        parser = jev_gate.build_arg_parser()
+        self.assertIn("1.16.0", parser.description or "")
+        self.assertIn("LTSafe", parser.description or "")
+
+        pre_2027 = datetime(2026, 6, 15, tzinfo=timezone.utc)
+        post_2026 = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        self.assertEqual(
+            jev_gate.estimate_cost_usd(1_000_000, model="jev-1.16.0", as_of=pre_2027),
+            jev.estimate_cost_usd(1_000_000, model="jev-1.16.0", as_of=pre_2027),
+        )
+        self.assertEqual(
+            jev_gate.estimate_cost_usd(1_000_000, model="jev-1.16.0", as_of=post_2026),
+            jev.estimate_cost_usd(1_000_000, model="jev-1.16.0", as_of=post_2026),
+        )
+        self.assertEqual(
+            jev_gate.estimate_cost_usd(1_000_000, model="jev-1.14.0", as_of=pre_2027),
+            jev.estimate_cost_usd(1_000_000, model="jev-1.14.0", as_of=pre_2027),
+        )
+        with self.assertRaises(ValueError):
+            jev_gate.estimate_cost_usd(-1)
+        with self.assertRaises(ValueError):
+            jev_gate.estimate_cost_usd(True)  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

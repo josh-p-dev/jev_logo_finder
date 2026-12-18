@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "typesafe-logo-finder"
-version = "1.2.3"
+version = "1.3.0"
 description = "1-request Jev 1.16.0 (LTSafe) visual logo search with zero-hallucination abstention, visual-context filtering, and interactive launcher."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -73,12 +73,17 @@ exclude = [
   "/**/*.dll",
   "/**/*.so",
   "/**/*.dylib",
+  "/.agents/**",
+  "/.codex/**",
+  "/.ops/**",
   "/.local",
   "/.venv",
   "/.env*",
   "/typesafeAPI_key.txt",
   "/assets/contest_tweet.jpg",
   "/assets/readme/**",
+  "/jev_finder/ecoc.py",
+  "/jev_finder/jev_metacog.py",
 ]
 
 [tool.hatch.build.targets.sdist]
@@ -99,12 +104,17 @@ exclude = [
   "/**/*.dll",
   "/**/*.so",
   "/**/*.dylib",
+  "/.agents/**",
+  "/.codex/**",
+  "/.ops/**",
   "/.local",
   "/.venv",
   "/.env*",
   "/typesafeAPI_key.txt",
   "/assets/contest_tweet.jpg",
   "/assets/readme/**",
+  "/jev_finder/ecoc.py",
+  "/jev_finder/jev_metacog.py",
 ]
 
 [tool.ruff]
