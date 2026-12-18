@@ -34,7 +34,7 @@ Because **Codex CLI (`GPT-6.3 Astra`) reads `<repo>/AGENTS.md` and `<repo>/.agen
 - **Honesty Ladder:** Never conflate *Intended*, *Implemented*, *Unit-Verified*, *Integrated*, *Live-Run*, *Experientially Evaluated*, and *Founder-Accepted*.
 - **Anti-Monkey-Paw & Anti-Lobotomy:** Optimize for real human outcomes, never toy fixtures or capability-cutting shortcuts. Delete dead shims.
 - **Safety Rails:** Zero secrets/credentials in logs or git; real GitHub PR workflow (no force-push, no direct push to `main`, no `--no-verify`, `< 50 MB` blobs); exact numeric PID kills only; `git worktree remove` (never `rm -rf`); zero unapproved billable spend.
-- **Org Routing:** Multi-level `L0 -> L1 -> L2` `/swarm` coordinators launch via `org_bus.py` (`Carbon High` L0 ONLY; `Neon`/`Hydrogen` below L0; `0%` Carbon below L0, `0%` Flash-Lite, `0%` Claude; `GPT-6.3 Astra` via `invoke_astra_portable.py`).
+- **Org Routing:** Multi-level `L0 -> L1 -> L2` `/swarm` coordinators launch via `org_bus.py` (`Neon High` L0, `Neon Medium` default L1, `Hydrogen High` default L2, `Hydrogen Medium` default subagent/helper; `0%` Carbon, `0%` Flash-Lite, `0%` Claude; `GPT-6.3 Astra` via `invoke_astra_portable.py`).
 
 ## Project Vision & Stack Locks
 - **North Star:** <1–2 crisp sentences>
@@ -57,9 +57,10 @@ Because **Codex CLI (`GPT-6.3 Astra`) reads `<repo>/AGENTS.md` and `<repo>/.agen
   "antigravity_project_id": "<from $ANTIGRAVITY_PROJECT_ID or empty>",
   "current_state_path": ".ops/CURRENT.md",
   "ops_runtime_dir": "<off-system-drive local ops path for manifests/artifacts>",
-  "default_l1_model": "gemini-4-neon-xhigh",
-  "default_l2_model": "gemini-4-neon-high",
-  "default_l2_fast_model": "gemini-4-hydrogen-high",
+  "default_l0_model": "gemini-4-neon-high",
+  "default_l1_model": "gemini-4-neon-medium",
+  "default_l2_model": "gemini-4-hydrogen-high",
+  "default_subagent_model": "gemini-4-hydrogen-medium",
   "forbidden_path_patterns": [],
   "shift_thresholds": {
     "yellow_steps": 160,

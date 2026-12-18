@@ -1,324 +1,444 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 310" width="1200" height="310" role="img" aria-label="typesafe logo finder hero banner: 21 by 30 px target in 1,671 by 941 px board, natural-language and target-image visual search, 1 Jev 1.16.0 request, 148.9 ms auto, 955 tokens, $0.000020, 47/48 Blind Round 2 with 0 false alarms">
-<title>*typesafe logo finder — System One Visual Search</title>
-<defs>
-<linearGradient id="hb-canvas" x1="0" y1="0" x2="1" y2="1">
-<stop offset="0%" stop-color="#07070D"/>
-<stop offset="52%" stop-color="#04050A"/>
-<stop offset="100%" stop-color="#080A14"/>
-</linearGradient>
-<linearGradient id="hb-holo" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="1144" y2="0">
-<stop offset="0%" stop-color="#FF1E8A"/>
-<stop offset="22%" stop-color="#FF9E00"/>
-<stop offset="44%" stop-color="#CCFF00"/>
-<stop offset="68%" stop-color="#00F0FF"/>
-<stop offset="86%" stop-color="#9B5CFF"/>
-<stop offset="100%" stop-color="#FF1E8A"/>
-</linearGradient>
-<linearGradient id="hb-titlebar" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="1144" y2="0">
-<stop offset="0%" stop-color="#1A0716"/>
-<stop offset="24%" stop-color="#FF1E8A"/>
-<stop offset="52%" stop-color="#221033"/>
-<stop offset="82%" stop-color="#0A2233"/>
-<stop offset="100%" stop-color="#141826"/>
-</linearGradient>
-<pattern id="hb-check" width="8" height="8" patternUnits="userSpaceOnUse">
-<rect x="0" y="0" width="4" height="4" fill="#FFFFFF" fill-opacity="0.72"/>
-<rect x="4" y="4" width="4" height="4" fill="#FF1E8A" fill-opacity="0.78"/>
-</pattern>
-<linearGradient id="hb-chrome" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0%" stop-color="#FFFFFF"/>
-<stop offset="46%" stop-color="#EEF4FF"/>
-<stop offset="54%" stop-color="#B9CBE8"/>
-<stop offset="100%" stop-color="#FFFFFF"/>
-</linearGradient>
-<linearGradient id="hb-pink" x1="0" y1="0" x2="1" y2="1">
-<stop offset="0%" stop-color="#FF4BA6"/>
-<stop offset="55%" stop-color="#FF1E8A"/>
-<stop offset="100%" stop-color="#BD0E64"/>
-</linearGradient>
-<linearGradient id="hb-eq" x1="0" y1="1" x2="0" y2="0">
-<stop offset="0%" stop-color="#00F0FF"/>
-<stop offset="55%" stop-color="#CCFF00"/>
-<stop offset="100%" stop-color="#FF1E8A"/>
-</linearGradient>
-<linearGradient id="hb-scan" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0%" stop-color="#7DF9FF" stop-opacity="0"/>
-<stop offset="50%" stop-color="#7DF9FF" stop-opacity="0.22"/>
-<stop offset="100%" stop-color="#7DF9FF" stop-opacity="0"/>
-</linearGradient>
-<linearGradient id="hb-deck-hdr" x1="0" y1="0" x2="1" y2="0">
-<stop offset="0%" stop-color="#1D2234"/>
-<stop offset="50%" stop-color="#333C57"/>
-<stop offset="100%" stop-color="#191D2D"/>
-</linearGradient>
-<pattern id="hb-stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-<rect width="3" height="8" fill="#000000" fill-opacity="0.28"/>
-</pattern>
-<pattern id="hb-bayer" width="6" height="6" patternUnits="userSpaceOnUse">
-<rect x="0" y="0" width="1" height="1" fill="#7DF9FF" fill-opacity="0.16"/>
-<rect x="3" y="3" width="1" height="1" fill="#FF1E8A" fill-opacity="0.14"/>
-</pattern>
-<pattern id="hb-cv-grid" width="22" height="22" patternUnits="userSpaceOnUse">
-<path d="M 22 0 L 0 0 0 22" fill="none" stroke="#EAF2FF" stroke-opacity="0.06" stroke-width="0.7"/>
-</pattern>
-<clipPath id="hb-outer-clip">
-<rect x="4" y="4" width="1192" height="302" rx="3"/>
-</clipPath>
-<clipPath id="hb-cv-clip">
-<rect x="758" y="64" width="372" height="216"/>
-</clipPath>
-<filter id="hb-glow" x="-30%" y="-30%" width="160%" height="160%">
-<feGaussianBlur stdDeviation="2.4" result="blur"/>
-<feMerge>
-<feMergeNode in="blur"/>
-<feMergeNode in="SourceGraphic"/>
-</feMerge>
-</filter>
-<g id="hb-knot" fill="none" stroke="#080A10" stroke-width="3.7" stroke-linecap="square" stroke-linejoin="miter">
-<polygon points="20,0 30,5 30,15 40,20 40,40 20,50 10,45 10,35 0,30 0,10"/>
-<path d="M20,0 V10 L10,15 V25 L0,30 M20,10 L30,15 L20,20 L10,15 M20,20 V30 L10,35 M10,25 L20,30 M30,15 V35 L10,45 M30,35 L40,40"/>
-</g>
-<path id="hb-spark" d="M0,-8 Q1.2,-1.2 8,0 Q1.2,1.2 0,8 Q-1.2,1.2 -8,0 Q-1.2,-1.2 0,-8 Z"/>
-</defs>
-<style>
-.sans { font-family: 'Space Grotesk', 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif; }
-.mono { font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', 'SFMono-Regular', monospace; }
-@keyframes hbBlink {
-0%, 100% { opacity: 1; }
-50%      { opacity: 0.3; }
-}
-@keyframes hbScan {
-0%   { transform: translateY(-28px); }
-100% { transform: translateY(224px); }
-}
-@keyframes hbDash {
-from { stroke-dashoffset: 0; }
-to   { stroke-dashoffset: -36; }
-}
-@keyframes hbLock {
-0%, 100% { transform: scale(1); }
-50%      { transform: scale(1.06); }
-}
-@keyframes hbPing {
-0%   { transform: scale(0.55); opacity: 0.85; }
-100% { transform: scale(1.45); opacity: 0; }
-}
-@keyframes hbEq1 { 0%,100% { transform: scaleY(0.32); } 45% { transform: scaleY(0.95); } }
-@keyframes hbEq2 { 0%,100% { transform: scaleY(0.75); } 50% { transform: scaleY(0.25); } }
-@keyframes hbEq3 { 0%,100% { transform: scaleY(0.45); } 35% { transform: scaleY(1.00); } }
-@keyframes hbEq4 { 0%,100% { transform: scaleY(0.88); } 60% { transform: scaleY(0.30); } }
-@keyframes hbSpark {
-0%, 100% { opacity: 0.95; transform: scale(1); }
-50%      { opacity: 0.35; transform: scale(0.72); }
-}
-@keyframes hbScrub {
-0%   { transform: translateX(0px); }
-100% { transform: translateX(132px); }
-}
-.live   { animation: hbBlink 1.5s ease-in-out infinite; }
-.scan   { animation: hbScan 4.0s linear infinite; }
-.tether { stroke-dasharray: 5 4; animation: hbDash 1.8s linear infinite; }
-.lock   { transform-origin: 944px 168px; animation: hbLock 2.3s ease-in-out infinite; }
-.ping   { transform-origin: 944px 168px; animation: hbPing 2.8s ease-out infinite; }
-.eq1    { transform-origin: 0px 264px; animation: hbEq1 0.9s ease-in-out infinite; }
-.eq2    { transform-origin: 0px 264px; animation: hbEq2 0.75s ease-in-out infinite; }
-.eq3    { transform-origin: 0px 264px; animation: hbEq3 1.05s ease-in-out infinite; }
-.eq4    { transform-origin: 0px 264px; animation: hbEq4 0.82s ease-in-out infinite; }
-.sp1    { transform-origin: 120px 76px; animation: hbSpark 2.4s ease-in-out infinite; }
-.sp2    { transform-origin: 734px 92px; animation: hbSpark 2.9s ease-in-out 0.9s infinite; }
-.scrub  { animation: hbScrub 5.5s linear infinite; }
-</style>
-<rect x="3" y="3" width="1194" height="304" rx="4" fill="#030408" stroke="#2D354C" stroke-width="1.5"/>
-<g clip-path="url(#hb-outer-clip)">
-<rect x="4" y="4" width="1192" height="302" fill="url(#hb-canvas)"/>
-<rect x="4" y="4" width="1192" height="302" fill="url(#hb-bayer)"/>
-<g opacity="0.82">
-<rect x="4"  y="4"   width="4" height="190" fill="#FF1E8A" fill-opacity="0.72"/>
-<rect x="8"  y="28"  width="3" height="236" fill="#FF9E00" fill-opacity="0.48"/>
-<rect x="11" y="10"  width="4" height="145" fill="#CCFF00" fill-opacity="0.58"/>
-<rect x="15" y="70"  width="3" height="236" fill="#00F0FF" fill-opacity="0.55"/>
-<rect x="18" y="4"   width="4" height="184" fill="#9B5CFF" fill-opacity="0.50"/>
-<rect x="22" y="130" width="2" height="176" fill="#FFFFFF" fill-opacity="0.34"/>
-<rect x="24" y="42"  width="3" height="110" fill="#FF1E8A" fill-opacity="0.40"/>
-<rect x="1192" y="14"  width="4" height="260" fill="#00F0FF" fill-opacity="0.68"/>
-<rect x="1188" y="4"   width="4" height="178" fill="#CCFF00" fill-opacity="0.55"/>
-<rect x="1184" y="88"  width="4" height="218" fill="#FF1E8A" fill-opacity="0.65"/>
-<rect x="1181" y="20"  width="3" height="196" fill="#9B5CFF" fill-opacity="0.48"/>
-<rect x="1178" y="148" width="3" height="158" fill="#FF9E00" fill-opacity="0.45"/>
-<rect x="1175" y="54"  width="2" height="122" fill="#FFFFFF" fill-opacity="0.30"/>
-<rect x="4" y="294" width="380" height="2" fill="#FF1E8A" fill-opacity="0.52"/>
-<rect x="400" y="296" width="260" height="1.5" fill="#00F0FF" fill-opacity="0.48"/>
-<rect x="740" y="293" width="456" height="2" fill="#CCFF00" fill-opacity="0.40"/>
-</g>
-<g>
-<rect x="14" y="186" width="8" height="108" fill="url(#hb-check)"/>
-<rect x="1178" y="12" width="8" height="108" fill="url(#hb-check)"/>
-<rect x="26" y="295" width="96" height="4" fill="url(#hb-check)"/>
-<rect x="1076" y="6" width="96" height="4" fill="url(#hb-check)"/>
-<use href="#hb-spark" transform="translate(18, 174) scale(0.85)" fill="#FFFFFF" filter="url(#hb-glow)"/>
-<use href="#hb-spark" transform="translate(26, 286) scale(0.55)" fill="#FF1E8A"/>
-<use href="#hb-spark" transform="translate(1182, 132) scale(0.85)" fill="#7DF9FF" filter="url(#hb-glow)"/>
-<use href="#hb-spark" transform="translate(1172, 146) scale(0.5)" fill="#CCFF00"/>
-</g>
-<g transform="translate(24, -16)">
-<rect x="34" y="30" width="1110" height="264" fill="#0B0D18" stroke="#6E7C9E" stroke-width="1"/>
-<rect x="35" y="31" width="1108" height="20" fill="#182038"/>
-<rect x="35" y="31" width="1108" height="20" fill="url(#hb-stripes)"/>
-<rect x="1126" y="34" width="13" height="13" fill="#2A324B" stroke="#9AB0D8" stroke-width="0.8"/>
-<path d="M1129.5,37.5 L1135.5,43.5 M1135.5,37.5 L1129.5,43.5" stroke="#EEF4FF" stroke-width="1.1"/>
-</g>
-<g transform="translate(12, -8)">
-<rect x="34" y="30" width="1110" height="264" fill="#0D0B18" stroke="#A66EA8" stroke-width="1.1"/>
-<rect x="35" y="31" width="1108" height="20" fill="#3B1032"/>
-<rect x="35" y="31" width="1108" height="20" fill="url(#hb-stripes)"/>
-<rect x="1110" y="34" width="13" height="13" fill="#241530" stroke="#D5A6DB" stroke-width="0.8"/>
-<rect x="1113" y="37" width="7" height="7" fill="none" stroke="#EEF4FF" stroke-width="0.9"/>
-<rect x="1126" y="34" width="13" height="13" fill="#FF1E8A" stroke="#FFD1E8" stroke-width="0.8"/>
-<path d="M1129.5,37.5 L1135.5,43.5 M1135.5,37.5 L1129.5,43.5" stroke="#FFFFFF" stroke-width="1.1"/>
-</g>
-<g>
-<rect x="34" y="30" width="1110" height="264" fill="#070810" stroke="#C8D6F0" stroke-width="1.35"/>
-<rect x="36" y="32" width="1106" height="260" fill="none" stroke="#1E263D" stroke-width="1"/>
-<rect x="35" y="31" width="1108" height="24" fill="url(#hb-titlebar)"/>
-<rect x="35" y="31" width="1108" height="24" fill="url(#hb-stripes)"/>
-<rect x="35" y="31" width="1108" height="1" fill="#FFFFFF" fill-opacity="0.45"/>
-<rect x="35" y="54" width="1108" height="1.5" fill="url(#hb-holo)"/>
-<rect x="43" y="36" width="14" height="14" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.8"/>
-<rect x="47" y="40" width="6" height="6" fill="#070810"/>
-<text x="65" y="47" class="mono" font-size="10.6" font-weight="700" fill="#FFFFFF" letter-spacing="0.7">finder.py <tspan font-size="10.0" font-weight="500" fill="#E8D8F5" letter-spacing="0.4">// SYSTEM ONE v1.16.0 · BOARD 1,671×941 · LOCK [1176, 599, 21, 30]</tspan></text>
-<g>
-<rect x="1086" y="35" width="16" height="16" fill="#181C2E" stroke="#C8D6F0" stroke-width="1"/>
-<line x1="1090" y1="46" x2="1098" y2="46" stroke="#FFFFFF" stroke-width="1.5"/>
-<rect x="1105" y="35" width="16" height="16" fill="#181C2E" stroke="#C8D6F0" stroke-width="1"/>
-<rect x="1109" y="39" width="8" height="7" fill="none" stroke="#FFFFFF" stroke-width="1.3"/>
-<line x1="1109" y1="40" x2="1117" y2="40" stroke="#FFFFFF" stroke-width="1.8"/>
-<rect x="1124" y="35" width="16" height="16" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="1"/>
-<path d="M1128.5,39.5 L1135.5,46.5 M1135.5,39.5 L1128.5,46.5" stroke="#FFFFFF" stroke-width="1.6"/>
-</g>
-<g transform="translate(50, 69)">
-<rect x="-2" y="-2" width="76" height="76" fill="#FF1E8A" fill-opacity="0.25" filter="url(#hb-glow)"/>
-<rect x="0" y="0" width="72" height="72" fill="url(#hb-pink)" stroke="#FFFFFF" stroke-width="1.5"/>
-<rect x="2" y="2" width="68" height="68" fill="none" stroke="#080A10" stroke-width="1"/>
-<path d="M3,3 H69 V28 Q36,37 3,28 Z" fill="#FFFFFF" fill-opacity="0.22"/>
-<use href="#hb-knot" transform="translate(17, 12) scale(0.95)"/>
-</g>
-<use class="sp1" href="#hb-spark" x="120" y="76" fill="#FFFFFF" filter="url(#hb-glow)"/>
-<use class="sp2" href="#hb-spark" x="734" y="92" fill="#7DF9FF" filter="url(#hb-glow)"/>
-<use href="#hb-spark" transform="translate(718, 76) scale(0.55)" fill="#FF1E8A"/>
-<g>
-<text x="135.8" y="123.5" class="sans" font-size="50" font-weight="800" letter-spacing="-1.4" fill="#FF1E8A" fill-opacity="0.72">*typesafe logo finder</text>
-<text x="140.2" y="121.0" class="sans" font-size="50" font-weight="800" letter-spacing="-1.4" fill="#00F0FF" fill-opacity="0.65">*typesafe logo finder</text>
-<text x="138" y="122.2" class="sans" font-size="50" font-weight="800" letter-spacing="-1.4" fill="url(#hb-chrome)">
-<tspan fill="#FF1E8A">*</tspan>typesafe logo finder
-</text>
-<rect x="140" y="135" width="460" height="4" fill="url(#hb-holo)"/>
-<rect x="606" y="135" width="28" height="4" fill="#00F0FF"/>
-<rect x="640" y="135" width="12" height="4" fill="#FF1E8A"/>
-<rect x="658" y="135" width="6"  height="4" fill="#CCFF00"/>
-</g>
-<text x="50" y="169" class="sans" font-size="14.5" font-weight="600" letter-spacing="0.05">
-<tspan fill="#7DF9FF" font-weight="700">21 × 30 px</tspan>
-<tspan fill="#C9D6EE"> target in </tspan>
-<tspan fill="#FFFFFF" font-weight="700">1,671 × 941 px</tspan>
-<tspan fill="#C9D6EE"> board </tspan>
-<tspan fill="#FF1E8A" font-weight="800">·</tspan>
-<tspan fill="#EAF2FF"> natural-language visual grounding </tspan>
-<tspan fill="#CCFF00" font-weight="800">·</tspan>
-<tspan fill="#CCFF00" font-weight="700"> 1 Jev request</tspan>
-</text>
-<g>
-<rect x="50" y="185" width="692" height="94" fill="#0A0D17" stroke="#6E7DA3" stroke-width="1.2"/>
-<rect x="51" y="186" width="690" height="16" fill="url(#hb-deck-hdr)"/>
-<circle class="live" cx="61" cy="194" r="3" fill="#CCFF00" filter="url(#hb-glow)"/>
-<text x="71" y="197.5" class="mono" font-size="9.0" font-weight="700" fill="#E8F0FF" letter-spacing="1.0">LIVE RECEIPT DECK // JEV-1.16.0</text>
-<text x="720" y="197.5" class="mono" font-size="8.8" fill="#7DF9FF" text-anchor="end">LIVE · 1 REQ</text>
-<rect x="726" y="189" width="10" height="10" fill="#FF1E8A"/>
-<path d="M728.5,191.5 L733.5,196.5 M733.5,191.5 L728.5,196.5" stroke="#FFFFFF" stroke-width="1.1"/>
-<rect x="58" y="208" width="218" height="63" fill="#04070D" stroke="#2D3C5E" stroke-width="1"/>
-<text x="68" y="223" class="mono" font-size="9.0" fill="#7DF9FF" letter-spacing="0.6">AUTO WALL TIME</text>
-<text x="68" y="246" class="mono" font-size="21" font-weight="700" fill="#CCFF00" letter-spacing="-0.4">148.9<tspan font-size="12" fill="#89B4D8"> ms</tspan></text>
-<text x="68" y="262" class="mono" font-size="9.2" fill="#FF79B8">MODE: AUTO (1 CALL)</text>
-<g transform="translate(202, 0)">
-<rect class="eq1" x="0"  y="218" width="4" height="46" fill="url(#hb-eq)"/>
-<rect class="eq2" x="7"  y="218" width="4" height="46" fill="url(#hb-eq)"/>
-<rect class="eq3" x="14" y="218" width="4" height="46" fill="url(#hb-eq)"/>
-<rect class="eq4" x="21" y="218" width="4" height="46" fill="url(#hb-eq)"/>
-<rect class="eq2" x="28" y="218" width="4" height="46" fill="url(#hb-eq)"/>
-<rect class="eq1" x="35" y="218" width="4" height="46" fill="url(#hb-eq)"/>
-<rect class="eq3" x="42" y="218" width="4" height="46" fill="url(#hb-eq)"/>
-<rect class="eq4" x="49" y="218" width="4" height="46" fill="url(#hb-eq)"/>
-<rect class="eq1" x="56" y="218" width="4" height="46" fill="url(#hb-eq)"/>
-</g>
-<rect x="284" y="208" width="290" height="63" fill="#050811" stroke="#2D3C5E" stroke-width="1"/>
-<text x="294" y="224" class="mono" font-size="11.0" font-weight="700" fill="#FFFFFF">955 TOK <tspan fill="#5E7094">·</tspan> <tspan fill="#CCFF00">$0.000020</tspan></text>
-<text x="294" y="241" class="mono" font-size="11.0" font-weight="700" fill="#7DF9FF">47/48 BLIND R2 <tspan fill="#CCFF00">(0 FA)</tspan></text>
-<polygon points="295,253 301,257 295,261" fill="#CCFF00"/>
-<rect x="306" y="253" width="2.5" height="8" fill="#C8D6F0"/>
-<rect x="310.5" y="253" width="2.5" height="8" fill="#C8D6F0"/>
-<rect x="318" y="253.5" width="7" height="7" fill="#FF1E8A"/>
-<rect x="334" y="255" width="166" height="4" fill="#172038" stroke="#2F4066" stroke-width="0.7"/>
-<rect x="334" y="255" width="166" height="4" fill="url(#hb-holo)" fill-opacity="0.35"/>
-<rect class="scrub" x="334" y="252.5" width="32" height="9" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.9"/>
-<text x="565" y="260.5" class="mono" font-size="9.0" fill="#8EA6CE" text-anchor="end">IoU 1.000</text>
-<rect x="582" y="208" width="152" height="63" fill="#130815" stroke="#FF1E8A" stroke-width="1.1"/>
-<rect x="583" y="209" width="150" height="17" fill="#FF1E8A"/>
-<text x="658" y="220.8" class="mono" font-size="9.6" font-weight="700" fill="#070810" text-anchor="middle" letter-spacing="0.6">JEV-1.16.0</text>
-<text x="658" y="241" class="mono" font-size="11.2" font-weight="700" fill="#FFFFFF" text-anchor="middle">1 REQUEST</text>
-<text x="658" y="257" class="mono" font-size="9.6" fill="#7DF9FF" text-anchor="middle">NOUL 0.89 · 2.20 px</text>
-</g>
-<g clip-path="url(#hb-cv-clip)">
-<rect x="758" y="64" width="372" height="216" fill="#060A12"/>
-<rect x="758" y="64" width="372" height="216" fill="url(#hb-cv-grid)"/>
-<rect x="758" y="64" width="372" height="216" fill="url(#hb-bayer)"/>
-<rect class="scan" x="758" y="64" width="372" height="24" fill="url(#hb-scan)"/>
-<g stroke="#EAF2FF" stroke-opacity="0.46" stroke-width="0.9" fill="none">
-<rect x="782" y="102" width="38" height="44"/>
-<rect x="794" y="208" width="44" height="32"/>
-<rect x="1054" y="108" width="42" height="38"/>
-<rect x="1044" y="206" width="48" height="34"/>
-</g>
-<text x="782" y="98" class="mono" font-size="8.0" fill="#8EA6CE">cand_02 · 0.06</text>
-<text x="794" y="204" class="mono" font-size="8.0" fill="#8EA6CE">cand_03 · 0.05</text>
-<text x="1054" y="104" class="mono" font-size="8.0" fill="#8EA6CE">cand_04 · 0.04</text>
-<text x="1044" y="202" class="mono" font-size="8.0" fill="#8EA6CE">cand_05 · 0.02</text>
-<g stroke="#7DF9FF" stroke-opacity="0.62" stroke-width="1" fill="none">
-<line class="tether" x1="820" y1="124" x2="944" y2="168"/>
-<line class="tether" x1="838" y1="224" x2="944" y2="168"/>
-<line class="tether" x1="1054" y1="127" x2="944" y2="168"/>
-<line class="tether" x1="1044" y1="223" x2="944" y2="168"/>
-</g>
-<g fill="#7DF9FF">
-<circle cx="820" cy="124" r="2.4"/>
-<circle cx="838" cy="224" r="2.4"/>
-<circle cx="1054" cy="127" r="2.4"/>
-<circle cx="1044" cy="223" r="2.4"/>
-</g>
-<line x1="758" y1="168" x2="1130" y2="168" stroke="#7DF9FF" stroke-opacity="0.22" stroke-width="0.8"/>
-<line x1="944" y1="64" x2="944" y2="280" stroke="#7DF9FF" stroke-opacity="0.22" stroke-width="0.8"/>
-<circle class="ping" cx="944" cy="168" r="46" fill="none" stroke="#7DF9FF" stroke-width="1.2"/>
-<circle cx="944" cy="168" r="52" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-dasharray="3 5" stroke-width="0.9"/>
-<g class="lock">
-<rect x="925.5" y="142.5" width="37" height="51" fill="none" stroke="#FF1E8A" stroke-opacity="0.65" stroke-width="1"/>
-<rect x="927.5" y="141.5" width="37" height="51" fill="none" stroke="#00F0FF" stroke-opacity="0.65" stroke-width="1"/>
-<rect x="930" y="147" width="28" height="42" fill="url(#hb-pink)" stroke="#FFFFFF" stroke-width="0.9"/>
-<use href="#hb-knot" transform="translate(933.5, 154.5) scale(0.52)"/>
-<path d="M920,154 V140 H934 M954,140 H968 V154 M968,182 V196 H954 M934,196 H920 V182" fill="none" stroke="#CCFF00" stroke-width="2" filter="url(#hb-glow)"/>
-</g>
-<g transform="translate(974, 134)">
-<polygon points="8,0 16,14 0,14" fill="#060A12" stroke="#7DF9FF" stroke-width="1.2"/>
-<text x="8" y="11.5" class="mono" font-size="9" font-weight="700" fill="#7DF9FF" text-anchor="middle">!</text>
-</g>
-<circle class="live" cx="771" cy="79" r="3" fill="#CCFF00" filter="url(#hb-glow)"/>
-<text x="780" y="82.5" class="mono" font-size="9.6" font-weight="700" fill="#FFFFFF" letter-spacing="0.8">CV HUD // TARGET LOCK</text>
-<rect x="1048" y="70" width="72" height="18" fill="#FF1E8A"/>
-<text x="1084" y="82.5" class="mono" font-size="9.8" font-weight="700" fill="#070810" text-anchor="middle">21×30 px</text>
-<rect x="758" y="255" width="372" height="25" fill="#0A0F1D" fill-opacity="0.92"/>
-<line x1="758" y1="255" x2="1130" y2="255" stroke="#2D3D63" stroke-width="1"/>
-<text x="770" y="271" class="mono" font-size="9.8" fill="#9CB3D8">STROKE <tspan fill="#FFFFFF" font-weight="700">2.20 px</tspan> · IoU <tspan fill="#CCFF00" font-weight="700">1.000</tspan></text>
-<text x="1118" y="271" class="mono" font-size="10.8" font-weight="700" fill="#7DF9FF" text-anchor="end">(1186, 614)</text>
-</g>
-<rect x="758" y="64" width="372" height="216" fill="none" stroke="#7DF9FF" stroke-opacity="0.72" stroke-width="1.15"/>
-<path d="M754,74 V60 H768 M1120,60 H1134 V74 M1134,270 V284 H1120 M768,284 H754 V270" fill="none" stroke="#FFFFFF" stroke-opacity="0.78" stroke-width="1.3"/>
-</g>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="typesafe logo finder v1.3.0 hero banner powered by TypeSafe AI Jev 1.16.0 LTSafe: 8K 4/4 phase shifts IoU 1.000 in 474.7 ms warm median with 2.09x to 3.27x warm Tier-2A ratios and 16K 4/4 shortlist #1, erased 8K absent control with 0 false alarms (direct Tier-2A veto at 1.08x to no_match, Auto abstention to ambiguous, exit 2), shared-state packing cutting uploads 3.0x and causal tokens 2.02x, compact verifiable 4K/8K replays under 3 MB with SHA-256 CSP, and Toys --find isolated causal mask drop from 0.97 to 0.07.">
+  <title>*typesafe logo finder v1.3.0 — Jev 1.16.0 LTSafe Optical Viewfinder</title>
+  <defs>
+    <linearGradient id="hb-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#06060A"/>
+      <stop offset="52%" stop-color="#090B12"/>
+      <stop offset="100%" stop-color="#0D111C"/>
+    </linearGradient>
+    <linearGradient id="hb-holo" gradientUnits="userSpaceOnUse" x1="32" y1="0" x2="1168" y2="0">
+      <stop offset="0%" stop-color="#FF1E8A"/>
+      <stop offset="22%" stop-color="#FFB800"/>
+      <stop offset="46%" stop-color="#CCFF00"/>
+      <stop offset="72%" stop-color="#00F0FF"/>
+      <stop offset="90%" stop-color="#9B5CFF"/>
+      <stop offset="100%" stop-color="#FF1E8A"/>
+    </linearGradient>
+    <linearGradient id="hb-titlebar" gradientUnits="userSpaceOnUse" x1="32" y1="0" x2="1168" y2="0">
+      <stop offset="0%" stop-color="#1A0716"/>
+      <stop offset="24%" stop-color="#FF1E8A" stop-opacity="0.78"/>
+      <stop offset="52%" stop-color="#1E1233"/>
+      <stop offset="82%" stop-color="#092336"/>
+      <stop offset="100%" stop-color="#101420"/>
+    </linearGradient>
+    <linearGradient id="hb-chrome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="48%" stop-color="#EEF4FF"/>
+      <stop offset="56%" stop-color="#B9CBE8"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="hb-pink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FF4BA6"/>
+      <stop offset="55%" stop-color="#FF1E8A"/>
+      <stop offset="100%" stop-color="#BD0E64"/>
+    </linearGradient>
+    <linearGradient id="hb-deck-hdr" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#141929"/>
+      <stop offset="50%" stop-color="#222B45"/>
+      <stop offset="100%" stop-color="#101420"/>
+    </linearGradient>
+    <linearGradient id="hb-scan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#00F0FF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#00F0FF" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#00F0FF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="hb-bar-show" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="100%" stop-color="#CCFF00"/>
+    </linearGradient>
+    <linearGradient id="hb-shim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="hb-check" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="4" height="4" fill="#FFFFFF" fill-opacity="0.65"/>
+      <rect x="4" y="4" width="4" height="4" fill="#FF1E8A" fill-opacity="0.72"/>
+    </pattern>
+    <pattern id="hb-stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="3" height="8" fill="#000000" fill-opacity="0.28"/>
+    </pattern>
+    <pattern id="hb-bayer" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1" height="1" fill="#00F0FF" fill-opacity="0.14"/>
+      <rect x="3" y="3" width="1" height="1" fill="#FF1E8A" fill-opacity="0.12"/>
+    </pattern>
+    <pattern id="hb-cv-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#00F0FF" stroke-opacity="0.09" stroke-width="0.7"/>
+    </pattern>
+    <pattern id="hb-loupe-grid" width="12" height="12" patternUnits="userSpaceOnUse">
+      <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#EAF2FF" stroke-opacity="0.09" stroke-width="0.6"/>
+    </pattern>
+    <clipPath id="hb-outer-clip">
+      <rect x="4" y="4" width="1192" height="412" rx="3"/>
+    </clipPath>
+    <clipPath id="hb-cv-clip">
+      <rect x="692" y="64" width="460" height="224"/>
+    </clipPath>
+    <clipPath id="hb-show-clip">
+      <rect x="754" y="330" width="262" height="14"/>
+    </clipPath>
+    <filter id="hb-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <!-- Authentic TypeSafe Geometric Isometric Cube Knot -->
+    <g id="hb-knot" fill="none" stroke="#080A10" stroke-width="3.7" stroke-linecap="square" stroke-linejoin="miter">
+      <polygon points="20,0 30,5 30,15 40,20 40,40 20,50 10,45 10,35 0,30 0,10"/>
+      <path d="M20,0 V10 L10,15 V25 L0,30 M20,10 L30,15 L20,20 L10,15 M20,20 V30 L10,35 M10,25 L20,30 M30,15 V35 L10,45 M30,35 L40,40"/>
+    </g>
+    <path id="hb-spark" d="M0,-7 Q1,-1 7,0 Q1,1 0,7 Q-1,1 -7,0 Q-1,-1 0,-7 Z"/>
+  </defs>
+
+  <style>
+    .hb-sans { font-family: 'Space Grotesk', 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif; }
+    .hb-mono { font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', 'SFMono-Regular', monospace; }
+    @keyframes hbBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.28; }
+    }
+    @keyframes hbScan {
+      0% { transform: translateY(-30px); }
+      100% { transform: translateY(232px); }
+    }
+    @keyframes hbDash {
+      from { stroke-dashoffset: 0; }
+      to { stroke-dashoffset: -36; }
+    }
+    @keyframes hbLock {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.055); }
+    }
+    @keyframes hbPing {
+      0% { transform: scale(0.62); opacity: 0.85; }
+      100% { transform: scale(1.42); opacity: 0; }
+    }
+    @keyframes hbShim {
+      0% { transform: translateX(-70px); }
+      100% { transform: translateX(290px); }
+    }
+    @keyframes hbSpark {
+      0%, 100% { opacity: 0.95; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.72); }
+    }
+    @keyframes hbHidePulse {
+      0%, 100% { opacity: 0.95; }
+      50% { opacity: 0.55; }
+    }
+    .hb-live { animation: hbBlink 1.5s ease-in-out infinite; }
+    .hb-scan { animation: hbScan 4.2s linear infinite; }
+    .hb-tether { stroke-dasharray: 5 4; animation: hbDash 1.9s linear infinite; }
+    .hb-lock { transform-origin: 830px 176px; animation: hbLock 2.4s ease-in-out infinite; }
+    .hb-ping { transform-origin: 830px 176px; animation: hbPing 2.9s ease-out infinite; }
+    .hb-shim { animation: hbShim 3.0s ease-in-out infinite; }
+    .hb-sp1 { transform-origin: 120px 72px; animation: hbSpark 2.5s ease-in-out infinite; }
+    .hb-sp2 { transform-origin: 656px 86px; animation: hbSpark 2.9s ease-in-out 0.8s infinite; }
+    .hb-hide-pulse { animation: hbHidePulse 2.0s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .hb-live, .hb-scan, .hb-tether, .hb-lock, .hb-ping, .hb-shim, .hb-sp1, .hb-sp2, .hb-hide-pulse {
+        animation: none !important;
+      }
+      .hb-scan, .hb-shim, .hb-ping, .hb-smil-motion {
+        display: none !important;
+      }
+    }
+  </style>
+
+  <!-- Outer Bezel -->
+  <rect x="3" y="3" width="1194" height="414" rx="4" fill="#040509" stroke="#2D354C" stroke-width="1.5"/>
+
+  <g clip-path="url(#hb-outer-clip)">
+    <rect x="4" y="4" width="1192" height="412" fill="url(#hb-canvas)"/>
+    <rect x="4" y="4" width="1192" height="412" fill="url(#hb-bayer)"/>
+
+    <!-- Glitchcore Pixel-Sort Edge Slivers & Micro-Checkerboard Trim -->
+    <g opacity="0.82">
+      <rect x="4" y="4" width="4" height="240" fill="#FF1E8A" fill-opacity="0.72"/>
+      <rect x="8" y="40" width="3" height="310" fill="#FFB800" fill-opacity="0.46"/>
+      <rect x="11" y="12" width="4" height="190" fill="#CCFF00" fill-opacity="0.56"/>
+      <rect x="15" y="96" width="3" height="312" fill="#00F0FF" fill-opacity="0.56"/>
+      <rect x="18" y="4" width="4" height="226" fill="#9B5CFF" fill-opacity="0.48"/>
+      <rect x="1192" y="16" width="4" height="340" fill="#00F0FF" fill-opacity="0.68"/>
+      <rect x="1188" y="4" width="4" height="236" fill="#CCFF00" fill-opacity="0.54"/>
+      <rect x="1184" y="114" width="4" height="296" fill="#FF1E8A" fill-opacity="0.64"/>
+      <rect x="1181" y="24" width="3" height="250" fill="#9B5CFF" fill-opacity="0.46"/>
+      <rect x="1178" y="182" width="3" height="224" fill="#FFB800" fill-opacity="0.42"/>
+      <rect x="4" y="408" width="420" height="2" fill="#FF1E8A" fill-opacity="0.52"/>
+      <rect x="440" y="410" width="280" height="1.5" fill="#00F0FF" fill-opacity="0.48"/>
+      <rect x="740" y="407" width="456" height="2" fill="#CCFF00" fill-opacity="0.42"/>
+      <rect x="14" y="264" width="8" height="136" fill="url(#hb-check)"/>
+      <rect x="1178" y="14" width="8" height="136" fill="url(#hb-check)"/>
+    </g>
+
+    <!-- Cascading Echo Windows ('07 Darkroom CV Chrome) -->
+    <g transform="translate(14, -10)">
+      <rect x="32" y="24" width="1136" height="378" fill="#0A0C16" stroke="#5A688A" stroke-width="1"/>
+      <rect x="33" y="25" width="1134" height="20" fill="#172038"/>
+      <rect x="33" y="25" width="1134" height="20" fill="url(#hb-stripes)"/>
+    </g>
+    <g transform="translate(7, -5)">
+      <rect x="32" y="24" width="1136" height="378" fill="#0C0A16" stroke="#9B6BA6" stroke-width="1.1"/>
+      <rect x="33" y="25" width="1134" height="20" fill="#36102E"/>
+      <rect x="33" y="25" width="1134" height="20" fill="url(#hb-stripes)"/>
+    </g>
+
+    <!-- Primary Darkroom Window -->
+    <g>
+      <rect x="32" y="24" width="1136" height="378" fill="#06060A" stroke="#C8D6F0" stroke-width="1.35"/>
+      <rect x="34" y="26" width="1132" height="374" fill="none" stroke="#1E263D" stroke-width="1"/>
+
+      <!-- Titlebar -->
+      <rect x="33" y="25" width="1134" height="26" fill="url(#hb-titlebar)"/>
+      <rect x="33" y="25" width="1134" height="26" fill="url(#hb-stripes)"/>
+      <rect x="33" y="25" width="1134" height="1" fill="#FFFFFF" fill-opacity="0.42"/>
+      <rect x="33" y="50" width="1134" height="1.8" fill="url(#hb-holo)"/>
+
+      <rect x="42" y="31" width="14" height="14" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.9"/>
+      <rect x="46" y="35" width="6" height="6" fill="#06060A"/>
+      <text x="64" y="42" class="hb-mono" font-size="11.0" font-weight="700" fill="#FFFFFF" letter-spacing="0.4">finder.py <tspan font-size="10.2" font-weight="500" fill="#E8D8F5">// JEV-1.16.0 LTSafe · v1.3.0 · DETERMINISTIC GEOMETRY + PERCEPTUAL LOCK</tspan></text>
+
+      <!-- Titlebar Status Pill -->
+      <rect x="912" y="29" width="174" height="18" fill="#0A1B0C" stroke="#CCFF00" stroke-width="1"/>
+      <circle class="hb-live" cx="924" cy="38" r="3" fill="#CCFF00" filter="url(#hb-glow)"/>
+      <text x="934" y="41.8" class="hb-mono" font-size="10.0" font-weight="700" fill="#CCFF00" letter-spacing="0.4">8K/16K PHASE-LOCKED</text>
+
+      <!-- Classic Window Buttons -->
+      <g>
+        <rect x="1098" y="30" width="16" height="16" fill="#141929" stroke="#C8D6F0" stroke-width="0.9"/>
+        <line x1="1102" y1="41" x2="1110" y2="41" stroke="#FFFFFF" stroke-width="1.5"/>
+        <rect x="1118" y="30" width="16" height="16" fill="#141929" stroke="#C8D6F0" stroke-width="0.9"/>
+        <rect x="1122" y="34" width="8" height="7" fill="none" stroke="#FFFFFF" stroke-width="1.2"/>
+        <rect x="1138" y="30" width="16" height="16" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.9"/>
+        <path d="M1142,34 L1150,42 M1150,34 L1142,42" stroke="#FFFFFF" stroke-width="1.5"/>
+      </g>
+
+      <!-- =============================================================== -->
+      <!-- LEFT HALF (x=48..672): Brand Identity + 2x2 Live Telemetry Deck -->
+      <!-- =============================================================== -->
+
+      <!-- TypeSafe Isometric Cube Emblem -->
+      <g transform="translate(48, 68)">
+        <rect x="-2" y="-2" width="76" height="76" fill="#FF1E8A" fill-opacity="0.24" filter="url(#hb-glow)"/>
+        <rect x="0" y="0" width="72" height="72" fill="url(#hb-pink)" stroke="#FFFFFF" stroke-width="1.5"/>
+        <rect x="2" y="2" width="68" height="68" fill="none" stroke="#080A10" stroke-width="1"/>
+        <path d="M3,3 H69 V28 Q36,37 3,28 Z" fill="#FFFFFF" fill-opacity="0.22"/>
+        <use href="#hb-knot" transform="translate(17, 12) scale(0.95)"/>
+      </g>
+      <use class="hb-sp1" href="#hb-spark" x="120" y="72" fill="#FFFFFF" filter="url(#hb-glow)"/>
+      <use class="hb-sp2" href="#hb-spark" x="656" y="86" fill="#00F0FF" filter="url(#hb-glow)"/>
+
+      <!-- Chromatic Aberration Hero Title -->
+      <g>
+        <text x="134.2" y="116.5" class="hb-sans" font-size="44" font-weight="800" letter-spacing="-1.2" fill="#FF1E8A" fill-opacity="0.72">*typesafe logo finder</text>
+        <text x="137.8" y="114.2" class="hb-sans" font-size="44" font-weight="800" letter-spacing="-1.2" fill="#00F0FF" fill-opacity="0.66">*typesafe logo finder</text>
+        <text x="136" y="115.3" class="hb-sans" font-size="44" font-weight="800" letter-spacing="-1.2" fill="url(#hb-chrome)">
+          <tspan fill="#FF1E8A">*</tspan>typesafe logo finder
+        </text>
+        <rect x="138" y="127" width="448" height="4" fill="url(#hb-holo)"/>
+        <rect x="592" y="127" width="28" height="4" fill="#00F0FF"/>
+        <rect x="626" y="127" width="14" height="4" fill="#FF1E8A"/>
+        <rect x="646" y="127" width="8" height="4" fill="#CCFF00"/>
+      </g>
+
+      <!-- Non-Slop Technical Subtitle -->
+      <text x="138" y="152" class="hb-sans" font-size="15.0" font-weight="700" letter-spacing="0.1">
+        <tspan fill="#00F0FF">Judgments from Jev.</tspan>
+        <tspan fill="#EEF4FF"> Decisions in code.</tspan>
+        <tspan fill="#FF1E8A"> · </tspan>
+        <tspan fill="#CCFF00">Zero false alarms.</tspan>
+      </text>
+
+      <!-- Telemetry Deck Header Bar -->
+      <rect x="48" y="172" width="624" height="22" fill="url(#hb-deck-hdr)" stroke="#3D4C73" stroke-width="1"/>
+      <circle class="hb-live" cx="60" cy="183" r="3" fill="#CCFF00" filter="url(#hb-glow)"/>
+      <text x="70" y="186.8" class="hb-mono" font-size="9.6" font-weight="700" fill="#EEF4FF" letter-spacing="0.7">VERIFIED v1.3.0 RECEIPTS // JEV-1.16.0</text>
+      <text x="662" y="186.8" class="hb-mono" font-size="9.4" font-weight="600" fill="#00F0FF" text-anchor="end">$0.021/1M PROMO · $0 OUT</text>
+
+      <!-- 2x2 HUD Telemetry Pills -->
+      <!-- Pill 1: 8K/16K Phase-Invariance -->
+      <g>
+        <rect x="48" y="202" width="306" height="88" fill="#0B0D14" stroke="#00F0FF" stroke-opacity="0.72" stroke-width="1.15"/>
+        <rect x="48" y="202" width="4" height="88" fill="#00F0FF"/>
+        <text x="62" y="220" class="hb-mono" font-size="9.6" font-weight="700" fill="#00F0FF" letter-spacing="0.3">8K 4/4 PHASE SHIFTS · IoU 1.000</text>
+        <text x="62" y="251" class="hb-mono" font-size="22.0" font-weight="700" fill="#CCFF00" letter-spacing="-0.4">474.7<tspan font-size="12.5" fill="#9CB3D8"> ms med warm</tspan></text>
+        <text x="62" y="274" class="hb-mono" font-size="10.0" fill="#B8CAEE">16K 4/4 SL #1 · Tier-2A <tspan fill="#FFFFFF" font-weight="700">2.09x–3.27x</tspan> warm</text>
+      </g>
+
+      <!-- Pill 2: Absent 8K Control -->
+      <g>
+        <rect x="366" y="202" width="306" height="88" fill="#100810" stroke="#FF1E8A" stroke-opacity="0.78" stroke-width="1.15"/>
+        <rect x="366" y="202" width="4" height="88" fill="#FF1E8A"/>
+        <text x="380" y="220" class="hb-mono" font-size="9.6" font-weight="700" fill="#FF7AB8" letter-spacing="0.3">ABSENT 8K CONTROL · 0 FALSE ALARMS</text>
+        <text x="380" y="251" class="hb-mono" font-size="22.0" font-weight="700" fill="#FF1E8A" letter-spacing="-0.3">1.08x <tspan font-size="13.5" fill="#FFFFFF">VETO</tspan></text>
+        <rect x="598" y="233" width="60" height="20" fill="#290717" stroke="#FF1E8A" stroke-width="1"/>
+        <text x="628" y="246.8" class="hb-mono" font-size="10.0" font-weight="700" fill="#FF7AB8" text-anchor="middle">EXIT 2</text>
+        <text x="380" y="274" class="hb-mono" font-size="9.5" fill="#E4C2D6">Tier-2A → <tspan fill="#FFFFFF" font-weight="700">no_match</tspan> · Auto → <tspan fill="#FFFFFF" font-weight="700">ambiguous</tspan></text>
+      </g>
+
+      <!-- Pill 3: Shared-State Packing -->
+      <g>
+        <rect x="48" y="298" width="306" height="88" fill="#0B0D14" stroke="#FFB800" stroke-opacity="0.72" stroke-width="1.15"/>
+        <rect x="48" y="298" width="4" height="88" fill="#FFB800"/>
+        <text x="62" y="316" class="hb-mono" font-size="9.6" font-weight="700" fill="#FFB800" letter-spacing="0.3">SHARED-STATE PACKING · 2.0x–3.0x CUT</text>
+        <text x="62" y="347" class="hb-mono" font-size="20.5" font-weight="700" fill="#00F0FF">3.0x <tspan font-size="11.5" fill="#B8CAEE">UPLOADS</tspan> <tspan fill="#5E7094">·</tspan> <tspan fill="#CCFF00">2.02x</tspan> <tspan font-size="11.5" fill="#B8CAEE">TOK</tspan></text>
+        <text x="62" y="370" class="hb-mono" font-size="10.0" fill="#B8CAEE">Tile-first Wave-0 + isolated causal mask</text>
+      </g>
+
+      <!-- Pill 4: Compact Verifiable Replay -->
+      <g>
+        <rect x="366" y="298" width="306" height="88" fill="#0B0D14" stroke="#CCFF00" stroke-opacity="0.72" stroke-width="1.15"/>
+        <rect x="366" y="298" width="4" height="88" fill="#CCFF00"/>
+        <text x="380" y="316" class="hb-mono" font-size="9.6" font-weight="700" fill="#CCFF00" letter-spacing="0.3">COMPACT 4K/8K REPLAY · &lt; 3 MB</text>
+        <text x="380" y="347" class="hb-mono" font-size="21.5" font-weight="700" fill="#EEF4FF">&lt; 3.0 <tspan font-size="13.0" fill="#CCFF00">MB</tspan></text>
+        <rect x="546" y="329" width="112" height="20" fill="#0C1B24" stroke="#00F0FF" stroke-width="1"/>
+        <text x="602" y="342.8" class="hb-mono" font-size="9.8" font-weight="700" fill="#00F0FF" text-anchor="middle">SHA-256 CSP</text>
+        <text x="380" y="370" class="hb-mono" font-size="9.6" fill="#B8CAEE">Q≥90 + 1:1 crops (&gt;2048px) · PNG ≤2048px</text>
+      </g>
+
+      <!-- =============================================================== -->
+      <!-- RIGHT HALF (x=692..1152): 8K Viewfinder, Macro Loupe & Causal   -->
+      <!-- =============================================================== -->
+
+      <!-- 8K Optical Viewfinder Canvas -->
+      <g clip-path="url(#hb-cv-clip)">
+        <rect x="692" y="64" width="460" height="224" fill="#060912"/>
+        <rect x="692" y="64" width="460" height="224" fill="url(#hb-cv-grid)"/>
+        <rect x="692" y="64" width="460" height="224" fill="url(#hb-bayer)"/>
+
+        <!-- Animated Coarse-to-Fine Scan Sweep -->
+        <rect class="hb-scan" x="692" y="64" width="460" height="28" fill="url(#hb-scan)"/>
+
+        <!-- Local Proposal Decoy Boxes -->
+        <g stroke="#B8CAEE" stroke-opacity="0.44" stroke-width="0.95" fill="none">
+          <rect x="712" y="106" width="38" height="36"/>
+          <rect x="720" y="210" width="44" height="30"/>
+          <rect x="900" y="108" width="38" height="34"/>
+          <rect x="892" y="212" width="42" height="30"/>
+        </g>
+        <text x="712" y="101" class="hb-mono" font-size="8.0" fill="#8EA6CE">cand_02</text>
+        <text x="720" y="205" class="hb-mono" font-size="8.0" fill="#8EA6CE">cand_03</text>
+        <text x="900" y="103" class="hb-mono" font-size="8.0" fill="#8EA6CE">cand_04</text>
+        <text x="892" y="207" class="hb-mono" font-size="8.0" fill="#8EA6CE">cand_05</text>
+
+        <!-- Animated Candidate Tethers to Lock Center (830, 176) -->
+        <g stroke="#00F0FF" stroke-opacity="0.56" stroke-width="1" fill="none">
+          <line class="hb-tether" x1="750" y1="124" x2="830" y2="176"/>
+          <line class="hb-tether" x1="764" y1="225" x2="830" y2="176"/>
+          <line class="hb-tether" x1="900" y1="125" x2="830" y2="176"/>
+          <line class="hb-tether" x1="892" y1="227" x2="830" y2="176"/>
+        </g>
+        <g fill="#00F0FF">
+          <circle cx="750" cy="124" r="2.3"/>
+          <circle cx="764" cy="225" r="2.3"/>
+          <circle cx="900" cy="125" r="2.3"/>
+          <circle cx="892" cy="227" r="2.3"/>
+        </g>
+
+        <!-- Oscilloscope Crosshair Axes -->
+        <line x1="692" y1="176" x2="962" y2="176" stroke="#00F0FF" stroke-opacity="0.22" stroke-width="0.8"/>
+        <line x1="830" y1="86" x2="830" y2="264" stroke="#00F0FF" stroke-opacity="0.22" stroke-width="0.8"/>
+
+        <!-- Target Ping Rings -->
+        <circle class="hb-ping" cx="830" cy="176" r="44" fill="none" stroke="#00F0FF" stroke-width="1.25"/>
+        <circle cx="830" cy="176" r="50" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-dasharray="3 5" stroke-width="0.9"/>
+
+        <!-- Locked Isometric Cube Target -->
+        <g class="hb-lock">
+          <rect x="811" y="150" width="38" height="52" fill="none" stroke="#FF1E8A" stroke-opacity="0.72" stroke-width="1"/>
+          <rect x="813" y="149" width="38" height="52" fill="none" stroke="#00F0FF" stroke-opacity="0.72" stroke-width="1"/>
+          <rect x="816" y="155" width="28" height="42" fill="url(#hb-pink)" stroke="#FFFFFF" stroke-width="0.9"/>
+          <use href="#hb-knot" transform="translate(819.5, 162.5) scale(0.52)"/>
+          <path d="M806,162 V148 H820 M840,148 H854 V162 M854,190 V204 H840 M820,204 H806 V190" fill="none" stroke="#CCFF00" stroke-width="2.1" filter="url(#hb-glow)"/>
+        </g>
+
+        <!-- Whip-Zoom Ray Lines to Macro Loupe -->
+        <line x1="854" y1="148" x2="972" y2="96" stroke="#00F0FF" stroke-opacity="0.55" stroke-dasharray="4 3" stroke-width="1"/>
+        <line x1="854" y1="204" x2="972" y2="256" stroke="#00F0FF" stroke-opacity="0.55" stroke-dasharray="4 3" stroke-width="1"/>
+
+        <!-- Whip-Zoom Macro Loupe Inset -->
+        <g>
+          <rect x="972" y="96" width="168" height="160" fill="#0B0F1B" stroke="#00F0FF" stroke-width="1.35"/>
+          <rect x="973" y="97" width="166" height="158" fill="url(#hb-loupe-grid)"/>
+          <!-- Loupe Header -->
+          <rect x="973" y="97" width="166" height="19" fill="#082436"/>
+          <text x="981" y="110" class="hb-mono" font-size="8.6" font-weight="700" fill="#00F0FF" letter-spacing="0.4">1:1 NATIVE CROP</text>
+          <circle class="hb-live" cx="1129" cy="106.5" r="2.6" fill="#CCFF00"/>
+          <!-- Sub-pixel ruler ticks -->
+          <g stroke="#00F0FF" stroke-opacity="0.42" stroke-width="0.8">
+            <line x1="984" y1="120" x2="984" y2="124"/>
+            <line x1="1008" y1="120" x2="1008" y2="126"/>
+            <line x1="1032" y1="120" x2="1032" y2="124"/>
+            <line x1="1056" y1="120" x2="1056" y2="128"/>
+            <line x1="1080" y1="120" x2="1080" y2="124"/>
+            <line x1="1104" y1="120" x2="1104" y2="126"/>
+            <line x1="1128" y1="120" x2="1128" y2="124"/>
+          </g>
+          <!-- Magnified Target Cube inside Loupe -->
+          <rect x="1020" y="131" width="72" height="90" fill="url(#hb-pink)" stroke="#FFFFFF" stroke-width="1.2"/>
+          <path d="M1022,133 H1090 V162 Q1056,172 1022,162 Z" fill="#FFFFFF" fill-opacity="0.18"/>
+          <use href="#hb-knot" transform="translate(1030, 143) scale(1.30)"/>
+          <!-- Loupe Crosshair Ticks -->
+          <path d="M1014,142 V127 H1029 M1083,127 H1098 V142 M1098,210 V225 H1083 M1029,225 H1014 V210" fill="none" stroke="#CCFF00" stroke-width="1.8"/>
+          <!-- Loupe Footer -->
+          <rect x="973" y="236" width="166" height="19" fill="#070A13"/>
+          <line x1="973" y1="236" x2="1139" y2="236" stroke="#28395C" stroke-width="0.9"/>
+          <text x="1056" y="249" class="hb-mono" font-size="8.6" font-weight="700" fill="#EEF4FF" text-anchor="middle">RUST LUT <tspan fill="#CCFF00">0/41.6M</tspan> · EXACT</text>
+        </g>
+
+        <!-- Viewfinder Top HUD Bar -->
+        <rect x="692" y="64" width="460" height="22" fill="#09101E" fill-opacity="0.92"/>
+        <line x1="692" y1="86" x2="1152" y2="86" stroke="#28395C" stroke-width="0.9"/>
+        <circle class="hb-live" cx="705" cy="75" r="3" fill="#CCFF00" filter="url(#hb-glow)"/>
+        <text x="715" y="78.8" class="hb-mono" font-size="9.5" font-weight="700" fill="#FFFFFF" letter-spacing="0.5">8K OPTICAL VIEWFINDER // LOCK</text>
+        <rect x="1064" y="67" width="80" height="16" fill="#0D220D" stroke="#CCFF00" stroke-width="0.9"/>
+        <text x="1104" y="78.5" class="hb-mono" font-size="9.2" font-weight="700" fill="#CCFF00" text-anchor="middle">IoU 1.000</text>
+
+        <!-- Viewfinder Bottom Telemetry Strip -->
+        <rect x="692" y="264" width="460" height="24" fill="#09101E" fill-opacity="0.94"/>
+        <line x1="692" y1="264" x2="1152" y2="264" stroke="#28395C" stroke-width="1"/>
+        <text x="704" y="279.5" class="hb-mono" font-size="9.5" fill="#9CB3D8">CV_32S CCL · <tspan fill="#FFFFFF" font-weight="700">8x8 INTEGRAL</tspan> · 4-DIR GATE</text>
+        <text x="1140" y="279.5" class="hb-mono" font-size="9.8" font-weight="700" fill="#00F0FF" text-anchor="end">PHASE 4/4</text>
+      </g>
+      <rect x="692" y="64" width="460" height="224" fill="none" stroke="#00F0FF" stroke-opacity="0.72" stroke-width="1.15"/>
+      <path d="M688,74 V60 H702 M1142,60 H1156 V74 M1156,278 V292 H1142 M702,292 H688 V278" fill="none" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.25"/>
+
+      <!-- Causal Deletion SHOW -> HIDE Drop Meter -->
+      <g>
+        <rect x="692" y="298" width="460" height="88" fill="#0E0814" stroke="#FF1E8A" stroke-opacity="0.75" stroke-width="1.15"/>
+        <rect x="692" y="298" width="4" height="88" fill="#CCFF00"/>
+
+        <text x="706" y="317" class="hb-mono" font-size="9.2" font-weight="700" fill="#FFFFFF" letter-spacing="0.2">TOYS --find CAUSAL MASK DELETION</text>
+        <rect x="928" y="304" width="110" height="17" fill="#260718" stroke="#FF1E8A" stroke-opacity="0.8" stroke-width="0.9"/>
+        <text x="983" y="315.8" class="hb-mono" font-size="8.6" font-weight="700" fill="#FF7AB8" text-anchor="middle">2.02x FEWER TOK</text>
+        <rect x="1044" y="304" width="98" height="17" fill="#0E210C" stroke="#CCFF00" stroke-width="1"/>
+        <text x="1093" y="315.8" class="hb-mono" font-size="8.8" font-weight="700" fill="#CCFF00" text-anchor="middle">CAUSAL PROOF</text>
+
+        <!-- SHOW Row (0.97) -->
+        <text x="706" y="341" class="hb-mono" font-size="10.4" font-weight="700" fill="#CCFF00">SHOW</text>
+        <rect x="754" y="330" width="270" height="14" fill="#141826" stroke="#283554" stroke-width="0.8"/>
+        <rect x="754" y="330" width="262" height="14" fill="url(#hb-bar-show)" filter="url(#hb-glow)"/>
+        <g clip-path="url(#hb-show-clip)">
+          <rect class="hb-shim" x="754" y="330" width="58" height="14" fill="url(#hb-shim)"/>
+        </g>
+        <text x="1034" y="341" class="hb-mono" font-size="11.5" font-weight="700" fill="#CCFF00">0.97</text>
+        <text x="1142" y="341" class="hb-mono" font-size="9.6" fill="#9CB3D8" text-anchor="end">unmasked</text>
+
+        <!-- HIDE Row (0.07) -->
+        <text x="706" y="368" class="hb-mono" font-size="10.4" font-weight="700" fill="#FF7AB8">HIDE</text>
+        <rect x="754" y="357" width="270" height="14" fill="#141826" stroke="#3B1D34" stroke-width="0.8"/>
+        <rect class="hb-hide-pulse" x="754" y="357" width="18.9" height="14" fill="#FF1E8A" filter="url(#hb-glow)"/>
+        <!-- Dashed causal drop vector spanning 0.97 -> 0.07 across clean dark track -->
+        <line x1="777" y1="364" x2="1014" y2="364" stroke="#FF1E8A" stroke-opacity="0.45" stroke-dasharray="4 4" stroke-width="1.2"/>
+        <polygon points="780,360.5 774,364 780,367.5" fill="#FF1E8A" fill-opacity="0.85"/>
+        <circle class="hb-smil-motion" cx="781" cy="364" r="2.7" fill="#FF1E8A" filter="url(#hb-glow)">
+          <animate attributeName="cx" values="1014;781;781" keyTimes="0;0.58;1" dur="2.8s" repeatCount="indefinite"/>
+          <animate attributeName="opacity" values="0.95;0.95;0.15" keyTimes="0;0.62;1" dur="2.8s" repeatCount="indefinite"/>
+        </circle>
+        <text x="1034" y="368" class="hb-mono" font-size="11.5" font-weight="700" fill="#FF1E8A">0.07</text>
+        <text x="1142" y="368" class="hb-mono" font-size="9.8" font-weight="700" fill="#FF7AB8" text-anchor="end">Δ −0.90</text>
+      </g>
+    </g>
+  </g>
 </svg>

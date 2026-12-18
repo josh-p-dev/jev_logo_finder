@@ -62,7 +62,7 @@ Every handoff packet MUST contain **all 6 mandatory sections**:
 ## 3. Exact 5-Step Handshake Protocol (`Shift N -> Parent -> Shift N+1`)
 
 1. **Shift N Stabilizes & Writes Packet:**
-   - Finish or cleanly pause any atomic file write/commit, retire all intra-shift `/swarm` workers (`swarm{action:"kill"}`), confirm `0` dirty unowned locks, and write `SHIFT_HANDOFF.md` + `SHIFT_HANDOFF.json`.
+   - Finish or cleanly pause any atomic file write/commit, retire all intra-shift `/swarm` workers (`swarm{action:"kill"}`), confirm `0` dirty unowned locks, sync GitHub Issue/Epic state (`gh_board.py sync` + `gh issue comment` with checkpoint SHA on active tickets), and write `SHIFT_HANDOFF.md` + `SHIFT_HANDOFF.json`.
    - Run mechanical validation:
      ```powershell
      python -X utf8 "<PLUGIN_ROOT>/scripts/org_bus.py" validate --kind handoff --file "<shift_dir>/SHIFT_HANDOFF.json"

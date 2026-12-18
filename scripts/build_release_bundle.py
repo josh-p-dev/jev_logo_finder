@@ -26,7 +26,12 @@ from pathlib import Path, PurePosixPath
 
 DETERMINISTIC_ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 BUNDLE_NAME_PREFIX = "typesafe-logo-finder"
-DEFAULT_VERSION = "1.2.3"
+DEFAULT_VERSION = "1.3.0"
+SHA256SUMS_FILENAME = "SHA256SUMS.txt"
+
+# Internal repo-scoped org directories tracked in git (PR #145) that must be
+# cleanly omitted from end-user release ZIPs without failing packaging.
+EXCLUDED_BUNDLE_DIR_NAMES = frozenset({".agents", ".codex", ".ops"})
 
 RUST_MANIFEST_REL = PurePosixPath("rust/jev_fast/Cargo.toml")
 ALLOWED_RUST_LIB_NAMES = frozenset(
@@ -71,6 +76,7 @@ FORBIDDEN_SUFFIXES = (
     ".exp",
     ".lib",
 )
+NATIVE_LIB_SUFFIXES = (".dll", ".so", ".dylib")
 
 FORBIDDEN_EXACT_PATHS = frozenset(
     {
@@ -106,6 +112,7 @@ class BundleReport:
     has_launcher: bool
     has_tui: bool
     rust_libs: tuple[str, ...] = ()
+    sha256sums_path: Path | None = None
 
 
 def host_rust_lib_name(platform: str | None = None) -> str:
@@ -151,6 +158,91 @@ def read_project_version(root: Path) -> str:
     return DEFAULT_VERSION
 
 
+def is_excluded_bundle_path(rel: str) -> bool:
+    """Return True if tracked ``rel`` belongs to internal org dirs omitted from release ZIPs."""
+    if not rel or rel.startswith("/") or "\\" in rel:
+        return False
+    parts = PurePosixPath(rel).parts
+    return any(part.lower() in EXCLUDED_BUNDLE_DIR_NAMES for part in parts)
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest().lower()
+
+
+def write_sha256sums(
+    out_dir: Path,
+    asset_paths: Sequence[Path],
+    *,
+    filename: str = SHA256SUMS_FILENAME,
+) -> Path:
+    """Atomically write a deterministic ``SHA256SUMS.txt`` sorted by asset filename.
+
+    Format: ``<64-lowercase-hex-sha256>  <filename>\\n`` (UTF-8, LF).
+    Rejects empty inputs, missing/non-file paths, and duplicate basenames.
+    """
+    if not asset_paths:
+        raise ValueError("write_sha256sums requires at least one asset path.")
+    if (
+        not filename
+        or "/" in filename
+        or "\\" in filename
+        or filename in (".", "..")
+    ):
+        raise ValueError(f"Invalid SHA256SUMS manifest filename: {filename!r}")
+
+    target_dir = Path(out_dir).resolve()
+    target_path = target_dir / filename
+
+    entries: dict[str, str] = {}
+    for raw_asset in asset_paths:
+        asset = Path(raw_asset)
+        if not asset.exists() or not asset.is_file():
+            raise ValueError(f"Release asset does not exist or is not a file: {raw_asset}")
+        name = asset.name
+        if not name or any(ch in name for ch in ("\r", "\n")):
+            raise ValueError(f"Invalid asset filename for SHA256SUMS: {name!r}")
+        if (
+            asset.resolve() == target_path
+            or name == filename
+            or (target_path.exists() and asset.samefile(target_path))
+        ):
+            raise ValueError(
+                f"SHA256SUMS manifest destination collides with input asset: {raw_asset}"
+            )
+        if name in entries:
+            raise ValueError(
+                f"Duplicate asset filename in SHA256SUMS manifest: {name!r}"
+            )
+        entries[name] = _sha256_file(asset)
+
+    lines = [f"{digest}  {name}\n" for name, digest in sorted(entries.items())]
+    payload = "".join(lines).encode("utf-8")
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".sha256sums-", suffix=".tmp", dir=str(target_dir)
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, target_path)
+    except BaseException:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
+    return target_path
+
+
 def is_forbidden_archive_path(rel: str) -> str | None:
     """Return a reason string if ``rel`` must never enter a release zip."""
     if not rel or rel.startswith("/") or "\\" in rel:
@@ -176,6 +268,10 @@ def is_forbidden_archive_path(rel: str) -> str | None:
         return f"Forbidden path name '{name}' in {rel}"
     if name_lower.startswith(".env"):
         return f"Forbidden environment file: {rel}"
+    if name_lower.endswith(NATIVE_LIB_SUFFIXES) and not (
+        len(parts) == 1 and name_lower in ALLOWED_RUST_LIB_NAMES
+    ):
+        return f"Forbidden native binary archive path: {rel}"
     if (
         name_lower in FORBIDDEN_FILE_NAMES
         or name_lower.endswith(FORBIDDEN_SUFFIXES)
@@ -314,6 +410,8 @@ def build_release_bundle(
     out_dir: Path | None = None,
     output_path: Path | None = None,
     write_sha256: bool = True,
+    write_sha256sums_manifest: bool = False,
+    sha256sums_assets: Sequence[Path] = (),
     require_launcher: bool = False,
     rust_mode: str = "auto",
     rust_libs: Sequence[Path] = (),
@@ -343,7 +441,7 @@ def build_release_bundle(
         reason = is_forbidden_archive_path(rel)
         if reason is not None:
             forbidden_hits.append(reason)
-        elif PurePosixPath(rel).name.lower() in ALLOWED_RUST_LIB_NAMES:
+        elif PurePosixPath(rel).name.lower().endswith(NATIVE_LIB_SUFFIXES):
             forbidden_hits.append(
                 f"Tracked native binary must not be committed in git: {rel}"
             )
@@ -353,7 +451,13 @@ def build_release_bundle(
             + "\n".join(forbidden_hits)
         )
 
-    tracked_set = {rel for rel, _ in tracked}
+    bundle_tracked = [
+        (rel, git_mode)
+        for rel, git_mode in tracked
+        if not is_excluded_bundle_path(rel)
+    ]
+
+    tracked_set = {rel for rel, _ in bundle_tracked}
     missing_core = [req for req in CORE_REQUIRED_FILES if req not in tracked_set]
     if missing_core:
         raise ValueError(
@@ -384,7 +488,7 @@ def build_release_bundle(
 
     # Build a single deterministically sorted list of (archive_rel, disk_path, unix_mode).
     archive_entries: list[tuple[str, Path, int]] = []
-    for rel, git_mode in tracked:
+    for rel, git_mode in bundle_tracked:
         full_path = root / PurePosixPath(rel)
         if not full_path.is_file() or full_path.is_symlink():
             raise ValueError(f"Tracked file missing or is a symlink on disk: {rel}")
@@ -458,6 +562,12 @@ def build_release_bundle(
             f"{digest}  {final_zip.name}\n", encoding="utf-8", newline="\n"
         )
 
+    sha256sums_path: Path | None = None
+    if write_sha256sums_manifest or sha256sums_assets:
+        sha256sums_path = write_sha256sums(
+            final_zip.parent, [final_zip, *sha256sums_assets]
+        )
+
     return BundleReport(
         archive_path=final_zip,
         checksum_path=checksum_path,
@@ -468,6 +578,7 @@ def build_release_bundle(
         has_launcher=has_launcher,
         has_tui=has_tui,
         rust_libs=tuple(name for name, _ in bundled_rust),
+        sha256sums_path=sha256sums_path,
     )
 
 
@@ -501,6 +612,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-sha256",
         action="store_true",
         help="Skip writing the companion .sha256 file.",
+    )
+    parser.add_argument(
+        "--sha256sums",
+        action="store_true",
+        help=(
+            "Write a deterministic SHA256SUMS.txt manifest in the output directory "
+            "covering the built release ZIP (and any --sha256sums-assets paths)."
+        ),
+    )
+    parser.add_argument(
+        "--sha256sums-assets",
+        "--sha256sums-asset",
+        dest="sha256sums_assets",
+        action="extend",
+        nargs="+",
+        type=Path,
+        default=[],
+        help=(
+            "Additional release asset path(s) (e.g., .whl, .tar.gz, jev_fast.dll) to "
+            "include in SHA256SUMS.txt alongside the built release ZIP (implies --sha256sums)."
+        ),
     )
     parser.add_argument(
         "--require-launcher",
@@ -547,6 +679,8 @@ def main(argv: list[str] | None = None) -> int:
             out_dir=args.out_dir,
             output_path=args.output,
             write_sha256=not args.no_sha256,
+            write_sha256sums_manifest=args.sha256sums,
+            sha256sums_assets=args.sha256sums_assets,
             require_launcher=args.require_launcher,
             rust_mode=args.rust_mode,
             rust_libs=args.rust_libs,
@@ -568,6 +702,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if report.checksum_path is not None:
         print(f"    checksum={report.checksum_path}")
+    if report.sha256sums_path is not None:
+        print(f"    sha256sums={report.sha256sums_path}")
     return 0
 
 

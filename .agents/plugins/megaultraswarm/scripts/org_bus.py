@@ -32,7 +32,14 @@ if str(_THIS_DIR) not in sys.path:
 
 import pcp_engine  # noqa: E402
 
-# Hard model policy below L0: 0% Carbon, 0% Flash-Lite, 0% Claude.
+# Canonical Org Model Tiering (0% Carbon, 0% Flash-Lite, 0% Claude):
+#   L0: gemini-4-neon-high | Default L1: gemini-4-neon-medium
+#   Default L2: gemini-4-hydrogen-high | Default Subagent/Helper: gemini-4-hydrogen-medium
+DEFAULT_L0_MODEL = "gemini-4-neon-high"
+DEFAULT_L1_MODEL = "gemini-4-neon-medium"
+DEFAULT_L2_MODEL = "gemini-4-hydrogen-high"
+DEFAULT_SUBAGENT_MODEL = "gemini-4-hydrogen-medium"
+
 ALLOWED_CHILD_MODELS = frozenset({
     "gemini-4-neon-xhigh",
     "gemini-4-neon-high",
@@ -44,13 +51,11 @@ ALLOWED_CHILD_MODELS = frozenset({
     "gemini-4-hydrogen-low",
 })
 ALLOWED_L0_MODELS = frozenset({
-    "gemini-4-carbon-xhigh",
-    "gemini-4-carbon-high",
-    "gemini-4-carbon-medium",
-    "gemini-4-carbon-low",
+    "gemini-4-neon-high",
+    "gemini-4-neon-xhigh",
 })
 BANNED_MODEL_SUBSTRINGS = ("carbon", "flash_lite", "flash-lite", "claude", "anthropic", "opus", "sonnet", "haiku")
-UNIVERSAL_BANNED_SUBSTRINGS = ("flash_lite", "flash-lite", "claude", "anthropic", "opus", "sonnet", "haiku")
+UNIVERSAL_BANNED_SUBSTRINGS = ("carbon", "flash_lite", "flash-lite", "claude", "anthropic", "opus", "sonnet", "haiku")
 VALID_DONE_STATUSES = frozenset({"completed", "blocked", "handoff_requested"})
 VALID_TRIGGER_LEVELS = frozenset({"yellow", "red", "phase_boundary", "emergency_recovery"})
 
@@ -134,7 +139,7 @@ def validate_child_model(model: str, *, allow_l0: bool = False) -> None:
     allowed = (ALLOWED_CHILD_MODELS | ALLOWED_L0_MODELS) if allow_l0 else ALLOWED_CHILD_MODELS
     if model not in allowed:
         raise ValueError(
-            f"Model {model!r} forbidden (allow_l0={allow_l0}; 0% Carbon below L0, 0% Flash-Lite, 0% Claude). "
+            f"Model {model!r} forbidden (allow_l0={allow_l0}; 0% Carbon, 0% Flash-Lite, 0% Claude). "
             f"Allowed values: {sorted(allowed)}."
         )
 
@@ -243,6 +248,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
             or os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "")
         )
         card_out = out_dir / "pcp_card.json"
+        epic_str = str(entry.get("epic_issue") or manifest.get("epic_issue") or "")
+        ticket_str = str(entry.get("ticket_issue") or "")
         _, written_cards = pcp_engine.mint_shift_card(
             conversation_id=cid,
             level=pcp_level,
@@ -256,8 +263,8 @@ def cmd_launch(args: argparse.Namespace) -> int:
             deliverable_path=str(entry.get("deliverable_path") or (out_dir / "deliverable.md")),
             done_sentinel=str(entry.get("done_sentinel") or (out_dir / "DONE.json")),
             handoff_file=str(entry.get("handoff_file") or ""),
-            epic_issue=str(entry.get("epic_issue") or manifest.get("epic_issue") or ""),
-            ticket_issue=str(entry.get("ticket_issue") or ""),
+            epic_issue=epic_str,
+            ticket_issue=ticket_str,
             custom_layers=list(entry.get("custom_layers") or []),
             custom_pins=list(entry.get("pcp_pins") or []),
             output_card=card_out,
@@ -268,6 +275,15 @@ def cmd_launch(args: argparse.Namespace) -> int:
         entry["pcp_role"] = pcp_role
         entry["pcp_card_path"] = str(card_out)
         entry["pcp_card_indices"] = [str(p) for p in written_cards]
+        if not getattr(args, "no_gh_sync", False):
+            entry["gh_sync"] = _auto_claim_github_issue(
+                epic_issue=epic_str,
+                ticket_issue=ticket_str,
+                slot=entry["slot"],
+                level=pcp_level,
+                cid=cid,
+                repo_root=args.repo_root or "",
+            )
 
         launched += 1
         _atomic_write_json(spec_path, manifest)
@@ -349,6 +365,15 @@ def cmd_launch_one(args: argparse.Namespace) -> int:
     rec["pcp_role"] = pcp_role
     rec["pcp_card_path"] = str(card_out)
     rec["pcp_card_indices"] = [str(p) for p in written_cards]
+    if not getattr(args, "no_gh_sync", False):
+        rec["gh_sync"] = _auto_claim_github_issue(
+            epic_issue=str(args.epic or ""),
+            ticket_issue=str(args.issue or ""),
+            slot=args.slot,
+            level=pcp_level,
+            cid=cid,
+            repo_root=args.repo_root or "",
+        )
     if args.registry_json:
         reg_path = pathlib.Path(args.registry_json).resolve()
         reg = json.loads(reg_path.read_text(encoding="utf-8-sig")) if reg_path.is_file() else {"project_id": proj_id, "conversations": []}
@@ -357,6 +382,42 @@ def cmd_launch_one(args: argparse.Namespace) -> int:
 
     print(json.dumps(rec), flush=True)
     return 0
+
+
+def _auto_claim_github_issue(
+    *,
+    epic_issue: str,
+    ticket_issue: str,
+    slot: str,
+    level: str,
+    cid: str,
+    repo_root: str = "",
+) -> dict[str, Any]:
+    """Automatically mark bound GitHub Ticket/Epic `status:in-progress` (+ Project v2) on shift spawn."""
+    raw_target = str(ticket_issue or epic_issue or "").strip().lstrip("#")
+    if not raw_target.isdigit():
+        return {"claimed": False, "reason": "no_bound_issue"}
+    gh_script = pathlib.Path(__file__).resolve().parent / "gh_board.py"
+    if not gh_script.is_file():
+        return {"claimed": False, "reason": "gh_board_missing"}
+    note = f"Auto-claimed by `{level}` `/swarm` shift `{slot}` (`{cid}`) via `org_bus.py`."
+    if ticket_issue and epic_issue and str(ticket_issue).lstrip("#") != str(epic_issue).lstrip("#"):
+        note += f" (Parent Epic #{str(epic_issue).lstrip('#')})"
+    cwd = str(pathlib.Path(repo_root).resolve()) if repo_root else None
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(gh_script), "transition", "--issue", raw_target, "--status", "in-progress", "--comment", note],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=20,
+        )
+        if proc.returncode == 0:
+            return {"claimed": True, "issue": int(raw_target)}
+        return {"claimed": False, "issue": int(raw_target), "error": (proc.stderr or proc.stdout).strip()[:240]}
+    except Exception as exc:
+        return {"claimed": False, "issue": int(raw_target), "error": str(exc)[:240]}
 
 
 def get_conv_state(cid: str) -> str:
@@ -603,15 +664,18 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def _run_self_test() -> int:
-    # 1. Model policy enforcement
-    validate_child_model("gemini-4-neon-xhigh")
-    validate_child_model("gemini-4-hydrogen-high")
+    # 1. Model policy enforcement (L0=neon-high, L1=neon-medium, L2=hydrogen-high, subagent=hydrogen-medium; 0% Carbon)
+    validate_child_model(DEFAULT_L0_MODEL, allow_l0=True)
+    validate_child_model(DEFAULT_L1_MODEL)
+    validate_child_model(DEFAULT_L2_MODEL)
+    validate_child_model(DEFAULT_SUBAGENT_MODEL)
     for bad in ("gemini-4-carbon-high", "flash_lite", "claude-opus-4"):
-        try:
-            validate_child_model(bad)
-            raise AssertionError(f"Expected rejection for {bad}")
-        except ValueError:
-            pass
+        for l0_flag in (False, True):
+            try:
+                validate_child_model(bad, allow_l0=l0_flag)
+                raise AssertionError(f"Expected rejection for {bad} (allow_l0={l0_flag})")
+            except ValueError:
+                pass
     # 2. Project ID resolution from .ops/ORG_CONFIG.json
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td) / "proj"
@@ -693,6 +757,7 @@ def main() -> int:
     p_launch.add_argument("--repo-root", default="")
     p_launch.add_argument("--shifts-dir", default="")
     p_launch.add_argument("--force-relaunch", action="store_true")
+    p_launch.add_argument("--no-gh-sync", action="store_true", help="Skip automatic GitHub Issue status:in-progress claim on spawn")
     p_launch.set_defaults(func=cmd_launch)
 
     p_one = sub.add_parser("launch-one")
@@ -715,7 +780,8 @@ def main() -> int:
     p_one.add_argument("--custom-layer", action="append", default=[], help="Extra PCP layer path or inline note (repeatable)")
     p_one.add_argument("--repo-root", default="", help="Workspace root for shift card index lookup")
     p_one.add_argument("--shifts-dir", default="", help="Override shifts index directory")
-    p_one.add_argument("--allow-l0-model", action="store_true", help="Allow Carbon models strictly for L0 shift rotation (--level L0 required)")
+    p_one.add_argument("--allow-l0-model", action="store_true", help="Allow L0-tier model (gemini-4-neon-high) for L0 shift rotation (--level L0 required)")
+    p_one.add_argument("--no-gh-sync", action="store_true", help="Skip automatic GitHub Issue status:in-progress claim on spawn")
     p_one.set_defaults(func=cmd_launch_one)
 
     p_status = sub.add_parser("status")

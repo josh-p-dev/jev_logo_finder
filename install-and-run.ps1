@@ -17,8 +17,9 @@ $ErrorActionPreference = 'Stop'
 
 $RepoOwner = 'josh-p-dev'
 $RepoName = 'jev_logo_finder'
-$TargetVersion = '1.2.3'
-$DefaultReleaseZipUrl = "https://github.com/$RepoOwner/$RepoName/releases/latest/download/typesafe-logo-finder-v1.2.3.zip"
+$TargetVersion = '1.3.0'
+$DefaultReleaseZipUrl = "https://github.com/$RepoOwner/$RepoName/releases/download/v1.3.0/typesafe-logo-finder-v1.3.0.zip"
+$DefaultSha256SumsUrl = "https://github.com/$RepoOwner/$RepoName/releases/download/v1.3.0/SHA256SUMS.txt"
 $DefaultMainZipUrl = "https://github.com/$RepoOwner/$RepoName/archive/refs/heads/main.zip"
 
 function Write-Banner {
@@ -91,6 +92,28 @@ function Invoke-SafeDownload {
         [string]$Uri,
         [string]$OutFile
     )
+    if ([string]::IsNullOrWhiteSpace($Uri)) {
+        throw 'Download URI or local path must not be empty.'
+    }
+    $trimmedUri = $Uri.Trim()
+
+    if ($trimmedUri -match '^[Ff][Ii][Ll][Ee]://') {
+        $localPath = ([System.Uri]$trimmedUri).LocalPath
+        if (-not (Test-Path -LiteralPath $localPath -PathType Leaf)) {
+            throw "Local file not found: $localPath"
+        }
+        Copy-Item -LiteralPath $localPath -Destination $OutFile -Force
+        return
+    }
+
+    if ($trimmedUri -notmatch '^[A-Za-z][A-Za-z0-9+.-]*://') {
+        if (-not (Test-Path -LiteralPath $trimmedUri -PathType Leaf)) {
+            throw "Local file not found: $trimmedUri"
+        }
+        Copy-Item -LiteralPath $trimmedUri -Destination $OutFile -Force
+        return
+    }
+
     try {
         [Net.ServicePointManager]::SecurityProtocol =
             [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -99,7 +122,7 @@ function Invoke-SafeDownload {
     }
 
     $params = @{
-        Uri     = $Uri
+        Uri     = $trimmedUri
         OutFile = $OutFile
         Headers = @{ 'User-Agent' = 'typesafe-logo-finder-installer/1.0' }
     }
@@ -115,44 +138,274 @@ function Invoke-SafeDownload {
     }
 }
 
+function Get-ArchiveFileName {
+    param([string]$Source)
+    $clean = ($Source.Trim() -split '[?#]', 2)[0]
+    if ($clean -match '^(?:.*[/\\])([^/\\]+)$') {
+        return $Matches[1]
+    }
+    return $clean
+}
+
+function Get-SiblingChecksumUrls {
+    param([string]$Source)
+    $clean = ($Source.Trim() -split '[?#]', 2)[0]
+    if ($clean -match '^(.*[/\\])([^/\\]+)$') {
+        $prefix = $Matches[1]
+        $fileName = $Matches[2]
+        return @("${prefix}SHA256SUMS.txt", "${prefix}${fileName}.sha256")
+    }
+    return @('SHA256SUMS.txt', "${clean}.sha256")
+}
+
+function Resolve-ExpectedSha256FromManifest {
+    param(
+        [string]$ManifestPath,
+        [string]$ArchiveFileName
+    )
+    if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
+        throw "Checksum manifest file not found: $ManifestPath"
+    }
+    $rawLines = @(Get-Content -LiteralPath $ManifestPath -Encoding UTF8)
+    $foundHash = $null
+    $lineNo = 0
+    foreach ($rawLine in $rawLines) {
+        $lineNo++
+        if ($null -eq $rawLine) { continue }
+        $line = ([string]$rawLine).Trim()
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        if ($line.StartsWith('#')) { continue }
+        if ($line -notmatch '^([0-9A-Fa-f]{64})[ \t]+(.+)$') {
+            throw "Malformed SHA-256 manifest entry at line ${lineNo}: $line"
+        }
+        $digest = $Matches[1].ToLowerInvariant()
+        $entryName = $Matches[2].Trim()
+        if ($entryName.StartsWith('*')) {
+            $entryName = $entryName.Substring(1)
+        }
+        if ($entryName.StartsWith('./')) {
+            $entryName = $entryName.Substring(2)
+        }
+        if ([string]::Equals($entryName, $ArchiveFileName, [System.StringComparison]::Ordinal)) {
+            if ($null -ne $foundHash -and -not [string]::Equals($foundHash, $digest, [System.StringComparison]::Ordinal)) {
+                throw "Conflicting SHA-256 entries for '$ArchiveFileName' in checksum manifest."
+            }
+            $foundHash = $digest
+        }
+    }
+    if ([string]::IsNullOrEmpty($foundHash)) {
+        throw "Checksum manifest does not contain an entry for '$ArchiveFileName'."
+    }
+    return $foundHash
+}
+
+function Get-Sha256Hex {
+    param([string]$LiteralPath)
+    $resolved = (Resolve-Path -LiteralPath $LiteralPath).Path
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($resolved)
+        try {
+            $hashBytes = $sha.ComputeHash($stream)
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+    return ([System.BitConverter]::ToString($hashBytes).Replace('-', '').ToLowerInvariant())
+}
+
+function Resolve-VenvPython {
+    param([string]$VenvDir)
+    $winCandidate = Join-Path $VenvDir 'Scripts\python.exe'
+    if (Test-Path -LiteralPath $winCandidate -PathType Leaf) {
+        return $winCandidate
+    }
+    $posixCandidate = Join-Path $VenvDir 'bin/python'
+    if (Test-Path -LiteralPath $posixCandidate -PathType Leaf) {
+        return $posixCandidate
+    }
+    return $winCandidate
+}
+
+function Expand-ZipArchive {
+    param(
+        [string]$ZipPath,
+        [string]$DestinationPath
+    )
+    if (Test-Path -LiteralPath $DestinationPath) {
+        Remove-Item -LiteralPath $DestinationPath -Recurse -Force
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
+    [System.IO.Compression.ZipFile]::ExtractToDirectory(
+        (Resolve-Path -LiteralPath $ZipPath).Path,
+        $DestinationPath
+    )
+}
+
 function Install-RepoBundle {
     param([string]$TargetDir)
 
+    $customArchiveUrl = $env:TYPESAFE_LOGO_FINDER_ARCHIVE_URL
+    $expectedShaEnv = $env:TYPESAFE_LOGO_FINDER_EXPECTED_SHA256
+    $shaSumsUrlEnv = $env:TYPESAFE_LOGO_FINDER_SHA256SUMS_URL
+    $allowUnverifiedMain = [string]::Equals(
+        [string]$env:TYPESAFE_LOGO_FINDER_ALLOW_UNVERIFIED_MAIN,
+        '1',
+        [System.StringComparison]::Ordinal
+    )
+
+    $isCustomArchive = -not [string]::IsNullOrWhiteSpace($customArchiveUrl)
+    $hasDirectSha = -not [string]::IsNullOrWhiteSpace($expectedShaEnv)
+    $hasExplicitManifest = -not [string]::IsNullOrWhiteSpace($shaSumsUrlEnv)
+    $canFallbackToMain = (-not $isCustomArchive) -and (-not $hasDirectSha) -and (-not $hasExplicitManifest) -and $allowUnverifiedMain
+
+    $directExpectedSha = $null
+    if ($hasDirectSha) {
+        $trimmedSha = $expectedShaEnv.Trim()
+        if ($trimmedSha -notmatch '^[0-9A-Fa-f]{64}$') {
+            throw "Invalid TYPESAFE_LOGO_FINDER_EXPECTED_SHA256 value: expected a 64-character hexadecimal SHA-256 digest."
+        }
+        $directExpectedSha = $trimmedSha.ToLowerInvariant()
+    }
+
     $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("typesafe-logo-finder-" + [Guid]::NewGuid().ToString('N'))
     $zipFile = Join-Path $tempRoot 'bundle.zip'
+    $manifestFile = Join-Path $tempRoot 'SHA256SUMS.txt'
     $extractDir = Join-Path $tempRoot 'extracted'
-    New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
 
     try {
-        $urls = @()
-        if (-not [string]::IsNullOrWhiteSpace($env:TYPESAFE_LOGO_FINDER_ARCHIVE_URL)) {
-            $urls += $env:TYPESAFE_LOGO_FINDER_ARCHIVE_URL
-        } else {
-            $urls += $DefaultReleaseZipUrl
-            $urls += $DefaultMainZipUrl
+        $primaryUrl = if ($isCustomArchive) { $customArchiveUrl.Trim() } else { $DefaultReleaseZipUrl }
+        $archiveFileName = Get-ArchiveFileName -Source $primaryUrl
+        $usingUnverifiedMain = $false
+
+        Write-Step '1/3' "Downloading release bundle from $primaryUrl ..."
+        $primaryDownloaded = $false
+        $primaryError = $null
+        try {
+            Invoke-SafeDownload -Uri $primaryUrl -OutFile $zipFile
+            if ((Test-Path -LiteralPath $zipFile -PathType Leaf) -and ((Get-Item -LiteralPath $zipFile).Length -gt 0)) {
+                $primaryDownloaded = $true
+            } else {
+                $primaryError = 'Downloaded archive was empty.'
+            }
+        } catch {
+            $primaryError = $_.Exception.Message
         }
 
-        $downloadedFrom = $null
-        $lastError = $null
-        foreach ($url in $urls) {
-            Write-Step '1/3' "Downloading release bundle from $url ..."
-            try {
-                Invoke-SafeDownload -Uri $url -OutFile $zipFile
-                if ((Test-Path -LiteralPath $zipFile -PathType Leaf) -and ((Get-Item -LiteralPath $zipFile).Length -gt 0)) {
-                    $downloadedFrom = $url
-                    break
+        if (-not $primaryDownloaded) {
+            Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
+            if ($canFallbackToMain) {
+                Write-WarnLine "Could not fetch tagged release $primaryUrl ($primaryError)."
+                Write-WarnLine "TYPESAFE_LOGO_FINDER_ALLOW_UNVERIFIED_MAIN=1 is set: falling back to UNVERIFIED $DefaultMainZipUrl (SHA-256 verification bypassed!)."
+                Invoke-SafeDownload -Uri $DefaultMainZipUrl -OutFile $zipFile
+                if (-not ((Test-Path -LiteralPath $zipFile -PathType Leaf) -and ((Get-Item -LiteralPath $zipFile).Length -gt 0))) {
+                    throw "Failed to download unverified main archive from $DefaultMainZipUrl."
                 }
-            } catch {
-                $lastError = $_.Exception.Message
-                Write-WarnLine "Could not fetch $url ($lastError); trying fallback..."
+                $usingUnverifiedMain = $true
+            } else {
+                $hint = if (-not $isCustomArchive) {
+                    ' (Unverified main.zip fallback is disabled; set TYPESAFE_LOGO_FINDER_ALLOW_UNVERIFIED_MAIN=1 to override.)'
+                } else {
+                    ''
+                }
+                throw "Failed to download release archive from $primaryUrl ($primaryError).$hint"
             }
         }
 
-        if (-not $downloadedFrom) {
-            throw "Failed to download release archive from GitHub. Last error: $lastError"
+        if (-not $usingUnverifiedMain) {
+            $expectedSha = $null
+            if ($null -ne $directExpectedSha) {
+                $expectedSha = $directExpectedSha
+            } elseif ($hasExplicitManifest) {
+                $manifestUrl = $shaSumsUrlEnv.Trim()
+                Write-Step '1/3' "Fetching SHA-256 checksum manifest from $manifestUrl ..."
+                try {
+                    Invoke-SafeDownload -Uri $manifestUrl -OutFile $manifestFile
+                } catch {
+                    Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
+                    throw "Failed to download checksum manifest from $manifestUrl ($($_.Exception.Message)). Deleted unverified archive and aborted before extraction."
+                }
+                try {
+                    $expectedSha = Resolve-ExpectedSha256FromManifest -ManifestPath $manifestFile -ArchiveFileName $archiveFileName
+                } catch {
+                    Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
+                    throw "$($_.Exception.Message) Deleted unverified archive and aborted before extraction."
+                }
+            } elseif ($isCustomArchive) {
+                $siblings = @(Get-SiblingChecksumUrls -Source $primaryUrl)
+                $manifestFetched = $false
+                foreach ($sibUrl in $siblings) {
+                    try {
+                        Invoke-SafeDownload -Uri $sibUrl -OutFile $manifestFile
+                        if (Test-Path -LiteralPath $manifestFile -PathType Leaf) {
+                            $manifestFetched = $true
+                            Write-Step '1/3' "Loaded sibling checksum manifest from $sibUrl"
+                            break
+                        }
+                    } catch {
+                        Remove-Item -LiteralPath $manifestFile -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                if (-not $manifestFetched) {
+                    Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
+                    throw "Failed to fetch checksum manifest for '$archiveFileName' (tried $($siblings[0]) and $($siblings[1])). Deleted unverified archive and aborted before extraction."
+                }
+                try {
+                    $expectedSha = Resolve-ExpectedSha256FromManifest -ManifestPath $manifestFile -ArchiveFileName $archiveFileName
+                } catch {
+                    Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
+                    throw "$($_.Exception.Message) Deleted unverified archive and aborted before extraction."
+                }
+            } else {
+                Write-Step '1/3' "Fetching SHA-256 checksum manifest from $DefaultSha256SumsUrl ..."
+                $manifestFetched = $false
+                $manifestErr = $null
+                try {
+                    Invoke-SafeDownload -Uri $DefaultSha256SumsUrl -OutFile $manifestFile
+                    if (Test-Path -LiteralPath $manifestFile -PathType Leaf) {
+                        $manifestFetched = $true
+                    }
+                } catch {
+                    $manifestErr = $_.Exception.Message
+                }
+
+                if (-not $manifestFetched) {
+                    Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
+                    if ($canFallbackToMain) {
+                        Write-WarnLine "Could not fetch checksum manifest $DefaultSha256SumsUrl ($manifestErr)."
+                        Write-WarnLine "TYPESAFE_LOGO_FINDER_ALLOW_UNVERIFIED_MAIN=1 is set: falling back to UNVERIFIED $DefaultMainZipUrl (SHA-256 verification bypassed!)."
+                        Invoke-SafeDownload -Uri $DefaultMainZipUrl -OutFile $zipFile
+                        if (-not ((Test-Path -LiteralPath $zipFile -PathType Leaf) -and ((Get-Item -LiteralPath $zipFile).Length -gt 0))) {
+                            throw "Failed to download unverified main archive from $DefaultMainZipUrl."
+                        }
+                        $usingUnverifiedMain = $true
+                    } else {
+                        throw "Failed to download SHA-256 checksum manifest from $DefaultSha256SumsUrl ($manifestErr). Deleted unverified archive and aborted before extraction (set TYPESAFE_LOGO_FINDER_ALLOW_UNVERIFIED_MAIN=1 to explicitly allow unverified main.zip fallback)."
+                    }
+                } else {
+                    try {
+                        $expectedSha = Resolve-ExpectedSha256FromManifest -ManifestPath $manifestFile -ArchiveFileName $archiveFileName
+                    } catch {
+                        Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
+                        throw "$($_.Exception.Message) Deleted unverified archive and aborted before extraction."
+                    }
+                }
+            }
+
+            if (-not $usingUnverifiedMain) {
+                $actualSha = Get-Sha256Hex -LiteralPath $zipFile
+                if (-not [string]::Equals($actualSha, $expectedSha, [System.StringComparison]::Ordinal)) {
+                    Remove-Item -LiteralPath $zipFile -Force -ErrorAction SilentlyContinue
+                    throw "SHA-256 verification failed for '$archiveFileName'! Expected: $expectedSha | Actual: $actualSha. Deleted unverified archive and aborted before extraction."
+                }
+                Write-Ok "Verified SHA-256 for $archiveFileName ($actualSha)"
+            }
         }
 
-        Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force
+        Expand-ZipArchive -ZipPath $zipFile -DestinationPath $extractDir
 
         $sourceDir = $null
         if (Test-RepoRoot $extractDir) {
@@ -293,7 +546,7 @@ function Invoke-TypesafeInstaller {
     }
 
     $venvDir = Join-Path $repoRoot '.venv'
-    $venvPython = Join-Path $venvDir 'Scripts\python.exe'
+    $venvPython = Resolve-VenvPython -VenvDir $venvDir
     $reqFile = Join-Path $repoRoot 'requirements.txt'
     $stampFile = Join-Path $venvDir '.deps.sha256'
 
@@ -312,6 +565,7 @@ function Invoke-TypesafeInstaller {
             } finally {
                 $ErrorActionPreference = $prevPref
             }
+            $venvPython = Resolve-VenvPython -VenvDir $venvDir
             if ($uvCode -ne 0 -or -not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
                 Write-WarnLine 'uv venv did not succeed; falling back to local Python 3.10+...'
                 $uvExe = $null
@@ -328,6 +582,7 @@ function Invoke-TypesafeInstaller {
             Write-Step '2/3' "Creating isolated .venv with Python $($pyInfo.Version) (global Python stays untouched)..."
             $pyPrefix = @($pyInfo.Prefix)
             & $pyInfo.Exe @pyPrefix -m venv $venvDir
+            $venvPython = Resolve-VenvPython -VenvDir $venvDir
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
                 Write-FailLine "Failed to create virtual environment at $venvDir."
                 $script:InstallerExitCode = 1
@@ -339,7 +594,7 @@ function Invoke-TypesafeInstaller {
         Write-Step '2/3' "Reusing isolated .venv at $venvDir"
     }
 
-    $reqHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $reqFile).Hash.ToLowerInvariant()
+    $reqHash = Get-Sha256Hex -LiteralPath $reqFile
     $existingHash = ''
     if (Test-Path -LiteralPath $stampFile -PathType Leaf) {
         $existingHash = (Get-Content -LiteralPath $stampFile -Raw -ErrorAction SilentlyContinue).Trim().ToLowerInvariant()

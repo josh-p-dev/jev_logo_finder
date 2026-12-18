@@ -76,6 +76,13 @@ def build_session_injection(payload: dict[str, Any]) -> dict[str, Any]:
     auth = mission.get("authorized_by", "unknown")
     updated = mission.get("updated_utc", "unknown")
     header_bits.append(f"Authority: status=active rev={rev} authorized_by={auth} updated_utc={updated}")
+    org_cfg = pcp_engine.load_org_config(ws_root)
+    if str(org_cfg.get("github_repo") or "").strip():
+        header_bits.append(
+            f"GitHub Board Mandate ({org_cfg['github_repo']}): Keep GitHub Issues & Project v2 continuously updated via "
+            "`gh_board.py` (`board` + `sync` on wake-up; `--epic`/`--issue` on `org_bus.py` spawns; `create` for deferred findings; "
+            "`transition --status in-review` on PR open; `transition --status done --close` + `sync` on merge) — never wait to be reminded!"
+        )
 
     current_path, board_status = pcp_engine.resolve_validated_board_path(ws_root)
     if board_status != "ok" or current_path is None:

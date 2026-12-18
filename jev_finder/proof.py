@@ -9,9 +9,44 @@ import numpy as np
 
 from jev_finder.fast_cv import ink_layers
 from jev_finder.finder import foreground, grid_of, make_tiles, read_image
-from jev_finder.windows import ink_layers as legacy_ink_layers
 
 WHITE, MINT, MUTED = (248, 248, 248), (184, 255, 105), (186, 171, 166)
+
+
+def legacy_ink_layers(image):
+    """Un-gated whitened color-difference ink projection for legacy proof reports.
+
+    Preserves replay compatibility for historical reports whose candidate ``layer``
+    index refers to a color channel filtered out by ``fast_cv.ink_layers`` spatial
+    coherence gating.
+    """
+    if image.ndim != 3 or image.shape[2] < 3:
+        return
+    bgr = image[:, :, :3] if image.shape[2] > 3 else image
+    sample = (
+        cv.resize(bgr, (72, 72), interpolation=cv.INTER_NEAREST)
+        .reshape(-1, 3)
+        .astype(np.float32)
+    )
+    background = np.median(sample, axis=0)
+    sample -= background
+    values, vectors = np.linalg.eigh(sample.T @ sample)
+    keep = values > 0.01 * values[-1]
+    if keep.sum() < 2:
+        return
+    whiten = vectors[:, keep] / np.sqrt(values[keep])
+    residual = sample @ whiten
+    for _ in range(residual.shape[1]):
+        direction = residual[np.argmax(np.linalg.norm(residual, axis=1))]
+        length = np.linalg.norm(direction)
+        if length < 1e-6:
+            return
+        direction = direction / length
+        weights = whiten @ direction
+        gain = 255 / max(1e-6, (sample @ weights).max())
+        transform = np.r_[weights, -background @ weights][None, :] * gain
+        yield cv.transform(bgr, transform)
+        residual -= (residual @ direction)[:, None] * direction
 
 
 def render(board, reference, result):

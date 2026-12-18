@@ -1,0 +1,342 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="Optical verification pipeline combining deterministic local CV and Rust jev_fast with atomic Jev 1.16.0 judgments across 4 stages: Stage 1 Local CV and Rust jev_fast, Stage 2 Shared-State noul Screening with 3.0x fewer uploads, Stage 3 Cyclic Tier-2A choice and Isolated Causal Mask Deletion with 2.02x fewer tokens and MAD bimodal score veto, Stage 4 6-state VerificationRecord and compact under 3 MB replay.html for large over 2048 px boards with Darkroom Studio security, plus a magenta fail-closed veto branch returning no_match or ambiguous with exit code 2 on absent boards.">
+  <title>Optical Verification Pipeline — Deterministic Geometry + Atomic Jev 1.16.0 Judgments</title>
+  <defs>
+    <linearGradient id="ap-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#06060A"/>
+      <stop offset="50%" stop-color="#0A0D16"/>
+      <stop offset="100%" stop-color="#0E1220"/>
+    </linearGradient>
+    <linearGradient id="ap-holo" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="1180" y2="0">
+      <stop offset="0%" stop-color="#FFB800"/>
+      <stop offset="30%" stop-color="#00F0FF"/>
+      <stop offset="66%" stop-color="#FF1E8A"/>
+      <stop offset="100%" stop-color="#CCFF00"/>
+    </linearGradient>
+    <linearGradient id="ap-tbar" gradientUnits="userSpaceOnUse" x1="20" y1="0" x2="1180" y2="0">
+      <stop offset="0%" stop-color="#19130B"/>
+      <stop offset="28%" stop-color="#0A2236"/>
+      <stop offset="62%" stop-color="#2A0B26"/>
+      <stop offset="100%" stop-color="#0E1D12"/>
+    </linearGradient>
+    <linearGradient id="ap-bus-grad" gradientUnits="userSpaceOnUse" x1="58" y1="0" x2="1142" y2="0">
+      <stop offset="0%" stop-color="#FFB800"/>
+      <stop offset="34%" stop-color="#00F0FF"/>
+      <stop offset="68%" stop-color="#FF1E8A"/>
+      <stop offset="100%" stop-color="#CCFF00"/>
+    </linearGradient>
+    <linearGradient id="ap-c12" gradientUnits="userSpaceOnUse" x1="288" y1="178" x2="324" y2="178">
+      <stop offset="0%" stop-color="#FFB800"/>
+      <stop offset="100%" stop-color="#00F0FF"/>
+    </linearGradient>
+    <linearGradient id="ap-c23" gradientUnits="userSpaceOnUse" x1="576" y1="178" x2="612" y2="178">
+      <stop offset="0%" stop-color="#00F0FF"/>
+      <stop offset="100%" stop-color="#FF1E8A"/>
+    </linearGradient>
+    <linearGradient id="ap-c34" gradientUnits="userSpaceOnUse" x1="864" y1="178" x2="900" y2="178">
+      <stop offset="0%" stop-color="#FF1E8A"/>
+      <stop offset="100%" stop-color="#CCFF00"/>
+    </linearGradient>
+    <pattern id="ap-stripes" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="3" height="8" fill="#000000" fill-opacity="0.28"/>
+    </pattern>
+    <pattern id="ap-bayer" width="6" height="6" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1" height="1" fill="#00F0FF" fill-opacity="0.12"/>
+      <rect x="3" y="3" width="1" height="1" fill="#FF1E8A" fill-opacity="0.10"/>
+    </pattern>
+    <pattern id="ap-osc-grid" width="24" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 20" fill="none" stroke="#00F0FF" stroke-opacity="0.09" stroke-width="0.7"/>
+    </pattern>
+    <clipPath id="ap-outer-clip">
+      <rect x="4" y="4" width="1192" height="432" rx="3"/>
+    </clipPath>
+    <filter id="ap-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <style>
+    .ap-sans { font-family: 'Space Grotesk', 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif; }
+    .ap-mono { font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', 'SFMono-Regular', monospace; }
+    @keyframes apPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.30; }
+    }
+    @keyframes apBusFlow {
+      from { stroke-dashoffset: 160; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes apLinkFlow {
+      from { stroke-dashoffset: 36; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes apVetoFlow {
+      from { stroke-dashoffset: 48; }
+      to { stroke-dashoffset: 0; }
+    }
+    .ap-live { animation: apPulse 1.6s ease-in-out infinite; }
+    .ap-bus-pulse { stroke-dasharray: 28 132; animation: apBusFlow 2.6s linear infinite; }
+    .ap-link-pulse { stroke-dasharray: 12 18; animation: apLinkFlow 1.0s linear infinite; }
+    .ap-veto-pulse { stroke-dasharray: 12 36; animation: apVetoFlow 1.8s linear infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .ap-live, .ap-bus-pulse, .ap-link-pulse, .ap-veto-pulse {
+        animation: none !important;
+      }
+      .ap-smil-motion {
+        display: none !important;
+      }
+    }
+  </style>
+
+  <!-- Outer Frame -->
+  <rect x="3" y="3" width="1194" height="434" rx="4" fill="#040509" stroke="#2D354C" stroke-width="1.5"/>
+
+  <g clip-path="url(#ap-outer-clip)">
+    <rect x="4" y="4" width="1192" height="432" fill="url(#ap-canvas)"/>
+    <rect x="4" y="4" width="1192" height="432" fill="url(#ap-bayer)"/>
+
+    <!-- Edge Slivers -->
+    <g opacity="0.75">
+      <rect x="4" y="4" width="3" height="220" fill="#FFB800" fill-opacity="0.65"/>
+      <rect x="7" y="64" width="3" height="310" fill="#00F0FF" fill-opacity="0.52"/>
+      <rect x="1193" y="12" width="3" height="320" fill="#CCFF00" fill-opacity="0.60"/>
+      <rect x="1190" y="96" width="3" height="330" fill="#FF1E8A" fill-opacity="0.58"/>
+    </g>
+
+    <!-- Cascading Echo Window -->
+    <g transform="translate(8, -6)">
+      <rect x="20" y="16" width="1160" height="408" fill="#0B0D18" stroke="#5B698C" stroke-width="1"/>
+      <rect x="21" y="17" width="1158" height="22" fill="#181F36"/>
+      <rect x="21" y="17" width="1158" height="22" fill="url(#ap-stripes)"/>
+    </g>
+
+    <!-- Primary Darkroom Window -->
+    <g>
+      <rect x="20" y="16" width="1160" height="408" fill="#06060A" stroke="#C8D6F0" stroke-width="1.3"/>
+      <rect x="22" y="18" width="1156" height="404" fill="none" stroke="#1E263D" stroke-width="1"/>
+
+      <!-- Header Titlebar -->
+      <rect x="21" y="17" width="1158" height="26" fill="url(#ap-tbar)"/>
+      <rect x="21" y="17" width="1158" height="26" fill="url(#ap-stripes)"/>
+      <rect x="21" y="17" width="1158" height="1" fill="#FFFFFF" fill-opacity="0.4"/>
+      <rect x="21" y="42.5" width="1158" height="1.8" fill="url(#ap-holo)"/>
+
+      <rect x="30" y="23" width="14" height="14" fill="#00F0FF" stroke="#FFFFFF" stroke-width="0.9"/>
+      <rect x="34" y="27" width="6" height="6" fill="#06060A"/>
+      <text x="52" y="34" class="ap-mono" font-size="10.6" font-weight="700" fill="#FFFFFF" letter-spacing="0.4">OPTICAL VERIFICATION PIPELINE <tspan font-weight="500" fill="#C9D8F4">// DETERMINISTIC GEOMETRY + ATOMIC JEV-1.16.0 JUDGMENTS</tspan></text>
+
+      <!-- Legend Pills -->
+      <rect x="812" y="21" width="166" height="18" fill="#171208" stroke="#FFB800" stroke-width="0.95"/>
+      <circle cx="823" cy="30" r="3" fill="#FFB800"/>
+      <text x="832" y="33.5" class="ap-mono" font-size="9.4" font-weight="700" fill="#FFD36B">CODE = DETERMINISTIC</text>
+
+      <rect x="986" y="21" width="136" height="18" fill="#1B0816" stroke="#FF1E8A" stroke-width="0.95"/>
+      <circle class="ap-live" cx="997" cy="30" r="3" fill="#FF1E8A" filter="url(#ap-glow)"/>
+      <text x="1006" y="33.5" class="ap-mono" font-size="9.4" font-weight="700" fill="#FF7AB8">JEV = PERCEPTUAL</text>
+
+      <!-- Window Controls -->
+      <rect x="1132" y="22" width="15" height="15" fill="#141929" stroke="#C8D6F0" stroke-width="0.9"/>
+      <line x1="1136" y1="33" x2="1143" y2="33" stroke="#FFFFFF" stroke-width="1.4"/>
+      <rect x="1152" y="22" width="15" height="15" fill="#FF1E8A" stroke="#FFFFFF" stroke-width="0.9"/>
+      <path d="M1156,26 L1163,33 M1163,26 L1156,33" stroke="#FFFFFF" stroke-width="1.4"/>
+
+      <!-- =============================================================== -->
+      <!-- STAGE 1 (x=36..288): Local CV & Rust jev_fast                   -->
+      <!-- =============================================================== -->
+      <g>
+        <rect x="36" y="58" width="252" height="240" fill="#0B0D14" stroke="#FFB800" stroke-opacity="0.82" stroke-width="1.2"/>
+        <rect x="37" y="59" width="250" height="26" fill="#211708"/>
+        <rect x="37" y="59" width="4" height="26" fill="#FFB800"/>
+        <text x="48" y="76" class="ap-mono" font-size="10.4" font-weight="700" fill="#FFD36B">01 // LOCAL CV + RUST</text>
+        <rect x="234" y="64" width="44" height="16" fill="#302108" stroke="#FFB800" stroke-width="0.8"/>
+        <text x="256" y="75.2" class="ap-mono" font-size="8.6" font-weight="700" fill="#FFB800" text-anchor="middle">CODE</text>
+
+        <rect x="46" y="95" width="232" height="42" fill="#101420" stroke="#3B3424" stroke-width="0.9"/>
+        <text x="56" y="112" class="ap-mono" font-size="10.2" font-weight="700" fill="#FFFFFF">imaging.py:decode_image_bytes</text>
+        <text x="56" y="128" class="ap-mono" font-size="9.1" fill="#A8BEDF">EXIF upright · alpha matte · Unicode</text>
+
+        <rect x="46" y="145" width="232" height="42" fill="#101420" stroke="#3B3424" stroke-width="0.9"/>
+        <text x="56" y="162" class="ap-mono" font-size="10.2" font-weight="700" fill="#FFB800">Full-Res CV_32S CCL + Integral</text>
+        <text x="56" y="178" class="ap-mono" font-size="9.1" fill="#A8BEDF">Continuous bilinear CV_64F 8x8</text>
+
+        <rect x="46" y="195" width="232" height="42" fill="#101420" stroke="#3B3424" stroke-width="0.9"/>
+        <text x="56" y="212" class="ap-mono" font-size="10.2" font-weight="700" fill="#00F0FF">4-Dir Spatial Coherence Gate</text>
+        <text x="56" y="228" class="ap-mono" font-size="9.1" fill="#A8BEDF">8K/16K 4/4 phase-invariant SL #1</text>
+
+        <rect x="46" y="245" width="232" height="42" fill="#101420" stroke="#3B3424" stroke-width="0.9"/>
+        <text x="56" y="262" class="ap-mono" font-size="10.2" font-weight="700" fill="#CCFF00">Rust jev_fast (ctypes cdylib)</text>
+        <text x="56" y="278" class="ap-mono" font-size="9.1" fill="#A8BEDF">[f32;256] LUT 0/41.6M · NMS f64 · EDT</text>
+      </g>
+
+      <!-- Conduit 1 -> 2 -->
+      <g>
+        <line x1="288" y1="178" x2="318" y2="178" stroke="url(#ap-c12)" stroke-opacity="0.68" stroke-width="2.6"/>
+        <line class="ap-link-pulse" x1="288" y1="178" x2="318" y2="178" stroke="#00F0FF" stroke-width="3.0" filter="url(#ap-glow)"/>
+        <polygon points="315,172 324,178 315,184" fill="#00F0FF"/>
+      </g>
+
+      <!-- =============================================================== -->
+      <!-- STAGE 2 (x=324..576): Shared-State noul Screening               -->
+      <!-- =============================================================== -->
+      <g>
+        <rect x="324" y="58" width="252" height="240" fill="#0B0D14" stroke="#00F0FF" stroke-opacity="0.82" stroke-width="1.2"/>
+        <rect x="325" y="59" width="250" height="26" fill="#072133"/>
+        <rect x="325" y="59" width="4" height="26" fill="#00F0FF"/>
+        <text x="336" y="76" class="ap-mono" font-size="10.4" font-weight="700" fill="#7DF9FF">02 // SHARED-STATE noul</text>
+        <rect x="526" y="64" width="40" height="16" fill="#083047" stroke="#00F0FF" stroke-width="0.8"/>
+        <text x="546" y="75.2" class="ap-mono" font-size="8.6" font-weight="700" fill="#00F0FF" text-anchor="middle">JEV</text>
+
+        <rect x="334" y="95" width="232" height="42" fill="#101420" stroke="#1E3A54" stroke-width="0.9"/>
+        <text x="344" y="112" class="ap-mono" font-size="10.2" font-weight="700" fill="#00F0FF">Tile-First Wave-0 Screening</text>
+        <text x="344" y="128" class="ap-mono" font-size="9.1" fill="#A8BEDF">3.0x fewer uploads vs legacy pyramid</text>
+
+        <rect x="334" y="145" width="232" height="42" fill="#101420" stroke="#1E3A54" stroke-width="0.9"/>
+        <text x="344" y="162" class="ap-mono" font-size="10.2" font-weight="700" fill="#FFFFFF">1 Multipart Shared state</text>
+        <text x="344" y="178" class="ap-mono" font-size="9.1" fill="#A8BEDF">280–1568 px · ≤ 32 MiB PNG/JPEG</text>
+
+        <rect x="334" y="195" width="232" height="42" fill="#101420" stroke="#1E3A54" stroke-width="0.9"/>
+        <text x="344" y="212" class="ap-mono" font-size="10.2" font-weight="700" fill="#FF7AB8">Companion noul Gate</text>
+        <text x="344" y="228" class="ap-mono" font-size="9.1" fill="#A8BEDF">Mandatory presence + abstention</text>
+
+        <rect x="334" y="245" width="232" height="42" fill="#101420" stroke="#1E3A54" stroke-width="0.9"/>
+        <text x="344" y="262" class="ap-mono" font-size="10.2" font-weight="700" fill="#CCFF00">Parallel Free-Output Fan-Out</text>
+        <text x="344" y="278" class="ap-mono" font-size="9.1" fill="#A8BEDF">state billed once · $0.00 output tok</text>
+      </g>
+
+      <!-- Conduit 2 -> 3 -->
+      <g>
+        <line x1="576" y1="178" x2="606" y2="178" stroke="url(#ap-c23)" stroke-opacity="0.68" stroke-width="2.6"/>
+        <line class="ap-link-pulse" x1="576" y1="178" x2="606" y2="178" stroke="#FF1E8A" stroke-width="3.0" filter="url(#ap-glow)"/>
+        <polygon points="603,172 612,178 603,184" fill="#FF1E8A"/>
+      </g>
+
+      <!-- =============================================================== -->
+      <!-- STAGE 3 (x=612..864): Cyclic Tier-2A choice & Causal Deletion   -->
+      <!-- =============================================================== -->
+      <g>
+        <rect x="612" y="58" width="252" height="240" fill="#0F0914" stroke="#FF1E8A" stroke-opacity="0.84" stroke-width="1.2"/>
+        <rect x="613" y="59" width="250" height="26" fill="#2E0922"/>
+        <rect x="613" y="59" width="4" height="26" fill="#FF1E8A"/>
+        <text x="624" y="76" class="ap-mono" font-size="10.4" font-weight="700" fill="#FF7AB8">03 // TIER-2A + CAUSAL</text>
+        <rect x="794" y="64" width="62" height="16" fill="#3D0B2B" stroke="#FF1E8A" stroke-width="0.8"/>
+        <text x="825" y="75.2" class="ap-mono" font-size="8.4" font-weight="700" fill="#FF7AB8" text-anchor="middle">JEV+CODE</text>
+
+        <rect x="622" y="95" width="232" height="42" fill="#140D1D" stroke="#47203B" stroke-width="0.9"/>
+        <text x="632" y="112" class="ap-mono" font-size="10.2" font-weight="700" fill="#FF7AB8">Cyclic Tier-2A choice</text>
+        <text x="632" y="128" class="ap-mono" font-size="9.1" fill="#D5B8D0">Order-balanced p_best / p_none ratio</text>
+
+        <rect x="622" y="145" width="232" height="42" fill="#140D1D" stroke="#47203B" stroke-width="0.9"/>
+        <text x="632" y="162" class="ap-mono" font-size="10.2" font-weight="700" fill="#FFFFFF">Isolated Causal Mask Delete</text>
+        <text x="632" y="178" class="ap-mono" font-size="8.9" fill="#D5B8D0">Toys --find: 0.97 → 0.07 · 2.02x tok</text>
+
+        <rect x="622" y="195" width="232" height="42" fill="#140D1D" stroke="#47203B" stroke-width="0.9"/>
+        <text x="632" y="212" class="ap-mono" font-size="10.2" font-weight="700" fill="#FFB800">MAD Bimodal score Veto</text>
+        <text x="632" y="228" class="ap-mono" font-size="9.1" fill="#D5B8D0">Rejects split-pole distributions</text>
+
+        <rect x="622" y="245" width="232" height="42" fill="#140D1D" stroke="#47203B" stroke-width="0.9"/>
+        <text x="632" y="262" class="ap-mono" font-size="10.2" font-weight="700" fill="#00F0FF">Atomic SearchBudget + Cancel</text>
+        <text x="632" y="278" class="ap-mono" font-size="9.1" fill="#D5B8D0">cancel_event · explicit stop_reason</text>
+      </g>
+
+      <!-- Conduit 3 -> 4 -->
+      <g>
+        <line x1="864" y1="178" x2="894" y2="178" stroke="url(#ap-c34)" stroke-opacity="0.68" stroke-width="2.6"/>
+        <line class="ap-link-pulse" x1="864" y1="178" x2="894" y2="178" stroke="#CCFF00" stroke-width="3.0" filter="url(#ap-glow)"/>
+        <polygon points="891,172 900,178 891,184" fill="#CCFF00"/>
+      </g>
+
+      <!-- =============================================================== -->
+      <!-- STAGE 4 (x=900..1164): 6-State VerificationRecord & Studio      -->
+      <!-- =============================================================== -->
+      <g>
+        <rect x="900" y="58" width="264" height="240" fill="#0B1110" stroke="#CCFF00" stroke-opacity="0.82" stroke-width="1.2"/>
+        <rect x="901" y="59" width="262" height="26" fill="#122411"/>
+        <rect x="901" y="59" width="4" height="26" fill="#CCFF00"/>
+        <text x="912" y="76" class="ap-mono" font-size="10.4" font-weight="700" fill="#CCFF00">04 // RECORD + STUDIO</text>
+        <rect x="1090" y="64" width="66" height="16" fill="#193314" stroke="#CCFF00" stroke-width="0.8"/>
+        <text x="1123" y="75.2" class="ap-mono" font-size="8.4" font-weight="700" fill="#CCFF00" text-anchor="middle">CONTRACT</text>
+
+        <rect x="910" y="95" width="244" height="42" fill="#0E1716" stroke="#28422A" stroke-width="0.9"/>
+        <text x="920" y="112" class="ap-mono" font-size="10.2" font-weight="700" fill="#CCFF00">6-State VerificationRecord</text>
+        <text x="920" y="128" class="ap-mono" font-size="9.1" fill="#BDD6C8">verified · proposal · ambiguous</text>
+
+        <rect x="910" y="145" width="244" height="42" fill="#0E1716" stroke="#28422A" stroke-width="0.9"/>
+        <text x="920" y="162" class="ap-mono" font-size="10.2" font-weight="700" fill="#FF7AB8">Fail-Closed Terminal States</text>
+        <text x="920" y="178" class="ap-mono" font-size="9.1" fill="#BDD6C8">no_match · partial · failed</text>
+
+        <rect x="910" y="195" width="244" height="42" fill="#0E1716" stroke="#28422A" stroke-width="0.9"/>
+        <text x="920" y="212" class="ap-mono" font-size="10.2" font-weight="700" fill="#FFFFFF">Replay (&lt;3MB &gt;2K · PNG ≤2K)</text>
+        <text x="920" y="228" class="ap-mono" font-size="9.1" fill="#BDD6C8">Q≥90 + 1:1 crops + board_sha256</text>
+
+        <rect x="910" y="245" width="244" height="42" fill="#0E1716" stroke="#28422A" stroke-width="0.9"/>
+        <text x="920" y="262" class="ap-mono" font-size="10.2" font-weight="700" fill="#00F0FF">'07 Darkroom Studio HUD</text>
+        <text x="920" y="278" class="ap-mono" font-size="9.1" fill="#BDD6C8">CSRF · STUDIO_CSP · NTFS icacls ACL</text>
+      </g>
+
+      <!-- =============================================================== -->
+      <!-- BOTTOM OSCILLOSCOPE SIGNAL BUS + FAIL-CLOSED VETO BRANCH        -->
+      <!-- =============================================================== -->
+      <g>
+        <rect x="36" y="312" width="1128" height="100" fill="#070A13" stroke="#2D3C61" stroke-width="1.1"/>
+        <rect x="37" y="313" width="1126" height="98" fill="url(#ap-osc-grid)"/>
+
+        <!-- Vertical Tap Leads from Stages 1..4 -->
+        <line x1="162" y1="298" x2="162" y2="342" stroke="#FFB800" stroke-opacity="0.72" stroke-width="1.6"/>
+        <line x1="450" y1="298" x2="450" y2="342" stroke="#00F0FF" stroke-opacity="0.72" stroke-width="1.6"/>
+        <line x1="738" y1="298" x2="738" y2="342" stroke="#FF1E8A" stroke-opacity="0.72" stroke-width="1.6"/>
+        <line x1="1032" y1="298" x2="1032" y2="342" stroke="#CCFF00" stroke-opacity="0.72" stroke-width="1.6"/>
+
+        <!-- Main Horizontal Oscilloscope Signal Rail -->
+        <path id="ap-main-rail" d="M 58,342 H 1142" fill="none" stroke="url(#ap-bus-grad)" stroke-opacity="0.34" stroke-width="3"/>
+        <path class="ap-bus-pulse" d="M 58,342 H 1142" fill="none" stroke="url(#ap-bus-grad)" stroke-width="3.2" filter="url(#ap-glow)"/>
+
+        <!-- SMIL Photon Pulse Traveling Left-to-Right -->
+        <circle class="ap-smil-motion" r="4.2" fill="#00F0FF" filter="url(#ap-glow)">
+          <animateMotion dur="3.4s" repeatCount="indefinite" path="M 58,342 H 1142"/>
+        </circle>
+        <circle class="ap-smil-motion" r="3.4" fill="#CCFF00" filter="url(#ap-glow)">
+          <animateMotion dur="3.4s" begin="-1.7s" repeatCount="indefinite" path="M 58,342 H 1142"/>
+        </circle>
+
+        <!-- Bus Tap Nodes & Labels -->
+        <circle cx="162" cy="342" r="5" fill="#06060A" stroke="#FFB800" stroke-width="2"/>
+        <text x="174" y="331" class="ap-mono" font-size="9.4" font-weight="700" fill="#FFD36B">LOCAL PROPOSALS</text>
+
+        <circle cx="450" cy="342" r="5" fill="#06060A" stroke="#00F0FF" stroke-width="2"/>
+        <text x="462" y="331" class="ap-mono" font-size="9.4" font-weight="700" fill="#7DF9FF">SHARED-STATE SCREEN</text>
+
+        <circle cx="738" cy="342" r="5" fill="#06060A" stroke="#FF1E8A" stroke-width="2"/>
+        <text x="750" y="331" class="ap-mono" font-size="9.4" font-weight="700" fill="#FF7AB8">CAUSAL + TIER-2A</text>
+
+        <circle cx="1032" cy="342" r="5" fill="#06060A" stroke="#CCFF00" stroke-width="2"/>
+        <text x="1044" y="331" class="ap-mono" font-size="9.4" font-weight="700" fill="#CCFF00">VERIFIED (exit 0)</text>
+
+        <!-- Fail-Closed Magenta VETO / ABSTAIN Branch from Stage 2 & Stage 3 -->
+        <path d="M 450,347 V 384 H 478" fill="none" stroke="#FF1E8A" stroke-opacity="0.45" stroke-width="2"/>
+        <path class="ap-veto-pulse" d="M 450,347 V 384 H 478" fill="none" stroke="#FF1E8A" stroke-width="2.4" filter="url(#ap-glow)"/>
+        <polygon points="475,379 483,384 475,389" fill="#FF1E8A"/>
+
+        <path d="M 738,347 V 366" fill="none" stroke="#FF1E8A" stroke-opacity="0.45" stroke-width="2"/>
+        <path class="ap-veto-pulse" d="M 738,347 V 366" fill="none" stroke="#FF1E8A" stroke-width="2.4" filter="url(#ap-glow)"/>
+        <polygon points="733,362 738,369 743,362" fill="#FF1E8A"/>
+
+        <!-- SMIL Veto Pulse -->
+        <circle class="ap-smil-motion" r="3" fill="#FF1E8A" filter="url(#ap-glow)">
+          <animateMotion dur="2.1s" repeatCount="indefinite" path="M 450,347 V 384 H 478"/>
+        </circle>
+
+        <!-- Fail-Closed Veto Callout Box -->
+        <rect x="484" y="368" width="424" height="32" fill="#230715" stroke="#FF1E8A" stroke-width="1.25"/>
+        <circle class="ap-live" cx="498" cy="384" r="3.2" fill="#FF1E8A" filter="url(#ap-glow)"/>
+        <text x="509" y="388" class="ap-mono" font-size="9.5" font-weight="700" fill="#FFFFFF">VETO / ABSTAIN → <tspan fill="#FF7AB8">no_match / ambiguous (exit 2)</tspan> · <tspan fill="#CCFF00">0 FA</tspan></text>
+
+        <!-- Bus Left & Right Footers -->
+        <text x="52" y="388" class="ap-mono" font-size="9.2" fill="#8EA6CE">OSCILLOSCOPE BUS // DETERMINISTIC → PERCEPTUAL</text>
+        <text x="1148" y="388" class="ap-mono" font-size="9.2" fill="#9CB3D8" text-anchor="end">JEV_DISABLE_RUST=1 pure-Python parity</text>
+      </g>
+    </g>
+  </g>
+</svg>
