@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0",
+  "project_name": "jev_logo_finder",
+  "github_repo": "josh-p-dev/jev_logo_finder",
+  "antigravity_project_id": "",
+  "current_state_path": ".ops/CURRENT.md",
+  "ops_runtime_dir": "",
+  "default_l1_model": "gemini-4-neon-xhigh",
+  "default_l2_model": "gemini-4-neon-high",
+  "default_l2_fast_model": "gemini-4-hydrogen-high",
+  "forbidden_path_patterns": [
+    "typesafeAPI_key.txt",
+    ".env*",
+    ".local/saved_api_key.txt",
+    "*.pem",
+    "*.key"
+  ],
+  "shift_thresholds": {
+    "yellow_steps": 160,
+    "red_steps": 280,
+    "yellow_age_hours": 4.0,
+    "red_age_hours": 8.0,
+    "yellow_transcript_mb": 4.0,
+    "red_transcript_mb": 10.0,
+    "yellow_compactions": 2,
+    "red_compactions": 4
+  }
+}

@@ -1,0 +1,3 @@
+# MegaUltraSwarm Layer-2 Codex Bridge (project-scoped, zero machine-local paths)
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
