@@ -164,6 +164,118 @@ def _norm_xy(value: Any) -> list[int] | None:
     return None
 
 
+def causal_check_rank_key(check: Mapping[str, Any]) -> tuple[float, float]:
+    """Return canonical `(drop, score)` rank key matching `pyramid.search` / `find_anything`."""
+    raw_score = check.get("score")
+    raw_hidden = check.get("hidden")
+    raw_drop = check.get("causal_drop")
+    score = float(raw_score) if _is_finite_number(raw_score) else float("-inf")
+    hidden = float(raw_hidden) if _is_finite_number(raw_hidden) else None
+    causal_drop = float(raw_drop) if _is_finite_number(raw_drop) else None
+    if math.isfinite(score) and hidden is not None:
+        drop = round(score - hidden, 6)
+    elif causal_drop is not None:
+        drop = round(causal_drop, 6)
+    else:
+        drop = float("-inf")
+    return (drop, score)
+
+
+def select_winning_check(
+    checks: Sequence[Any] | None,
+    target_box: Any,
+    *,
+    presence: Any = None,
+    hidden: Any = None,
+    causal_drop: Any = None,
+    category_index: Any = None,
+    require_hidden: bool = False,
+    allow_unaccepted_none: bool = False,
+) -> dict[str, Any] | None:
+    """Select the canonical winning check matching `target_box` across all views."""
+    norm_target = _norm_box(target_box)
+    if norm_target is None or not isinstance(checks, Sequence) or isinstance(checks, (str, bytes)):
+        return None
+
+    valid: list[dict[str, Any]] = []
+    for c in checks:
+        if not isinstance(c, dict):
+            continue
+        if c.get("accepted") is False:
+            continue
+        if (
+            category_index is not None
+            and c.get("category_index") is not None
+            and c.get("category_index") != category_index
+        ):
+            continue
+        if require_hidden and not _is_finite_number(c.get("hidden")):
+            continue
+        valid.append(c)
+
+    if not valid:
+        return None
+
+    tiers: list[list[dict[str, Any]]] = [
+        [c for c in valid if c.get("accepted") is True and _norm_box(c.get("estimate")) == norm_target],
+        [
+            c
+            for c in valid
+            if c.get("accepted") is True
+            and c.get("estimate") is None
+            and _norm_box(c.get("proposal") or c.get("box_xywh")) == norm_target
+        ],
+        [
+            c
+            for c in valid
+            if c.get("accepted") is True
+            and _norm_box(c.get("estimate") or c.get("proposal") or c.get("box_xywh")) == norm_target
+        ],
+    ]
+    if allow_unaccepted_none:
+        tiers.append(
+            [
+                c
+                for c in valid
+                if c.get("accepted") is None
+                and _norm_box(c.get("estimate") or c.get("proposal") or c.get("box_xywh")) == norm_target
+            ]
+        )
+
+    chosen_tier: list[dict[str, Any]] | None = None
+    for group in tiers:
+        if group:
+            chosen_tier = group
+            break
+    if not chosen_tier:
+        return None
+
+    t_pres = float(presence) if _is_finite_number(presence) else None
+    t_hid = float(hidden) if _is_finite_number(hidden) else None
+    t_drop = float(causal_drop) if _is_finite_number(causal_drop) else None
+
+    def _rank_key(c: dict[str, Any]) -> tuple[int, int, float, float]:
+        explicit_win = 1 if c.get("winner") is True else 0
+        drop, score = causal_check_rank_key(c)
+        c_hid = float(c["hidden"]) if _is_finite_number(c.get("hidden")) else None
+        metric_match = 0
+        if t_pres is not None and math.isfinite(score):
+            score_matches = abs(score - t_pres) <= 1e-6
+            if t_hid is not None:
+                if score_matches and c_hid is not None and abs(c_hid - t_hid) <= 1e-6:
+                    metric_match = 2
+            elif t_drop is not None:
+                if score_matches and math.isfinite(drop) and abs(drop - t_drop) <= 1e-4:
+                    metric_match = 2
+                elif score_matches:
+                    metric_match = 1
+            elif score_matches:
+                metric_match = 1
+        return (explicit_win, metric_match, drop, score)
+
+    return max(chosen_tier, key=_rank_key)
+
+
 def _norm_relocations(raw: Any) -> list[dict[str, Any]]:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         return []
@@ -512,6 +624,8 @@ def _normalize_check_row(row: Mapping[str, Any], *, is_rank: bool = False) -> di
     for extra in ("causal_passed", "geometry_passed", "support"):
         if extra in row:
             out[extra] = row[extra]
+    if row.get("winner") is True:
+        out["winner"] = True
     copy_audit_fields(row, out)
     row_kind = str(out.get("match_kind") or "").strip().lower()
     row_verif = str(out.get("verification_method") or "").strip().lower()
@@ -529,19 +643,52 @@ def _primary_audit_source(
 ) -> Mapping[str, Any] | None:
     box = _norm_box(result.get("box_xywh"))
     if box is not None:
-        for row in matches:
-            if row.get("box_xywh") == box:
-                return row
-        for row in checks:
-            if row.get("accepted") and (
-                row.get("estimate") == box or row.get("proposal") == box
-            ):
-                return row
+        same_box_matches = [
+            (idx, row) for idx, row in enumerate(matches) if row.get("box_xywh") == box
+        ]
+        if same_box_matches:
+            t_pres = result.get("presence") if result.get("presence") is not None else result.get("score")
+            t_pres_f = float(t_pres) if _is_finite_number(t_pres) else None
+            t_hid_f = float(result["hidden"]) if _is_finite_number(result.get("hidden")) else None
+            t_drop_f = float(result["causal_drop"]) if _is_finite_number(result.get("causal_drop")) else None
+
+            def _match_rank(pair: tuple[int, dict[str, Any]]) -> tuple[int, float, float, int]:
+                idx, row = pair
+                drop, score = causal_check_rank_key(row)
+                r_hid = float(row["hidden"]) if _is_finite_number(row.get("hidden")) else None
+                mm = 0
+                if t_pres_f is not None and math.isfinite(score):
+                    sc_ok = abs(score - t_pres_f) <= 1e-6
+                    if t_hid_f is not None:
+                        if sc_ok and r_hid is not None and abs(r_hid - t_hid_f) <= 1e-6:
+                            mm = 2
+                    elif t_drop_f is not None:
+                        if sc_ok and math.isfinite(drop) and abs(drop - t_drop_f) <= 1e-4:
+                            mm = 2
+                        elif sc_ok:
+                            mm = 1
+                    elif sc_ok:
+                        mm = 1
+                return (mm, drop, score, -idx)
+
+            return max(same_box_matches, key=_match_rank)[1]
+        winner = select_winning_check(
+            checks,
+            box,
+            presence=result.get("presence"),
+            hidden=result.get("hidden"),
+            causal_drop=result.get("causal_drop"),
+        )
+        if winner is not None:
+            return winner
     if matches:
         return matches[0]
     accepted = [c for c in checks if c.get("accepted")]
     if accepted:
-        return accepted[0]
+        return max(
+            accepted,
+            key=lambda c: (1 if c.get("winner") is True else 0, *causal_check_rank_key(c)),
+        )
     return checks[0] if checks else None
 
 

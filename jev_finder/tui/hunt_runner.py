@@ -344,6 +344,10 @@ class HuntRunner:
 
     def stop(self) -> None:
         self.cancel_job(None)
+        with self._lock:
+            unfinished = [j for j in self.jobs.values() if not j.done]
+        for job in unfinished:
+            job.cancel()
         with self._prep_cond:
             self._prep_stop = True
             self._prep_cond.notify_all()
@@ -568,6 +572,25 @@ class HuntRunner:
             job = _HuntJob(job_id=job_id, has_live_board=has_live_board, client_id=client_id)
             prev_job: _HuntJob | None = None
             superseded = False
+            recorded_live_board = predecoded_board is not None
+            worker = threading.Thread(
+                target=self.run_hunt_job,
+                args=(
+                    job,
+                    req,
+                    mode,
+                    is_demo,
+                    api_key,
+                    predecoded_board,
+                    is_offline,
+                    predecoded_logo,
+                    board_display_name,
+                    predecoded_refs,
+                    board_bgr,
+                ),
+                name=f"jev-hunt-{job.job_id}",
+                daemon=True,
+            )
             with self._lock:
                 committed_cgen = self._client_gens.get(client_id) if client_id else None
                 inflight_set = self._inflight_client_gens.get(client_id) if client_id else None
@@ -584,7 +607,38 @@ class HuntRunner:
                 )
                 if my_gen <= self._active_gen or client_superseded:
                     superseded = True
+                    job.cancel()
+                    self.jobs[job.job_id] = job
+                    self._evict_old_jobs_unlocked()
                 else:
+                    # Serialize worker startup atomically with ownership publication so
+                    # overlapping startup failures can never corrupt active ownership or
+                    # client watermarks.
+                    self.jobs[job.job_id] = job
+                    if predecoded_board is not None:
+                        raw_board, _ext, ctype = predecoded_board
+                        if len(self.live_boards) >= 16:
+                            evict_b = next(
+                                (
+                                    jid
+                                    for jid in self.live_boards
+                                    if jid != self._active_job_id
+                                    and jid != job.job_id
+                                    and (jid not in self.jobs or self.jobs[jid].done)
+                                ),
+                                None,
+                            )
+                            if evict_b is not None:
+                                self.live_boards.pop(evict_b, None)
+                        self.live_boards[job.job_id] = (raw_board, ctype)
+                    try:
+                        worker.start()
+                    except BaseException:
+                        job.cancel()
+                        if recorded_live_board:
+                            self.live_boards.pop(job.job_id, None)
+                        self._evict_old_jobs_unlocked()
+                        raise
                     if wants_save_key:
                         self.store.save_api_key(raw_req_key)
                     if self._active_job_id:
@@ -618,28 +672,12 @@ class HuntRunner:
                                 self._client_gens.pop(evict_cid, None)
                     if predecoded_board is not None:
                         raw_board, _ext, ctype = predecoded_board
-                        if len(self.live_boards) >= 16:
-                            evict_b = next(
-                                (
-                                    jid
-                                    for jid in self.live_boards
-                                    if jid != self._active_job_id
-                                    and (jid not in self.jobs or self.jobs[jid].done)
-                                ),
-                                None,
-                            )
-                            if evict_b is not None:
-                                self.live_boards.pop(evict_b, None)
-                        self.live_boards[job.job_id] = (raw_board, ctype)
                         self.live_board_bytes = raw_board
                         self.live_board_ctype = ctype
                     elif use_sample or not board_du:
                         self.live_board_bytes = b""
                         self.live_board_ctype = "image/jpeg"
-                if superseded:
-                    job.cancel()
-                self.jobs[job.job_id] = job
-                self._evict_old_jobs_unlocked()
+                    self._evict_old_jobs_unlocked()
         finally:
             if tracked_inflight and client_id and client_gen is not None:
                 with self._lock:
@@ -654,26 +692,6 @@ class HuntRunner:
 
         if prev_job is not None and not prev_job.done:
             prev_job.cancel()
-
-        worker = threading.Thread(
-            target=self.run_hunt_job,
-            args=(
-                job,
-                req,
-                mode,
-                is_demo,
-                api_key,
-                predecoded_board,
-                is_offline,
-                predecoded_logo,
-                board_display_name,
-                predecoded_refs,
-                board_bgr,
-            ),
-            name=f"jev-hunt-{job.job_id}",
-            daemon=True,
-        )
-        worker.start()
         return job
 
     def _run_toys_batch_demo(self, job: _HuntJob, *, fast: bool) -> None:

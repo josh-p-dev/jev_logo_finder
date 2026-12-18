@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import mimetypes
 import re
 from collections.abc import Mapping
@@ -17,8 +18,10 @@ import numpy as np
 from jev_finder import jev
 from jev_finder.evidence import (
     EPISTEMIC_STATUSES,
+    causal_check_rank_key,
     classify_epistemic_status,
     normalize_epistemic_status,
+    select_winning_check,
 )
 from jev_finder.imaging import decode_image_bytes
 
@@ -226,70 +229,33 @@ def enrich_metrics(
     return m
 
 
-def _box_eq(raw: Any, target: list[int]) -> bool:
-    return (
-        isinstance(raw, (list, tuple))
-        and len(raw) == 4
-        and [int(v) for v in raw] == target
-    )
-
-
 def _check_rank_key(ck: Mapping[str, Any]) -> tuple[float, float]:
     """Match pyramid.search winner ordering: highest causal drop (score - hidden), then score."""
-    raw_sc = ck.get("score")
-    raw_hi = ck.get("hidden")
-    raw_dr = ck.get("causal_drop")
-    sc = float(raw_sc) if isinstance(raw_sc, (int, float)) and not isinstance(raw_sc, bool) else float("-inf")
-    if isinstance(raw_dr, (int, float)) and not isinstance(raw_dr, bool):
-        drop = float(raw_dr)
-    elif (
-        isinstance(raw_sc, (int, float))
-        and not isinstance(raw_sc, bool)
-        and isinstance(raw_hi, (int, float))
-        and not isinstance(raw_hi, bool)
-    ):
-        drop = float(raw_sc) - float(raw_hi)
-    else:
-        drop = float("-inf")
-    return (drop, sc)
+    return causal_check_rank_key(ck)
 
 
 def _find_matching_check(
     box: list[int],
     checks: list[Any],
     *,
+    presence: Any = None,
+    hidden: Any = None,
+    causal_drop: Any = None,
+    category_index: Any = None,
     require_hidden: bool = False,
+    allow_unaccepted_none: bool = True,
 ) -> dict[str, Any] | None:
-    """Find the best non-rejected check matching `box`, prioritizing max-drop accepted estimates."""
-    valid = [
-        ck
-        for ck in checks
-        if isinstance(ck, dict)
-        and ck.get("accepted") is not False
-        and (not require_hidden or ck.get("hidden") is not None)
-    ]
-    tiers = (
-        [ck for ck in valid if ck.get("accepted") is True and _box_eq(ck.get("estimate"), box)],
-        [
-            ck
-            for ck in valid
-            if ck.get("accepted") is True and ck.get("estimate") is None and _box_eq(ck.get("box_xywh"), box)
-        ],
-        [
-            ck
-            for ck in valid
-            if ck.get("accepted") is True and _box_eq(ck.get("estimate") or ck.get("box_xywh"), box)
-        ],
-        [
-            ck
-            for ck in valid
-            if ck.get("accepted") is None and _box_eq(ck.get("estimate") or ck.get("box_xywh"), box)
-        ],
+    """Find the best non-rejected check matching `box`, prioritizing canonical winner identity."""
+    return select_winning_check(
+        checks,
+        box,
+        presence=presence,
+        hidden=hidden,
+        causal_drop=causal_drop,
+        category_index=category_index,
+        require_hidden=require_hidden,
+        allow_unaccepted_none=allow_unaccepted_none,
     )
-    for group in tiers:
-        if group:
-            return max(group, key=_check_rank_key)
-    return None
 
 
 def lookup_hidden_from_checks(
@@ -298,12 +264,31 @@ def lookup_hidden_from_checks(
     *,
     score: float | None,
     causal_drop: float | None,
+    category_index: Any = None,
 ) -> float | None:
-    """Recover real causal `hidden` score from non-rejected box-matching checks, else None."""
-    matched = _find_matching_check(box, checks, require_hidden=True)
-    if matched is not None and matched.get("hidden") is not None:
-        return float(matched["hidden"])
-    if causal_drop is not None and score is not None:
+    """Recover real causal `hidden` strictly from the canonical winning check, never a loser."""
+    matched = _find_matching_check(
+        box,
+        checks,
+        presence=score,
+        causal_drop=causal_drop,
+        category_index=category_index,
+        require_hidden=False,
+    )
+    if matched is not None:
+        raw_hi = matched.get("hidden")
+        if (
+            isinstance(raw_hi, (int, float))
+            and not isinstance(raw_hi, bool)
+            and math.isfinite(float(raw_hi))
+        ):
+            return float(raw_hi)
+    if (
+        causal_drop is not None
+        and score is not None
+        and math.isfinite(float(score))
+        and math.isfinite(float(causal_drop))
+    ):
         return max(0.0, round(float(score) - float(causal_drop), 4))
     return None
 
@@ -498,6 +483,7 @@ def normalize_matches(
                             check_list,
                             score=sc,
                             causal_drop=float(raw_drop) if raw_drop is not None else None,
+                            category_index=m.get("category_index"),
                         )
                     if raw_drop is not None:
                         drop = float(raw_drop)
@@ -537,7 +523,13 @@ def normalize_matches(
         bx, by, bw, bh = (int(v) for v in box)
         box_i = [bx, by, bw, bh]
         screen_list = logo_screen(result)
-        box_matched_check = _find_matching_check(box_i, check_list)
+        box_matched_check = _find_matching_check(
+            box_i,
+            check_list,
+            presence=result.get("presence") if result.get("presence") is not None else result.get("score"),
+            hidden=result.get("hidden"),
+            causal_drop=result.get("causal_drop"),
+        )
         screen_top = next(
             (
                 s

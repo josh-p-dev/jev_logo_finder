@@ -507,13 +507,15 @@ def evidence(result, *, include_where=False):
                 for extra in ("causal_passed", "geometry_passed", "support"):
                     if extra in row:
                         item[extra] = row[extra]
+                if row.get("winner") is True:
+                    item["winner"] = True
                 copy_audit_fields(row, item)
                 row_mk = str(item.get("match_kind") or "").strip().lower()
                 if is_rank_res or row_mk in ("rank", "logo_rank"):
                     item["hidden"] = None
                     item["causal_drop"] = None
                     item["match_kind"] = row_mk if row_mk in ("rank", "logo_rank") else "rank"
-            elif group == "screen":
+            elif group in ("screen", "initial_pair"):
                 row_mk = str(row.get("match_kind") or "").strip().lower()
                 if row_mk:
                     item["match_kind"] = row["match_kind"]
@@ -831,7 +833,59 @@ const [W,H] = data.size_wh, final = data.box_xywh, calls = data.calls;
 const fmt = n => (typeof n === 'number' && Number.isFinite(n)) ? n.toLocaleString('en-US',{maximumFractionDigits:3}) : '—';
 const fmtCost = n => (typeof n !== 'number' || !Number.isFinite(n)) ? '—' : (n===0?'$0.00':(n<0.01?'$'+n.toFixed(6):'$'+n.toFixed(4)));
 const pair = (x,y) => '('+x+', '+y+')';
-const chosen = data.checks.find(c=>c.accepted && String(c.estimate||c.proposal)===String(final));
+const isFiniteNum = v => typeof v === 'number' && Number.isFinite(v);
+const sameBox = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === 4 && b.length === 4 && a.every((v, idx) => isFiniteNum(v) && isFiniteNum(b[idx]) && Math.round(v) === Math.round(b[idx]));
+function pickWinningCheck(checks, targetBox, targetScore, targetHidden, targetDrop, categoryIndex) {
+    if (!Array.isArray(checks) || !Array.isArray(targetBox) || targetBox.length !== 4 || !targetBox.every(isFiniteNum)) return null;
+    const valid = checks.filter(c => c && typeof c === 'object' && c.accepted === true && (categoryIndex == null || c.category_index == null || c.category_index === categoryIndex));
+    if (!valid.length) return null;
+    const tiers = [
+        valid.filter(c => sameBox(c.estimate, targetBox)),
+        valid.filter(c => c.estimate == null && sameBox(c.proposal || c.box_xywh, targetBox)),
+        valid.filter(c => sameBox(c.estimate || c.proposal || c.box_xywh, targetBox)),
+    ];
+    const group = tiers.find(t => t.length > 0);
+    if (!group) return null;
+    const tPres = isFiniteNum(targetScore) ? targetScore : null;
+    const tHid = isFiniteNum(targetHidden) ? targetHidden : null;
+    const tDrop = isFiniteNum(targetDrop) ? targetDrop : null;
+    const rankKey = c => {
+        const explicitWinner = c.winner === true ? 1 : 0;
+        const score = isFiniteNum(c.score) ? c.score : -Infinity;
+        const drop = (isFiniteNum(c.score) && isFiniteNum(c.hidden))
+            ? Math.round((c.score - c.hidden) * 1e6) / 1e6
+            : (isFiniteNum(c.causal_drop) ? Math.round(c.causal_drop * 1e6) / 1e6 : -Infinity);
+        let metricMatch = 0;
+        if (tPres !== null && Number.isFinite(score)) {
+            const scoreMatches = Math.abs(score - tPres) <= 1e-6;
+            if (tHid !== null) {
+                if (scoreMatches && isFiniteNum(c.hidden) && Math.abs(c.hidden - tHid) <= 1e-6) metricMatch = 2;
+            } else if (tDrop !== null) {
+                if (scoreMatches && Number.isFinite(drop) && Math.abs(drop - tDrop) <= 1e-4) metricMatch = 2;
+                else if (scoreMatches) metricMatch = 1;
+            } else if (scoreMatches) {
+                metricMatch = 1;
+            }
+        }
+        return [explicitWinner, metricMatch, drop, score];
+    };
+    const betterKey = (a, b) => {
+        for (let idx = 0; idx < a.length; idx++) {
+            if (a[idx] !== b[idx]) return a[idx] > b[idx];
+        }
+        return false;
+    };
+    let best = null, bestKey = null;
+    for (const c of group) {
+        const k = rankKey(c);
+        if (best === null || betterKey(k, bestKey)) {
+            best = c;
+            bestKey = k;
+        }
+    }
+    return best;
+}
+const chosen = pickWinningCheck(data.checks, final, data.presence, data.hidden, data.causal_drop, null);
 const size = (w,h) => w+' × '+h+' px';
 const center = ([x,y,w,h]) => [x+Math.floor(w/2), y+Math.floor(h/2)];
 let started = false, redrawQueued = false;
@@ -1114,11 +1168,22 @@ function select(i) {
             receipt('Board SHA-256',data.board_sha256.slice(0,16)+'…');
     }
     if(row?.category) receipt('Category',row.category);
-    const matchCheck = last && multiMatches && row ? data.checks.find(c=>c.accepted && String(c.estimate||c.proposal)===String(row.box_xywh) && (row.category_index==null || c.category_index==null || c.category_index===row.category_index)) : null;
+    const matchCheck = last && multiMatches && row ? pickWinningCheck(data.checks, row.box_xywh, row.score, row.hidden, row.causal_drop, row.category_index) : null;
     const check=last?(matchCheck||(singleResultView?chosen:null)):row;
-    const auditCheck=(check && row && check!==row)
+    let auditCheck=(check && row && check!==row)
         ? {...row,...check,relocations:(Array.isArray(check.relocations)&&check.relocations.length)?check.relocations:row.relocations}
-        : check;
+        : (check ? {...check} : null);
+    if(last && auditCheck) {
+        if(multiMatches && matchCheck && row) {
+            if(isFiniteNum(row.score)) auditCheck.score = row.score;
+            if(isFiniteNum(row.hidden)) auditCheck.hidden = row.hidden;
+            if(isFiniteNum(row.causal_drop)) auditCheck.causal_drop = row.causal_drop;
+        } else if(singleResultView && chosen) {
+            if(isFiniteNum(data.presence)) auditCheck.score = data.presence;
+            if(isFiniteNum(data.hidden)) auditCheck.hidden = data.hidden;
+            if(isFiniteNum(data.causal_drop)) auditCheck.causal_drop = data.causal_drop;
+        }
+    }
     const isNonCausalDecision = data.decision === 'clear_pair' || data.decision === 'verified_rank' || data.decision === 'verified_comparative';
     const isRankRow = ranked || isNonCausalDecision || auditCheck?.match_kind === 'rank' || auditCheck?.match_kind === 'logo_rank';
     const hasMask=Boolean(!isRankRow && auditCheck?.coarse && auditCheck.hidden!=null);

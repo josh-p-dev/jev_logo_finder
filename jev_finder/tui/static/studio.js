@@ -71,7 +71,18 @@
   let hasTerminalHost = false;
   let huntGen = 0;
   let libraryGen = 0;
+  let boardListGen = 0;
+  let logoListGen = 0;
+  let runsListGen = 0;
+  let savedKeySeq = 0;
   let boardSelectionGen = 0;
+  let logoSelectionGen = 0;
+  let findRefSelectionGen = 0;
+  let findAllRefsSelectionGen = 0;
+  let hasLocalBoardSelection = false;
+  let hasLocalLogoSelection = false;
+  let hasLocalFindRefSelection = false;
+  let hasLocalFindAllSelection = false;
   let activeJobId = "";
   const clientSessionId = "s_" + Math.random().toString(36).slice(2, 10) + "_" + Date.now().toString(36);
 
@@ -4769,23 +4780,55 @@
   function applyLibrarySnapshot(snap, opts = {}) {
     if (!snap || typeof snap !== "object") return;
     const prevSelectedBoard = libraryState.selected_board_id;
+    const prevSelectedLogo = libraryState.selected_logo_id;
+    const prevSelectedFindRef = typeof libraryState.selected_find_ref_id === "string"
+      ? libraryState.selected_find_ref_id
+      : "";
+    const prevSelectedFindAll = Array.isArray(libraryState.selected_find_all_ref_ids)
+      ? libraryState.selected_find_all_ref_ids
+      : [];
     const nextBoards = Array.isArray(snap.boards) ? snap.boards : [];
+    const nextLogos = Array.isArray(snap.logos) ? snap.logos : [];
+    const nextBoardIds = new Set(nextBoards.filter(b => b && b.id).map(b => b.id));
+    const nextLogoIds = new Set(nextLogos.filter(lg => lg && lg.id).map(lg => lg.id));
+
     const preserveBoard =
       opts.preserveSelectedBoard !== undefined
         ? Boolean(opts.preserveSelectedBoard)
-        : boardSelectionGen > 0;
-    const keepLocalBoard = Boolean(
-      preserveBoard && prevSelectedBoard && nextBoards.some(b => b && b.id === prevSelectedBoard)
+        : hasLocalBoardSelection;
+    const preserveLogo =
+      opts.preserveSelectedLogo !== undefined
+        ? Boolean(opts.preserveSelectedLogo)
+        : hasLocalLogoSelection;
+    const preserveFindRef =
+      opts.preserveSelectedFindRef !== undefined
+        ? Boolean(opts.preserveSelectedFindRef)
+        : hasLocalFindRefSelection;
+    const preserveFindAll =
+      opts.preserveSelectedFindAllRefs !== undefined
+        ? Boolean(opts.preserveSelectedFindAllRefs)
+        : hasLocalFindAllSelection;
+
+    const keepLocalBoard = Boolean(preserveBoard && prevSelectedBoard && nextBoardIds.has(prevSelectedBoard));
+    const keepLocalLogo = Boolean(preserveLogo && prevSelectedLogo && nextLogoIds.has(prevSelectedLogo));
+    const keepLocalFindRef = Boolean(
+      preserveFindRef && (prevSelectedFindRef === "" || nextLogoIds.has(prevSelectedFindRef))
     );
+
     libraryState = {
       ...libraryState,
       ...snap,
       boards: nextBoards,
-      logos: Array.isArray(snap.logos) ? snap.logos : [],
+      logos: nextLogos,
       runs: Array.isArray(snap.runs) ? snap.runs : [],
       selected_board_id: keepLocalBoard ? prevSelectedBoard : snap.selected_board_id,
-      selected_find_ref_id: typeof snap.selected_find_ref_id === "string" ? snap.selected_find_ref_id : "",
-      selected_find_all_ref_ids: Array.isArray(snap.selected_find_all_ref_ids) ? snap.selected_find_all_ref_ids : [],
+      selected_logo_id: keepLocalLogo ? prevSelectedLogo : snap.selected_logo_id,
+      selected_find_ref_id: keepLocalFindRef
+        ? prevSelectedFindRef
+        : (typeof snap.selected_find_ref_id === "string" ? snap.selected_find_ref_id : ""),
+      selected_find_all_ref_ids: preserveFindAll
+        ? prevSelectedFindAll.filter(id => nextLogoIds.has(id))
+        : (Array.isArray(snap.selected_find_all_ref_ids) ? snap.selected_find_all_ref_ids : []),
     };
     hasSavedKey = Boolean(libraryState.has_saved_key);
     hasEnvKey = Boolean(libraryState.has_env_key);
@@ -4797,24 +4840,206 @@
     prepareLogoPreview();
   }
 
+  function applySelectionDomainFromSnapshot(snap, domain) {
+    if (!snap || typeof snap !== "object") return;
+    if (domain === "board") {
+      const validBoardIds = new Set((libraryState.boards || []).filter(b => b && b.id).map(b => b.id));
+      if (typeof snap.selected_board_id === "string" && validBoardIds.has(snap.selected_board_id)) {
+        libraryState.selected_board_id = snap.selected_board_id;
+        hasLocalBoardSelection = true;
+        renderBoardGrid();
+        syncWorkspacePreview();
+        prepareLogoPreview();
+      }
+      return;
+    }
+    const validLogoIds = new Set((libraryState.logos || []).filter(lg => lg && lg.id).map(lg => lg.id));
+    if (domain === "logo") {
+      if (typeof snap.selected_logo_id === "string" && validLogoIds.has(snap.selected_logo_id)) {
+        libraryState.selected_logo_id = snap.selected_logo_id;
+        hasLocalLogoSelection = true;
+        renderLogoGrid();
+        prepareLogoPreview();
+      }
+      return;
+    }
+    if (domain === "find_ref") {
+      const nextFindRef = typeof snap.selected_find_ref_id === "string" ? snap.selected_find_ref_id : "";
+      if (nextFindRef === "" || validLogoIds.has(nextFindRef)) {
+        libraryState.selected_find_ref_id = nextFindRef;
+        hasLocalFindRefSelection = true;
+        renderLogoGrid();
+      }
+      return;
+    }
+    if (domain === "find_all_refs") {
+      if (Array.isArray(snap.selected_find_all_ref_ids)) {
+        libraryState.selected_find_all_ref_ids = snap.selected_find_all_ref_ids.filter(id => validLogoIds.has(id));
+        hasLocalFindAllSelection = true;
+        renderLogoGrid();
+      }
+    }
+  }
+
+  function applyDomainSliceFromSnapshot(snap, domain, opts = {}) {
+    if (!snap || typeof snap !== "object") return;
+    if (domain === "boards") {
+      const prevSelectedBoard = libraryState.selected_board_id;
+      const nextBoards = Array.isArray(snap.boards) ? snap.boards : [];
+      const nextBoardIds = new Set(nextBoards.filter(b => b && b.id).map(b => b.id));
+      const preserveBoard =
+        opts.preserveSelectedBoard !== undefined
+          ? Boolean(opts.preserveSelectedBoard)
+          : hasLocalBoardSelection;
+      const keepLocalBoard = Boolean(preserveBoard && prevSelectedBoard && nextBoardIds.has(prevSelectedBoard));
+      libraryState = {
+        ...libraryState,
+        boards: nextBoards,
+        has_hidden_defaults: snap.has_hidden_defaults !== undefined
+          ? Boolean(snap.has_hidden_defaults)
+          : libraryState.has_hidden_defaults,
+        selected_board_id: keepLocalBoard ? prevSelectedBoard : snap.selected_board_id,
+      };
+      if (!keepLocalBoard && opts.markLocalSelection && libraryState.selected_board_id) {
+        hasLocalBoardSelection = true;
+      }
+      renderBoardGrid();
+      syncWorkspacePreview();
+      prepareLogoPreview();
+      return;
+    }
+    if (domain === "logos") {
+      const prevSelectedLogo = libraryState.selected_logo_id;
+      const prevSelectedFindRef = typeof libraryState.selected_find_ref_id === "string"
+        ? libraryState.selected_find_ref_id
+        : "";
+      const prevSelectedFindAll = Array.isArray(libraryState.selected_find_all_ref_ids)
+        ? libraryState.selected_find_all_ref_ids
+        : [];
+      const nextLogos = Array.isArray(snap.logos) ? snap.logos : [];
+      const nextLogoIds = new Set(nextLogos.filter(lg => lg && lg.id).map(lg => lg.id));
+      const preserveLogo =
+        opts.preserveSelectedLogo !== undefined
+          ? Boolean(opts.preserveSelectedLogo)
+          : hasLocalLogoSelection;
+      const preserveFindRef =
+        opts.preserveSelectedFindRef !== undefined
+          ? Boolean(opts.preserveSelectedFindRef)
+          : hasLocalFindRefSelection;
+      const preserveFindAll =
+        opts.preserveSelectedFindAllRefs !== undefined
+          ? Boolean(opts.preserveSelectedFindAllRefs)
+          : hasLocalFindAllSelection;
+      const keepLocalLogo = Boolean(preserveLogo && prevSelectedLogo && nextLogoIds.has(prevSelectedLogo));
+      const keepLocalFindRef = Boolean(
+        preserveFindRef && (prevSelectedFindRef === "" || nextLogoIds.has(prevSelectedFindRef))
+      );
+      libraryState = {
+        ...libraryState,
+        logos: nextLogos,
+        has_hidden_default_logos: snap.has_hidden_default_logos !== undefined
+          ? Boolean(snap.has_hidden_default_logos)
+          : libraryState.has_hidden_default_logos,
+        selected_logo_id: keepLocalLogo ? prevSelectedLogo : snap.selected_logo_id,
+        selected_find_ref_id: keepLocalFindRef
+          ? prevSelectedFindRef
+          : (typeof snap.selected_find_ref_id === "string" ? snap.selected_find_ref_id : ""),
+        selected_find_all_ref_ids: preserveFindAll
+          ? prevSelectedFindAll.filter(id => nextLogoIds.has(id))
+          : (Array.isArray(snap.selected_find_all_ref_ids) ? snap.selected_find_all_ref_ids : []),
+      };
+      if (opts.markLocalSelection === "logo" && !keepLocalLogo && libraryState.selected_logo_id) {
+        hasLocalLogoSelection = true;
+      } else if (opts.markLocalSelection === "find_ref" && !keepLocalFindRef) {
+        hasLocalFindRefSelection = true;
+      } else if (opts.markLocalSelection === "find_all_refs" && !preserveFindAll) {
+        hasLocalFindAllSelection = true;
+      }
+      renderLogoGrid();
+      prepareLogoPreview();
+      return;
+    }
+    if (domain === "runs") {
+      libraryState = {
+        ...libraryState,
+        runs: Array.isArray(snap.runs) ? snap.runs : [],
+      };
+      renderRunsList();
+      return;
+    }
+    if (domain === "saved_key") {
+      libraryState = {
+        ...libraryState,
+        has_saved_key: Boolean(snap.has_saved_key),
+        saved_key_hint: typeof snap.saved_key_hint === "string" ? snap.saved_key_hint : "",
+        has_env_key: Boolean(snap.has_env_key),
+      };
+      hasSavedKey = Boolean(libraryState.has_saved_key);
+      hasEnvKey = Boolean(libraryState.has_env_key);
+      renderSavedKeyUi();
+    }
+  }
+
   async function loadLibrary(opts = {}) {
     const reqGen = ++libraryGen;
+    const myBoardListGen = boardListGen;
+    const myLogoListGen = logoListGen;
+    const myRunsListGen = runsListGen;
+    const mySavedKeySeq = savedKeySeq;
     const myBoardGen = boardSelectionGen;
+    const myLogoGen = logoSelectionGen;
+    const myFindRefGen = findRefSelectionGen;
+    const myFindAllGen = findAllRefsSelectionGen;
     try {
       const res = await fetch("/api/library");
       if (res.ok) {
         const snap = await res.json();
-        if (reqGen !== libraryGen) return;
+        if (
+          reqGen !== libraryGen
+          || myBoardListGen !== boardListGen
+          || myLogoListGen !== logoListGen
+          || myRunsListGen !== runsListGen
+          || mySavedKeySeq !== savedKeySeq
+        ) {
+          return;
+        }
         const preserveSelectedBoard = Boolean(
-          opts.preserveSelectedBoard || myBoardGen !== boardSelectionGen || boardSelectionGen > 0
+          opts.preserveSelectedBoard || myBoardGen !== boardSelectionGen || hasLocalBoardSelection
         );
-        applyLibrarySnapshot(snap, { preserveSelectedBoard });
+        const preserveSelectedLogo = Boolean(
+          opts.preserveSelectedLogo || myLogoGen !== logoSelectionGen || hasLocalLogoSelection
+        );
+        const preserveSelectedFindRef = Boolean(
+          opts.preserveSelectedFindRef || myFindRefGen !== findRefSelectionGen || hasLocalFindRefSelection
+        );
+        const preserveSelectedFindAllRefs = Boolean(
+          opts.preserveSelectedFindAllRefs || myFindAllGen !== findAllRefsSelectionGen || hasLocalFindAllSelection
+        );
+        applyLibrarySnapshot(snap, {
+          preserveSelectedBoard,
+          preserveSelectedLogo,
+          preserveSelectedFindRef,
+          preserveSelectedFindAllRefs,
+        });
       }
     } catch (_) {}
   }
 
   async function postLibraryJson(url, body, opts = {}) {
     const reqGen = ++libraryGen;
+    const listDomain = opts.listDomain || "";
+    const selectionDomain = opts.selectionDomain || "";
+    let myDomainListGen = 0;
+    if (listDomain === "boards") myDomainListGen = ++boardListGen;
+    else if (listDomain === "logos") myDomainListGen = ++logoListGen;
+    else if (listDomain === "runs") myDomainListGen = ++runsListGen;
+    else if (listDomain === "saved_key") myDomainListGen = ++savedKeySeq;
+    else if (!selectionDomain) {
+      ++boardListGen;
+      ++logoListGen;
+      ++runsListGen;
+      ++savedKeySeq;
+    }
     const res = await fetch(url, {
       method: "POST",
       headers: csrfHeaders({ "Content-Type": "application/json" }),
@@ -4825,8 +5050,34 @@
       throw new Error(data.error || "Library request failed.");
     }
     const allowApply = typeof opts.shouldApply === "function" ? Boolean(opts.shouldApply()) : true;
-    if (data.library && reqGen === libraryGen && allowApply) {
-      applyLibrarySnapshot(data.library, opts);
+    if (data.library) {
+      if (selectionDomain) {
+        if (allowApply) {
+          applySelectionDomainFromSnapshot(data.library, selectionDomain);
+        }
+      } else if (listDomain) {
+        const isListCurrent =
+          (listDomain === "boards" && myDomainListGen === boardListGen)
+          || (listDomain === "logos" && myDomainListGen === logoListGen)
+          || (listDomain === "runs" && myDomainListGen === runsListGen)
+          || (listDomain === "saved_key" && myDomainListGen === savedKeySeq);
+        if (isListCurrent) {
+          if (allowApply) {
+            applyDomainSliceFromSnapshot(data.library, listDomain, opts);
+          } else if (opts.mergeListWhenSelectionStale) {
+            applyDomainSliceFromSnapshot(data.library, listDomain, {
+              ...opts,
+              preserveSelectedBoard: true,
+              preserveSelectedLogo: true,
+              preserveSelectedFindRef: true,
+              preserveSelectedFindAllRefs: true,
+              markLocalSelection: "",
+            });
+          }
+        }
+      } else if (reqGen === libraryGen && allowApply) {
+        applyLibrarySnapshot(data.library, opts);
+      }
     }
     return data;
   }
@@ -4872,6 +5123,7 @@
 
     sfx.unlock(); sfx.shutterClick(true);
     libraryState.selected_board_id = id;
+    hasLocalBoardSelection = true;
     boardLoadError = false;
     workspaceImgError = "";
     if (workspaceImg.dataset) workspaceImg.dataset.libUrl = "";
@@ -4885,7 +5137,7 @@
       await postLibraryJson(
         "/api/library/boards/select",
         { id, client_id: clientSessionId, selection_gen: myBoardGen },
-        { shouldApply: () => myBoardGen === boardSelectionGen, preserveSelectedBoard: true }
+        { selectionDomain: "board", shouldApply: () => myBoardGen === boardSelectionGen, preserveSelectedBoard: true }
       );
     } catch (_) {}
   };
@@ -4899,7 +5151,12 @@
       await postLibraryJson(
         "/api/library/boards/delete",
         { id },
-        { shouldApply: () => !wasSelected || myBoardGen === boardSelectionGen }
+        {
+          listDomain: "boards",
+          shouldApply: () => !wasSelected || myBoardGen === boardSelectionGen,
+          preserveSelectedBoard: wasSelected ? false : undefined,
+          mergeListWhenSelectionStale: true,
+        }
       );
       if (wasSelected && myBoardGen === boardSelectionGen) {
         clearHuntForBoardChange();
@@ -4915,8 +5172,14 @@
   window.selectLogoById = async (id) => {
     sfx.unlock(); sfx.shutterClick(true);
     if (huntMode === "find") {
-      const nextId = libraryState.selected_find_ref_id === id ? "" : id;
+      const prevFindRef = typeof libraryState.selected_find_ref_id === "string"
+        ? libraryState.selected_find_ref_id
+        : "";
+      const prevHasFindRef = hasLocalFindRefSelection;
+      const nextId = prevFindRef === id ? "" : id;
+      const myFindRefGen = ++findRefSelectionGen;
       libraryState.selected_find_ref_id = nextId;
+      hasLocalFindRefSelection = true;
       renderLogoGrid();
       if (nextId) {
         const chosen = (libraryState.logos || []).find(lg => lg.id === nextId);
@@ -4925,14 +5188,27 @@
         setStatus("Cleared optional target image for Find One.");
       }
       try {
-        await postLibraryJson("/api/library/find-ref/select", { id: nextId });
+        await postLibraryJson(
+          "/api/library/find-ref/select",
+          { id: nextId },
+          { selectionDomain: "find_ref", shouldApply: () => myFindRefGen === findRefSelectionGen, preserveSelectedFindRef: true }
+        );
       } catch (err) {
-        setStatus("Error saving target image: " + err.message, true);
+        if (myFindRefGen === findRefSelectionGen) {
+          libraryState.selected_find_ref_id = prevFindRef;
+          hasLocalFindRefSelection = prevHasFindRef;
+          renderLogoGrid();
+          setStatus("Error saving target image: " + err.message, true);
+        }
       }
       return;
     }
     if (huntMode === "find_all") {
-      const cur = Array.isArray(libraryState.selected_find_all_ref_ids) ? [...libraryState.selected_find_all_ref_ids] : [];
+      const prevFindAll = Array.isArray(libraryState.selected_find_all_ref_ids)
+        ? [...libraryState.selected_find_all_ref_ids]
+        : [];
+      const prevHasFindAll = hasLocalFindAllSelection;
+      const cur = [...prevFindAll];
       const idx = cur.indexOf(id);
       if (idx >= 0) {
         cur.splice(idx, 1);
@@ -4943,7 +5219,9 @@
         }
         cur.push(id);
       }
+      const myFindAllGen = ++findAllRefsSelectionGen;
       libraryState.selected_find_all_ref_ids = cur;
+      hasLocalFindAllSelection = true;
       renderLogoGrid();
       setStatus(
         cur.length
@@ -4951,43 +5229,96 @@
           : "Cleared optional target images for Find All."
       );
       try {
-        await postLibraryJson("/api/library/find-all-refs/set", { ids: cur });
+        await postLibraryJson(
+          "/api/library/find-all-refs/set",
+          { ids: cur },
+          { selectionDomain: "find_all_refs", shouldApply: () => myFindAllGen === findAllRefsSelectionGen, preserveSelectedFindAllRefs: true }
+        );
       } catch (err) {
-        setStatus("Error saving target images: " + err.message, true);
+        if (myFindAllGen === findAllRefsSelectionGen) {
+          libraryState.selected_find_all_ref_ids = prevFindAll;
+          hasLocalFindAllSelection = prevHasFindAll;
+          renderLogoGrid();
+          setStatus("Error saving target images: " + err.message, true);
+        }
       }
       return;
     }
+    const prevLogoId = libraryState.selected_logo_id;
+    const prevHasLogo = hasLocalLogoSelection;
+    const myLogoGen = ++logoSelectionGen;
     libraryState.selected_logo_id = id;
+    hasLocalLogoSelection = true;
     renderLogoGrid();
     prepareLogoPreview();
     const chosen = (libraryState.logos || []).find(lg => lg.id === id);
     if (chosen) setStatus(`Selected target logo: ${chosen.name}.`);
     try {
-      await postLibraryJson("/api/library/logos/select", { id });
+      await postLibraryJson(
+        "/api/library/logos/select",
+        { id },
+        { selectionDomain: "logo", shouldApply: () => myLogoGen === logoSelectionGen, preserveSelectedLogo: true }
+      );
     } catch (err) {
-      setStatus("Error saving target logo: " + err.message, true);
+      if (myLogoGen === logoSelectionGen) {
+        libraryState.selected_logo_id = prevLogoId;
+        hasLocalLogoSelection = prevHasLogo;
+        renderLogoGrid();
+        prepareLogoPreview();
+        setStatus("Error saving target logo: " + err.message, true);
+      }
     }
   };
 
   window.clearTargetRefs = async () => {
     sfx.unlock(); sfx.shutterClick(false);
     if (huntMode === "find") {
+      const prevFindRef = typeof libraryState.selected_find_ref_id === "string"
+        ? libraryState.selected_find_ref_id
+        : "";
+      const prevHasFindRef = hasLocalFindRefSelection;
+      const myFindRefGen = ++findRefSelectionGen;
       libraryState.selected_find_ref_id = "";
+      hasLocalFindRefSelection = true;
       renderLogoGrid();
       setStatus("Cleared optional target image for Find One.");
       try {
-        await postLibraryJson("/api/library/find-ref/select", { id: "" });
+        await postLibraryJson(
+          "/api/library/find-ref/select",
+          { id: "" },
+          { selectionDomain: "find_ref", shouldApply: () => myFindRefGen === findRefSelectionGen, preserveSelectedFindRef: true }
+        );
       } catch (err) {
-        setStatus("Error clearing target image: " + err.message, true);
+        if (myFindRefGen === findRefSelectionGen) {
+          libraryState.selected_find_ref_id = prevFindRef;
+          hasLocalFindRefSelection = prevHasFindRef;
+          renderLogoGrid();
+          setStatus("Error clearing target image: " + err.message, true);
+        }
       }
     } else if (huntMode === "find_all") {
+      const prevFindAll = Array.isArray(libraryState.selected_find_all_ref_ids)
+        ? [...libraryState.selected_find_all_ref_ids]
+        : [];
+      const prevHasFindAll = hasLocalFindAllSelection;
+      const myFindAllGen = ++findAllRefsSelectionGen;
       libraryState.selected_find_all_ref_ids = [];
+      hasLocalFindAllSelection = true;
       renderLogoGrid();
       setStatus("Cleared optional target images for Find All.");
       try {
-        await postLibraryJson("/api/library/find-all-refs/set", { ids: [] });
+        await postLibraryJson(
+          "/api/library/find-all-refs/set",
+          { ids: [] },
+          { selectionDomain: "find_all_refs", shouldApply: () => myFindAllGen === findAllRefsSelectionGen, preserveSelectedFindAllRefs: true }
+        );
       } catch (err) {
-        setStatus("Error clearing target images: " + err.message, true);
+        if (myFindAllGen === findAllRefsSelectionGen) {
+          libraryState.selected_find_all_ref_ids = prevFindAll;
+          hasLocalFindAllSelection = prevHasFindAll;
+          renderLogoGrid();
+          setStatus("Error clearing target images: " + err.message, true);
+        }
       }
     }
   };
@@ -4995,18 +5326,42 @@
   window.removeLogo = async (id, ev) => {
     if (ev) ev.stopPropagation();
     sfx.unlock(); sfx.shutterClick(false);
+    const wasLogo = id === libraryState.selected_logo_id;
+    const wasFindRef = id === libraryState.selected_find_ref_id;
+    const wasFindAll = Array.isArray(libraryState.selected_find_all_ref_ids)
+      && libraryState.selected_find_all_ref_ids.includes(id);
+    const myLogoGen = wasLogo ? ++logoSelectionGen : logoSelectionGen;
+    const myFindRefGen = wasFindRef ? ++findRefSelectionGen : findRefSelectionGen;
+    const myFindAllGen = wasFindAll ? ++findAllRefsSelectionGen : findAllRefsSelectionGen;
+    const reqOpts = {
+      listDomain: "logos",
+      mergeListWhenSelectionStale: true,
+      shouldApply: () =>
+        (!wasLogo || myLogoGen === logoSelectionGen)
+        && (!wasFindRef || myFindRefGen === findRefSelectionGen)
+        && (!wasFindAll || myFindAllGen === findAllRefsSelectionGen),
+    };
+    if (wasLogo) reqOpts.preserveSelectedLogo = false;
+    if (wasFindRef) reqOpts.preserveSelectedFindRef = false;
+    if (wasFindAll) reqOpts.preserveSelectedFindAllRefs = false;
     try {
-      await postLibraryJson("/api/library/logos/delete", { id });
-      setStatus(huntMode === "logo" ? "Target logo removed." : "Target image removed.");
+      await postLibraryJson("/api/library/logos/delete", { id }, reqOpts);
+      if (reqOpts.shouldApply()) {
+        setStatus(huntMode === "logo" ? "Target logo removed." : "Target image removed.");
+      }
     } catch (err) {
-      setStatus("Error: " + err.message, true);
+      if (reqOpts.shouldApply()) setStatus("Error: " + err.message, true);
     }
   };
 
   window.restoreDefaults = async (kind) => {
     sfx.unlock(); sfx.shutterClick(true);
+    const targetKind = kind || "all";
+    const opts = targetKind === "boards"
+      ? { listDomain: "boards" }
+      : (targetKind === "logos" ? { listDomain: "logos" } : {});
     try {
-      await postLibraryJson("/api/library/restore-defaults", { kind: kind || "all" });
+      await postLibraryJson("/api/library/restore-defaults", { kind: targetKind }, opts);
       setStatus("Restored default images.");
     } catch (err) {
       setStatus("Error: " + err.message, true);
@@ -5022,7 +5377,7 @@
     }
     sfx.unlock(); sfx.shutterClick(true);
     try {
-      await postLibraryJson("/api/saved-key", { api_key: k });
+      await postLibraryJson("/api/saved-key", { api_key: k }, { listDomain: "saved_key" });
       inKey.value = "";
       setStatus("API key saved locally. It will stay saved until you click ×.");
     } catch (err) {
@@ -5033,7 +5388,7 @@
   window.removeSavedKey = async () => {
     sfx.unlock(); sfx.shutterClick(false);
     try {
-      await postLibraryJson("/api/saved-key/delete", {});
+      await postLibraryJson("/api/saved-key/delete", {}, { listDomain: "saved_key" });
       inKey.value = "";
       setStatus("Saved API key removed.");
       inKey.focus();
@@ -5053,7 +5408,12 @@
       const res = await postLibraryJson(
         "/api/library/boards",
         { name: file.name, data_url: dataUrl, select: false },
-        { shouldApply: () => myBoardGen === boardSelectionGen, preserveSelectedBoard: true }
+        {
+          listDomain: "boards",
+          shouldApply: () => myBoardGen === boardSelectionGen,
+          preserveSelectedBoard: true,
+          mergeListWhenSelectionStale: true,
+        }
       );
       if (myBoardGen !== boardSelectionGen) return;
       const savedName = res.item?.name || file.name;
@@ -5077,14 +5437,47 @@
   async function uploadAndSaveLogo(file) {
     if (!file) return;
     sfx.unlock(); sfx.shutterClick(true);
-    const kindLbl = huntMode === "logo" ? "target logo" : "target image";
+    const uploadMode = huntMode;
+    const kindLbl = uploadMode === "logo" ? "target logo" : "target image";
+    const myDomainGen = uploadMode === "find"
+      ? ++findRefSelectionGen
+      : (uploadMode === "find_all" ? ++findAllRefsSelectionGen : ++logoSelectionGen);
+    const isStillCurrent = () => (
+      uploadMode === "find"
+        ? myDomainGen === findRefSelectionGen
+        : (uploadMode === "find_all" ? myDomainGen === findAllRefsSelectionGen : myDomainGen === logoSelectionGen)
+    );
+    const reqOpts = {
+      listDomain: "logos",
+      shouldApply: isStillCurrent,
+      mergeListWhenSelectionStale: true,
+    };
+    if (uploadMode === "find") {
+      reqOpts.preserveSelectedFindRef = false;
+      reqOpts.markLocalSelection = "find_ref";
+    } else if (uploadMode === "find_all") {
+      reqOpts.preserveSelectedFindAllRefs = false;
+      reqOpts.markLocalSelection = "find_all_refs";
+    } else {
+      reqOpts.preserveSelectedLogo = false;
+      reqOpts.markLocalSelection = "logo";
+    }
     setStatus(`Saving ${kindLbl} ${file.name}...`);
     try {
       const dataUrl = await readDataURL(file);
-      const res = await postLibraryJson("/api/library/logos", { name: file.name, data_url: dataUrl, mode: huntMode });
-      setStatus(`Saved ${kindLbl} ${res.item?.name || file.name}. Persists across launches & mode swaps.`);
+      if (!isStillCurrent()) return;
+      const res = await postLibraryJson(
+        "/api/library/logos",
+        { name: file.name, data_url: dataUrl, mode: uploadMode },
+        reqOpts
+      );
+      if (isStillCurrent()) {
+        setStatus(`Saved ${kindLbl} ${res.item?.name || file.name}. Persists across launches & mode swaps.`);
+      }
     } catch (err) {
-      setStatus(`Could not add ${kindLbl}: ` + err.message, true);
+      if (isStillCurrent()) {
+        setStatus(`Could not add ${kindLbl}: ` + err.message, true);
+      }
     }
   }
 
@@ -5217,7 +5610,7 @@
       updateReplayButton();
     }
     try {
-      await postLibraryJson("/api/runs/delete", { id: runId });
+      await postLibraryJson("/api/runs/delete", { id: runId }, { listDomain: "runs" });
       setStatus("Saved run removed.");
     } catch (err) {
       setStatus("Error: " + err.message, true);
@@ -5741,10 +6134,18 @@
     try {
       const bootLibGen = ++libraryGen;
       const bootBoardGen = boardSelectionGen;
+      const bootLogoGen = logoSelectionGen;
+      const bootFindRefGen = findRefSelectionGen;
+      const bootFindAllGen = findAllRefsSelectionGen;
       const [sRes, lRes] = await Promise.all([fetch("/api/state"), fetch("/api/library")]);
       if (lRes.ok) {
         const bootSnap = await lRes.json();
-        if (bootLibGen === libraryGen && bootBoardGen === boardSelectionGen) {
+        if (
+          bootLibGen === libraryGen && bootBoardGen === boardSelectionGen
+          && bootLogoGen === logoSelectionGen
+          && bootFindRefGen === findRefSelectionGen
+          && bootFindAllGen === findAllRefsSelectionGen
+        ) {
           applyLibrarySnapshot(bootSnap);
         }
       }

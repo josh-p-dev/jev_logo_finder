@@ -5185,6 +5185,547 @@ console.log('BOOT_SNAPSHOT_GUARD_OK');
                 src,
             )
 
+    def test_v5_p1_2_independent_selection_domains_in_studio_js(self) -> None:
+        """Astra v5 P1 #2: concurrent board/logo/find-ref selections preserve independent domains and submit matching IDs."""
+        self._run_hunt_canvas(r"""
+        inPrompt.value = "";
+        inPrompt.focus = noop;
+        inKey.value = "";
+        const startPayloads = [];
+        let jobSeq = 0;
+        globalThis.EventSource = class {
+          constructor(url) { this.url = url; }
+          close() {}
+        };
+        const baseBoards = [
+          {id: "board_a", name: "Board A", width: 800, height: 600, url: "/api/library/image/board/board_a"},
+          {id: "board_b", name: "Board B", width: 800, height: 600, url: "/api/library/image/board/board_b"},
+        ];
+        const baseLogos = [
+          {id: "logo_1", name: "Logo 1", url: "/api/library/image/logo/logo_1"},
+          {id: "logo_2", name: "Logo 2", url: "/api/library/image/logo/logo_2"},
+          {id: "logo_3", name: "Logo 3", url: "/api/library/image/logo/logo_3"},
+        ];
+        const makeSnap = (selBoard, selLogo, selFindRef = "", selFindAll = []) => ({
+          boards: baseBoards,
+          logos: baseLogos,
+          runs: [],
+          selected_board_id: selBoard,
+          selected_logo_id: selLogo,
+          selected_find_ref_id: selFindRef,
+          selected_find_all_ref_ids: selFindAll,
+        });
+        const okJson = (obj) => Promise.resolve({ok: true, json: async () => obj});
+
+        (async () => {
+          // Case 1a: Astra v5 logo-first repro (delayed logo_2 resolves with board_b / logo_2)
+          window.setHuntMode("logo");
+          libraryState = makeSnap("board_a", "logo_1");
+          let resolveLogo2 = null;
+          globalThis.fetch = (url, opts) => {
+            const body = opts && opts.body ? JSON.parse(opts.body) : {};
+            if (url === "/api/library/logos/select" && body.id === "logo_2") {
+              return new Promise(res => { resolveLogo2 = res; });
+            }
+            if (url === "/api/library/boards/select" && body.id === "board_b") {
+              return okJson({ok: true, library: makeSnap("board_b", "logo_1")});
+            }
+            if (url === "/api/search/start") {
+              startPayloads.push(body);
+              const jid = "job_" + (++jobSeq);
+              return okJson({ok: true, job_id: jid, stream_url: "/api/search/events/" + jid});
+            }
+            return okJson({ok: true});
+          };
+
+          const pLogo2a = window.selectLogoById("logo_2");
+          await window.selectBoardById("board_b");
+          assert.equal(state().selectedBoardId, "board_b");
+          assert.equal(state().selectedLogoId, "logo_2");
+          resolveLogo2({ok: true, json: async () => ({ok: true, library: makeSnap("board_b", "logo_2")})});
+          await pLogo2a;
+          assert.equal(state().selectedBoardId, "board_b");
+          assert.equal(state().selectedLogoId, "logo_2");
+          await window.runLiveSearch();
+          await window.runOfflineLogoMatch();
+          assert.equal(startPayloads[startPayloads.length - 2].board_id, "board_b");
+          assert.equal(startPayloads[startPayloads.length - 2].logo_id, "logo_2");
+          assert.equal(startPayloads[startPayloads.length - 1].board_id, "board_b");
+          assert.equal(startPayloads[startPayloads.length - 1].logo_id, "logo_2");
+
+          // Case 1b: Logo-first repro where delayed logo_2 returns STALE board_a / logo_2
+          libraryState = makeSnap("board_a", "logo_1");
+          resolveLogo2 = null;
+          const pLogo2b = window.selectLogoById("logo_2");
+          await window.selectBoardById("board_b");
+          resolveLogo2({ok: true, json: async () => ({ok: true, library: makeSnap("board_a", "logo_2")})});
+          await pLogo2b;
+          assert.equal(state().selectedBoardId, "board_b");
+          assert.equal(state().selectedLogoId, "logo_2");
+          await window.runLiveSearch();
+          assert.equal(startPayloads[startPayloads.length - 1].board_id, "board_b");
+          assert.equal(startPayloads[startPayloads.length - 1].logo_id, "logo_2");
+
+          // Case 2: Board-first reverse ordering (delayed board_b returns board_b / logo_1 after logo_2 resolved)
+          libraryState = makeSnap("board_a", "logo_1");
+          let resolveBoardB = null;
+          globalThis.fetch = (url, opts) => {
+            const body = opts && opts.body ? JSON.parse(opts.body) : {};
+            if (url === "/api/library/boards/select" && body.id === "board_b") {
+              return new Promise(res => { resolveBoardB = res; });
+            }
+            if (url === "/api/library/logos/select" && body.id === "logo_2") {
+              return okJson({ok: true, library: makeSnap("board_a", "logo_2")});
+            }
+            if (url === "/api/search/start") {
+              startPayloads.push(body);
+              const jid = "job_" + (++jobSeq);
+              return okJson({ok: true, job_id: jid, stream_url: "/api/search/events/" + jid});
+            }
+            return okJson({ok: true});
+          };
+
+          const pBoardB = window.selectBoardById("board_b");
+          await window.selectLogoById("logo_2");
+          assert.equal(state().selectedBoardId, "board_b");
+          assert.equal(state().selectedLogoId, "logo_2");
+          resolveBoardB({ok: true, json: async () => ({ok: true, library: makeSnap("board_b", "logo_1")})});
+          await pBoardB;
+          assert.equal(state().selectedBoardId, "board_b");
+          assert.equal(state().selectedLogoId, "logo_2");
+          await window.runLiveSearch();
+          await window.runOfflineLogoMatch();
+          assert.equal(startPayloads[startPayloads.length - 2].board_id, "board_b");
+          assert.equal(startPayloads[startPayloads.length - 2].logo_id, "logo_2");
+          assert.equal(startPayloads[startPayloads.length - 1].board_id, "board_b");
+          assert.equal(startPayloads[startPayloads.length - 1].logo_id, "logo_2");
+
+          // Case 3a: Find-ref clear ("") preserved across concurrent board switch
+          window.setHuntMode("find");
+          libraryState = makeSnap("board_a", "logo_1", "logo_2");
+          let resolveClearRef = null;
+          globalThis.fetch = (url, opts) => {
+            const body = opts && opts.body ? JSON.parse(opts.body) : {};
+            if (url === "/api/library/find-ref/select" && body.id === "") {
+              return new Promise(res => { resolveClearRef = res; });
+            }
+            if (url === "/api/library/boards/select" && body.id === "board_b") {
+              return okJson({ok: true, library: makeSnap("board_b", "logo_1", "logo_2")});
+            }
+            return okJson({ok: true});
+          };
+
+          const pClear = window.clearTargetRefs();
+          await window.selectBoardById("board_b");
+          assert.equal(state().selectedBoardId, "board_b");
+          assert.equal(state().selectedFindRefId, "");
+          resolveClearRef({ok: true, json: async () => ({ok: true, library: makeSnap("board_a", "logo_1", "")})});
+          await pClear;
+          assert.equal(state().selectedBoardId, "board_b");
+          assert.equal(state().selectedFindRefId, "");
+
+          // Case 3b: Same-domain rapid logo click (logo_2 delayed / logo_3 fast stays logo_3)
+          window.setHuntMode("logo");
+          libraryState = makeSnap("board_b", "logo_1");
+          let resolveL2 = null;
+          globalThis.fetch = (url, opts) => {
+            const body = opts && opts.body ? JSON.parse(opts.body) : {};
+            if (url === "/api/library/logos/select" && body.id === "logo_2") {
+              return new Promise(res => { resolveL2 = res; });
+            }
+            if (url === "/api/library/logos/select" && body.id === "logo_3") {
+              return okJson({ok: true, library: makeSnap("board_b", "logo_3")});
+            }
+            if (url === "/api/search/start") {
+              startPayloads.push(body);
+              const jid = "job_" + (++jobSeq);
+              return okJson({ok: true, job_id: jid, stream_url: "/api/search/events/" + jid});
+            }
+            return okJson({ok: true});
+          };
+
+          const pL2 = window.selectLogoById("logo_2");
+          await window.selectLogoById("logo_3");
+          assert.equal(state().selectedLogoId, "logo_3");
+          resolveL2({ok: true, json: async () => ({ok: true, library: makeSnap("board_b", "logo_2")})});
+          await pL2;
+          assert.equal(state().selectedLogoId, "logo_3");
+          await window.runLiveSearch();
+          assert.equal(startPayloads[startPayloads.length - 1].board_id, "board_b");
+          assert.equal(startPayloads[startPayloads.length - 1].logo_id, "logo_3");
+        })().catch(err => { console.error(err); process.exit(1); });
+        """)
+
+    def test_v5_p2_1_worker_start_failure_rolls_back_runner_state(self) -> None:
+        """Astra v5 P2 #1: Thread.start failure cancels failed job, keeps previous active job & watermark intact, and allows retry."""
+        import threading
+
+        from jev_finder.tui.hunt_runner import HuntRunner
+        from jev_finder.tui.library_store import LibraryStore
+
+        with tempfile.TemporaryDirectory(prefix="jev_v5_worker_start_") as td:
+            root = Path(td)
+            store = LibraryStore(
+                data_dir=root / "store",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            buf = io.BytesIO()
+            Image.new("RGB", (64, 48), (30, 140, 220)).save(buf, format="PNG")
+            board_du = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+            hold_active = threading.Event()
+            active_entered = threading.Event()
+            first_job_seen = False
+
+            def _deterministic_worker(job, *_args, **_kwargs):
+                nonlocal first_job_seen
+                if not first_job_seen:
+                    first_job_seen = True
+                    active_entered.set()
+                    hold_active.wait(timeout=5.0)
+                job.finish()
+
+            runner = HuntRunner(
+                store=store,
+                board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+                toys_batch_json=REPO_ROOT / "example" / "toys_batch.json",
+            )
+            try:
+                with mock.patch.object(runner, "run_hunt_job", side_effect=_deterministic_worker):
+                    active_job = runner.create_hunt_job(
+                        {
+                            "mode": "logo",
+                            "offline": True,
+                            "use_sample": True,
+                            "client_id": "tab_A",
+                            "client_gen": 2,
+                        }
+                    )
+                    self.assertTrue(active_entered.wait(timeout=3.0))
+                    self.assertEqual(runner._active_job_id, active_job.job_id)
+                    self.assertEqual(runner._client_gens["tab_A"], 2)
+                    self.assertFalse(active_job.cancelled)
+
+                    before_ids = set(runner.jobs.keys())
+                    with (
+                        mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("cannot start thread")),
+                        self.assertRaisesRegex(RuntimeError, "cannot start thread"),
+                    ):
+                        runner.create_hunt_job(
+                            {
+                                "mode": "logo",
+                                "offline": True,
+                                "board_data_url": board_du,
+                                "client_id": "tab_A",
+                                "client_gen": 3,
+                            }
+                        )
+
+                    new_ids = set(runner.jobs.keys()) - before_ids
+                    self.assertEqual(len(new_ids), 1)
+                    failed_job = runner.jobs[next(iter(new_ids))]
+                    self.assertTrue(failed_job.cancelled)
+                    self.assertTrue(failed_job.done)
+                    self.assertNotIn(failed_job.job_id, runner.live_boards)
+                    self.assertEqual(runner.live_board_bytes, b"")
+                    self.assertEqual(runner._active_job_id, active_job.job_id)
+                    self.assertFalse(active_job.cancelled)
+                    self.assertFalse(active_job.done)
+                    self.assertEqual(runner._client_gens["tab_A"], 2)
+
+                    # Subsequent client_gen=3 succeeds cleanly once Thread.start recovers!
+                    retry_job = runner.create_hunt_job(
+                        {
+                            "mode": "logo",
+                            "offline": True,
+                            "board_data_url": board_du,
+                            "client_id": "tab_A",
+                            "client_gen": 3,
+                        }
+                    )
+                    self.assertFalse(retry_job.cancelled)
+                    self.assertEqual(runner._active_job_id, retry_job.job_id)
+                    self.assertEqual(runner._client_gens["tab_A"], 3)
+                    self.assertTrue(active_job.cancelled)
+                    with retry_job.cond:
+                        self.assertTrue(retry_job.cond.wait_for(lambda: retry_job.done, timeout=3.0))
+            finally:
+                hold_active.set()
+
+    def test_v6_concurrent_uploads_and_overlapping_worker_start_failures(self) -> None:
+        """Astra v6 P1 #2 & P2 #1: concurrent board+logo uploads submit B/L2 in both orders; overlapping Thread.start failures preserve A2."""
+        import threading
+
+        from jev_finder.tui.hunt_runner import HuntRunner
+        from jev_finder.tui.library_store import LibraryStore
+
+        # 1. Astra v6 P1 #2: Concurrent uploadAndSaveLogo(L2) + uploadAndSaveBoard(B) in BOTH response orders
+        #    (and with both fresh and stale cross-domain snapshots) MUST submit board_b / logo_2!
+        self._run_hunt_canvas(r"""
+        inPrompt.value = "";
+        inPrompt.focus = noop;
+        inKey.value = "";
+        globalThis.FileReader = class {
+          readAsDataURL() { this.result = "data:image/png;base64,AA=="; this.onload(); }
+        };
+        globalThis.EventSource = class {
+          constructor(url) { this.url = url; }
+          close() {}
+        };
+        const boardA = {id: "board_a", name: "Board A", width: 800, height: 600, url: "/api/library/image/board/board_a"};
+        const boardB = {id: "board_b", name: "Board B", width: 800, height: 600, url: "/api/library/image/board/board_b"};
+        const logo1 = {id: "logo_1", name: "Logo 1", url: "/api/library/image/logo/logo_1"};
+        const logo2 = {id: "logo_2", name: "Logo 2", url: "/api/library/image/logo/logo_2"};
+        const okJson = (obj) => Promise.resolve({ok: true, json: async () => obj});
+        let jobSeq = 0;
+
+        (async () => {
+          for (const scenario of ["logo_first_fresh", "logo_first_stale_b", "board_first_stale_l2"]) {
+            window.setHuntMode("logo");
+            hasLocalBoardSelection = false;
+            hasLocalLogoSelection = false;
+            libraryState = {
+              boards: [boardA],
+              logos: [logo1],
+              runs: [],
+              selected_board_id: "board_a",
+              selected_logo_id: "logo_1",
+              selected_find_ref_id: "",
+              selected_find_all_ref_ids: [],
+            };
+            const startPayloads = [];
+            let resolveLogoUpload = null;
+            let resolveBoardUpload = null;
+            globalThis.fetch = (url, opts) => {
+              const body = opts && opts.body ? JSON.parse(opts.body) : {};
+              if (url === "/api/library/logos") {
+                return new Promise(res => { resolveLogoUpload = res; });
+              }
+              if (url === "/api/library/boards") {
+                return new Promise(res => { resolveBoardUpload = res; });
+              }
+              if (url === "/api/library/boards/select" && body.id === "board_b") {
+                return okJson({
+                  ok: true,
+                  library: {
+                    boards: [boardB, boardA],
+                    logos: scenario === "logo_first_stale_b" ? [logo1] : [logo2, logo1],
+                    runs: [],
+                    selected_board_id: "board_b",
+                    selected_logo_id: scenario === "logo_first_stale_b" ? "logo_1" : "logo_2",
+                  },
+                });
+              }
+              if (url === "/api/search/start") {
+                startPayloads.push(body);
+                const jid = "job_" + (++jobSeq);
+                return okJson({ok: true, job_id: jid, stream_url: "/api/search/events/" + jid});
+              }
+              return okJson({ok: true});
+            };
+
+            const pLogo = uploadAndSaveLogo({name: "logo2.png"});
+            const pBoard = uploadAndSaveBoard({name: "boardB.png"});
+            await Promise.resolve();
+
+            if (scenario === "board_first_stale_l2") {
+              resolveBoardUpload({
+                ok: true,
+                json: async () => ({
+                  ok: true,
+                  item: boardB,
+                  library: {
+                    boards: [boardB, boardA],
+                    logos: [logo1],
+                    runs: [],
+                    selected_board_id: "board_a",
+                    selected_logo_id: "logo_1",
+                  },
+                }),
+              });
+              await pBoard;
+              resolveLogoUpload({
+                ok: true,
+                json: async () => ({
+                  ok: true,
+                  item: logo2,
+                  library: {
+                    boards: [boardA],
+                    logos: [logo2, logo1],
+                    runs: [],
+                    selected_board_id: "board_a",
+                    selected_logo_id: "logo_2",
+                  },
+                }),
+              });
+              await pLogo;
+            } else {
+              resolveLogoUpload({
+                ok: true,
+                json: async () => ({
+                  ok: true,
+                  item: logo2,
+                  library: {
+                    boards: [boardA],
+                    logos: [logo2, logo1],
+                    runs: [],
+                    selected_board_id: "board_a",
+                    selected_logo_id: "logo_2",
+                  },
+                }),
+              });
+              await pLogo;
+              resolveBoardUpload({
+                ok: true,
+                json: async () => ({
+                  ok: true,
+                  item: boardB,
+                  library: {
+                    boards: [boardB, boardA],
+                    logos: scenario === "logo_first_stale_b" ? [logo1] : [logo2, logo1],
+                    runs: [],
+                    selected_board_id: "board_a",
+                    selected_logo_id: scenario === "logo_first_stale_b" ? "logo_1" : "logo_2",
+                  },
+                }),
+              });
+              await pBoard;
+            }
+
+            assert.equal(state().selectedBoardId, "board_b", scenario + ": board_id");
+            assert.equal(state().selectedLogoId, "logo_2", scenario + ": logo_id");
+            await window.runLiveSearch();
+            await window.runOfflineLogoMatch();
+            assert.equal(startPayloads[0].board_id, "board_b", scenario + " live board_id");
+            assert.equal(startPayloads[0].logo_id, "logo_2", scenario + " live logo_id");
+            assert.equal(startPayloads[1].board_id, "board_b", scenario + " offline board_id");
+            assert.equal(startPayloads[1].logo_id, "logo_2", scenario + " offline logo_id");
+          }
+        })().catch(err => { console.error(err); process.exit(1); });
+        """)
+
+        # 2. Astra v6 P2 #1: Overlapping A3 & A4 worker startup failures while A2 runs MUST preserve A2 ownership,
+        #    keep watermark at 2, accept corrected A3, and allow runner.stop() to cancel A2 cleanly!
+        with tempfile.TemporaryDirectory(prefix="jev_v6_overlap_start_") as td:
+            root = Path(td)
+            store = LibraryStore(
+                data_dir=root / "store",
+                default_board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                default_logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+            )
+            runner = HuntRunner(
+                store=store,
+                board_path=REPO_ROOT / "assets" / "HZicDELakAAsa1W.jpg",
+                logo_path=REPO_ROOT / "assets" / "typesafeLogo.png",
+                toys_board_path=REPO_ROOT / "assets" / "toys_spread.jpg",
+                toys_batch_json=REPO_ROOT / "example" / "toys_batch.json",
+            )
+            hold_a2 = threading.Event()
+            a2_entered = threading.Event()
+
+            def _worker(job, *_a, **_kw):
+                if not a2_entered.is_set():
+                    a2_entered.set()
+                    hold_a2.wait(timeout=5.0)
+                job.finish()
+
+            try:
+                with mock.patch.object(runner, "run_hunt_job", side_effect=_worker):
+                    a2 = runner.create_hunt_job(
+                        {
+                            "mode": "logo",
+                            "offline": True,
+                            "use_sample": True,
+                            "client_id": "tab_A",
+                            "client_gen": 2,
+                        }
+                    )
+                    self.assertTrue(a2_entered.wait(timeout=3.0))
+
+                    # Launch overlapping A3 and A4 that both hit failing Thread.start concurrently
+                    prep_ready = threading.Barrier(2)
+                    real_decode = runner.decode_board
+                    buf = io.BytesIO()
+                    Image.new("RGB", (64, 48), (40, 80, 120)).save(buf, format="PNG")
+                    board_du = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+                    def _sync_decode(raw: bytes):
+                        prep_ready.wait(timeout=3.0)
+                        return real_decode(raw)
+
+                    outcomes: dict[int, str] = {}
+
+                    def _attempt(cgen: int) -> None:
+                        try:
+                            j = runner.create_hunt_job(
+                                {
+                                    "mode": "logo",
+                                    "offline": True,
+                                    "board_data_url": board_du,
+                                    "client_id": "tab_A",
+                                    "client_gen": cgen,
+                                }
+                            )
+                            outcomes[cgen] = "superseded" if j.cancelled else "started"
+                        except RuntimeError:
+                            outcomes[cgen] = "runtime_error"
+
+                    orig_thread_start = threading.Thread.start
+
+                    def _fail_hunt_worker_start(thread_self: threading.Thread) -> None:
+                        if str(thread_self.name or "").startswith("jev-hunt-"):
+                            raise RuntimeError("thread exhausted")
+                        orig_thread_start(thread_self)
+
+                    with (
+                        mock.patch.object(runner, "decode_board", side_effect=_sync_decode),
+                        mock.patch.object(threading.Thread, "start", autospec=True, side_effect=_fail_hunt_worker_start),
+                    ):
+                        t3 = threading.Thread(target=_attempt, args=(3,))
+                        t4 = threading.Thread(target=_attempt, args=(4,))
+                        t3.start()
+                        t4.start()
+                        t3.join(timeout=5.0)
+                        t4.join(timeout=5.0)
+
+                    self.assertEqual(set(outcomes.keys()), {3, 4})
+                    self.assertIn("runtime_error", outcomes.values())
+                    self.assertNotIn("started", outcomes.values())
+                    # Ownership & watermark MUST still belong to A2 (gen 2), NEVER cancelled A3!
+                    self.assertEqual(runner._active_job_id, a2.job_id)
+                    self.assertEqual(runner._client_gens["tab_A"], 2)
+                    self.assertFalse(a2.cancelled)
+                    for jid, j in runner.jobs.items():
+                        if jid != a2.job_id:
+                            self.assertTrue(j.cancelled)
+                            self.assertTrue(j.done)
+
+                    # Corrected A3 succeeds cleanly once Thread.start recovers, and runner.stop() cancels everything!
+                    a3_ok = runner.create_hunt_job(
+                        {
+                            "mode": "logo",
+                            "offline": True,
+                            "use_sample": True,
+                            "client_id": "tab_A",
+                            "client_gen": 3,
+                        }
+                    )
+                    self.assertFalse(a3_ok.cancelled)
+                    self.assertEqual(runner._active_job_id, a3_ok.job_id)
+                    self.assertEqual(runner._client_gens["tab_A"], 3)
+                    self.assertTrue(a2.cancelled)
+                    with a3_ok.cond:
+                        self.assertTrue(a3_ok.cond.wait_for(lambda: a3_ok.done, timeout=3.0))
+                    runner.stop()
+                    self.assertTrue(a2.cancelled)
+            finally:
+                hold_a2.set()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -755,3 +755,213 @@ console.log(JSON.stringify({
         self.assertFalse(out["bannerHidden"])
         self.assertIn("Unverified legacy receipt (no recorded board SHA-256)", out["bannerText"])
         self.assertIn("Unverified legacy receipt (no recorded board SHA-256)", out["sourceReceipts"])
+
+    def test_replay_dom_picks_canonical_winning_check_metrics_and_mask(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required to execute replay DOM regression tests")
+        assert node is not None
+
+        harness = r"""
+const fs = require('fs');
+const vm = require('vm');
+const replayCode = fs.readFileSync(0, 'utf8');
+class ClassList { constructor(){this.s=new Set();} toggle(c,f){f===undefined?(this.s.has(c)?this.s.delete(c):this.s.add(c)):(f?this.s.add(c):this.s.delete(c));} }
+const byId = new Map();
+class FakeNode {
+  constructor(tag, id=null, ns=null){
+    this.tagName=tag.toUpperCase(); this.id=id; this.namespaceURI=ns;
+    this.children=[]; this.parentElement=null; this.attrs={}; this.style={};
+    this.classList=new ClassList(); this.className=''; this.hidden=false; this.disabled=false;
+    this.complete=true; this.naturalWidth=256; this.naturalHeight=256; this.width=384; this.height=384;
+    this.offsetLeft=0; this.scrollLeft=0; this._parts=[]; this._text='';
+  }
+  set textContent(v){ this._text=String(v??''); this._parts=[this._text]; this.children=[]; }
+  get textContent(){ return this._parts.length ? this._parts.join('') : this._text; }
+  appendChild(c){ c.parentElement=this; this.children.push(c); this._parts.push(c); return c; }
+  append(...xs){ for(const x of xs){ if(typeof x==='string'||typeof x==='number') this._parts.push(String(x)); else if(x) this.appendChild(x); } }
+  replaceChildren(...xs){ for(const c of this.children){ if(c && c.attrs && c.attrs.id) byId.delete(c.attrs.id); } this.children=[]; this._parts=[]; this._text=''; this.append(...xs); }
+  replaceWith(n){ if(!this.parentElement) return; const i=this.parentElement.children.indexOf(this); if(i>=0){ n.parentElement=this.parentElement; this.parentElement.children[i]=n; } }
+  remove(){ if(this.attrs && this.attrs.id) byId.delete(this.attrs.id); if(!this.parentElement) return; const i=this.parentElement.children.indexOf(this); if(i>=0) this.parentElement.children.splice(i,1); }
+  setAttribute(k,v){ this.attrs[k]=String(v); if(k==='id'){ this.id=String(v); byId.set(this.id, this); } }
+  getAttribute(k){ return k in this.attrs ? this.attrs[k] : null; }
+  querySelector(s){ return this.children.find(c=>c.tagName.toLowerCase()===s.toLowerCase()) || new FakeNode(s); }
+  getContext(){ return { clearRect(){}, save(){}, restore(){}, beginPath(){}, rect(){}, clip(){}, drawImage(){}, fillRect(){} }; }
+}
+const collect = n => typeof n==='string' ? n : !n ? '' : n._parts.length ? n._parts.map(collect).join(' ') : n._text;
+const mk = (t,id,ns=null) => { const e=new FakeNode(t,id,ns); if(id) byId.set(id,e); return e; };
+const fig=mk('figure',null); fig.appendChild(mk('img','ref')); fig.appendChild(mk('figcaption',null));
+for(const [t,id,ns] of [['img','source'],['svg','overlay','http://www.w3.org/2000/svg'],['small','model'],['h1','headline'],['div','metrics'],['div','banner'],['div','steps'],['button','prev'],['button','next'],['div','catbar'],['span','dimensions'],['span','cursor'],['small','stage'],['canvas','zoom'],['figcaption','zoomLabel'],['div','detail'],['button','hide'],['p','explain'],['div','receipts'],['div','strip'],['span','footerNote']]) mk(t,id,ns);
+vm.runInNewContext(replayCode, {
+  console, setTimeout, clearTimeout, window:{requestAnimationFrame:fn=>fn()},
+  Image: class { constructor(){ this.complete=true; this.naturalWidth=64; this.naturalHeight=64; } },
+  document: { getElementById:id=>byId.get(id)||null, createElement:t=>new FakeNode(t), createElementNS:(ns,t)=>new FakeNode(t,null,ns), addEventListener(){} },
+});
+const hideBtn = byId.get('hide');
+hideBtn.onclick();
+const maskEl = byId.get('overlay').children.find(c => c.attrs && c.attrs.id === 'mask') || null;
+console.log(JSON.stringify({
+  receipts: collect(byId.get('receipts')),
+  maskBox: maskEl ? [Number(maskEl.attrs.x), Number(maskEl.attrs.y), Number(maskEl.attrs.width), Number(maskEl.attrs.height)] : null,
+}));
+"""
+
+        board = np.zeros((256, 256, 3), dtype=np.uint8)
+
+        def _run_dom(report):
+            html = replay.render(board, LOGO, report)
+            script_match = re.search(r"<script>(.*)</script>", html, re.DOTALL)
+            self.assertIsNotNone(script_match)
+            assert script_match is not None
+            proc = subprocess.run(
+                [node, "-e", harness],
+                input=script_match.group(1),
+                text=True,
+                encoding="utf-8",
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+
+        # Case 1 & 2: Two accepted checks refining to [124, 124, 64, 64] with distinct coarse boxes,
+        # tested both with explicit winner=True and with winner omitted (legacy receipt).
+        for variant, include_winner in (("stamped_winner", True), ("legacy_no_winner_flag", False)):
+            with self.subTest(variant=variant):
+                winner_check = {
+                    "box_xywh": [88, 88, 128, 128],
+                    "coarse": [120, 120, 64, 64],
+                    "proposal": [124, 124, 64, 64],
+                    "estimate": [124, 124, 64, 64],
+                    "score": 0.97,
+                    "hidden": 0.20,
+                    "causal_drop": 0.77,
+                    "overlap": 0.88,
+                    "accepted": True,
+                }
+                if include_winner:
+                    winner_check["winner"] = True
+                report = {
+                    "mode": "pure",
+                    "status": "found",
+                    "decision": "causal_verified",
+                    "size_wh": [256, 256],
+                    "box_xywh": [124, 124, 64, 64],
+                    "presence": 0.97,
+                    "hidden": 0.20,
+                    "causal_drop": 0.77,
+                    "checks": [
+                        {
+                            "box_xywh": [80, 80, 120, 120],
+                            "coarse": [110, 110, 60, 60],
+                            "proposal": [124, 124, 64, 64],
+                            "estimate": [124, 124, 64, 64],
+                            "score": 0.86,
+                            "hidden": 0.31,
+                            "causal_drop": 0.55,
+                            "overlap": 0.72,
+                            "accepted": True,
+                        },
+                        winner_check,
+                    ],
+                }
+                out = _run_dom(report)
+                receipts = " ".join(out["receipts"].split())
+                self.assertIn("Visible 0.97", receipts)
+                self.assertIn("Hidden 0.2", receipts)
+                self.assertIn("Causal drop (show - hide) 0.77", receipts)
+                self.assertNotIn("0.86", receipts)
+                self.assertNotIn("0.31", receipts)
+                self.assertNotIn("0.55", receipts)
+                self.assertEqual(out["maskBox"], [120, 120, 64, 64])
+
+        # Case 3: Equal-drop tie (0.875/0.125 vs 1.0/0.25) in replay picks 1 / 0.25 / 0.75 & winner coarse box.
+        tie_report = {
+            "mode": "pure",
+            "status": "found",
+            "decision": "causal_verified",
+            "size_wh": [256, 256],
+            "box_xywh": [124, 124, 64, 64],
+            "checks": [
+                {
+                    "box_xywh": [80, 80, 120, 120],
+                    "coarse": [110, 110, 60, 60],
+                    "proposal": [124, 124, 64, 64],
+                    "estimate": [124, 124, 64, 64],
+                    "score": 0.875,
+                    "hidden": 0.125,
+                    "causal_drop": 0.75,
+                    "overlap": 0.8,
+                    "accepted": True,
+                },
+                {
+                    "box_xywh": [88, 88, 128, 128],
+                    "coarse": [120, 120, 64, 64],
+                    "proposal": [124, 124, 64, 64],
+                    "estimate": [124, 124, 64, 64],
+                    "score": 1.0,
+                    "hidden": 0.25,
+                    "causal_drop": 0.75,
+                    "overlap": 0.9,
+                    "accepted": True,
+                },
+            ],
+        }
+        tie_out = _run_dom(tie_report)
+        tie_receipts = " ".join(tie_out["receipts"].split())
+        self.assertIn("Visible 1", tie_receipts)
+        self.assertIn("Hidden 0.25", tie_receipts)
+        self.assertIn("Causal drop (show - hide) 0.75", tie_receipts)
+        self.assertNotIn("0.875", tie_receipts)
+        self.assertNotIn("0.125", tie_receipts)
+        self.assertEqual(tie_out["maskBox"], [120, 120, 64, 64])
+
+    def test_legacy_initial_pair_rank_cleanup_strips_hidden_and_causal_drop(self):
+        direct_rank = replay.evidence(
+            {
+                "mode": "rank",
+                "status": "found",
+                "decision": "verified_rank",
+                "box_xywh": [16, 20, 32, 32],
+                "initial_pair": [
+                    {
+                        "box_xywh": [16, 20, 32, 32],
+                        "score": 0.84,
+                        "hidden": 0.0,
+                        "causal_drop": 0.84,
+                    },
+                    {
+                        "box_xywh": [72, 20, 32, 32],
+                        "score": 0.21,
+                        "hidden": 0.0,
+                        "causal_drop": 0.21,
+                    },
+                ],
+            }
+        )
+        for row in direct_rank["initial_pair"]:
+            self.assertIsNone(row["hidden"])
+            self.assertIsNone(row["causal_drop"])
+            self.assertEqual(row["match_kind"], "rank")
+
+        fallback_rank = replay.evidence(
+            {
+                "mode": "pure",
+                "status": "found",
+                "box_xywh": [16, 20, 32, 32],
+                "fallback_from": {
+                    "mode": "rank",
+                    "decision": "ambiguous_rank",
+                    "initial_pair": [
+                        {
+                            "box_xywh": [16, 20, 32, 32],
+                            "score": 0.78,
+                            "hidden": 0.0,
+                            "causal_drop": 0.78,
+                        }
+                    ],
+                },
+            }
+        )
+        self.assertIsNone(fallback_rank["initial_pair"][0]["hidden"])
+        self.assertIsNone(fallback_rank["initial_pair"][0]["causal_drop"])
+        self.assertEqual(fallback_rank["initial_pair"][0]["match_kind"], "rank")

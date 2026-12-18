@@ -733,35 +733,97 @@ def _box_matches_tuple(raw: Any, target: tuple[int, int, int, int] | None) -> bo
     return tuple(int(v) for v in raw) == target
 
 
+def _winning_check(
+    checks: list[Any],
+    sel: tuple[int, int, int, int] | None,
+    *,
+    presence: Any = None,
+    hidden: Any = None,
+    causal_drop: Any = None,
+) -> dict[str, Any] | None:
+    """Resolve canonical accepted winning check matching `sel` BEFORE inspecting proof fields."""
+    if sel is None:
+        return None
+    return evidence.select_winning_check(
+        checks,
+        sel,
+        presence=presence,
+        hidden=hidden,
+        causal_drop=causal_drop,
+        require_hidden=False,
+        allow_unaccepted_none=False,
+    )
+
+
 def _best_winner_causal_check(
     checks: list[Any],
     sel: tuple[int, int, int, int] | None,
+    *,
+    presence: Any = None,
+    hidden: Any = None,
+    causal_drop: Any = None,
 ) -> dict[str, Any] | None:
-    """Pick the highest-drop accepted causal check whose box matches `sel`."""
-    if sel is None:
+    """Return the canonical winning check ONLY if that winner itself carries finite causal proof."""
+    win = _winning_check(
+        checks,
+        sel,
+        presence=presence,
+        hidden=hidden,
+        causal_drop=causal_drop,
+    )
+    if win is None:
         return None
-    matching: list[dict[str, Any]] = []
-    for c in checks:
-        if not isinstance(c, dict) or c.get("accepted") is not True:
-            continue
-        if not _box_matches_tuple(c.get("estimate") or c.get("box_xywh"), sel):
-            continue
-        sc = _opt_float(c.get("score"))
-        hi = _opt_float(c.get("hidden"))
-        dr = _opt_float(c.get("causal_drop"))
-        if hi is not None and (dr is not None or sc is not None):
-            matching.append(c)
-    if not matching:
+    if _opt_float(win.get("hidden")) is not None and (
+        _opt_float(win.get("causal_drop")) is not None or _opt_float(win.get("score")) is not None
+    ):
+        return win
+    return None
+
+
+def _primary_match_item(
+    matches: list[Any],
+    sel: tuple[int, int, int, int] | None,
+    *,
+    presence: Any = None,
+    hidden: Any = None,
+    causal_drop: Any = None,
+) -> dict[str, Any] | None:
+    """Resolve the single canonical primary match object for `sel`, preserving top-level identity."""
+    dict_matches = [m for m in matches if isinstance(m, dict)]
+    if not dict_matches:
         return None
+    same_box = [
+        (idx, m)
+        for idx, m in enumerate(dict_matches)
+        if sel is None or _box_matches_tuple(m.get("box_xywh") or m.get("estimate"), sel)
+    ]
+    if not same_box:
+        return None
+    t_pres = _opt_float(presence)
+    t_hid = _opt_float(hidden)
+    t_drop = _opt_float(causal_drop)
 
-    def _key(c: dict[str, Any]) -> tuple[float, float]:
-        sc = _opt_float(c.get("score"))
-        hi = _opt_float(c.get("hidden"))
-        dr = _opt_float(c.get("causal_drop"))
-        drop = dr if dr is not None else ((sc - hi) if (sc is not None and hi is not None) else float("-inf"))
-        return (drop, sc if sc is not None else float("-inf"))
+    def _key(pair: tuple[int, dict[str, Any]]) -> tuple[int, int, float, float, int]:
+        idx, m = pair
+        explicit_win = 1 if m.get("winner") is True else 0
+        drop, score = evidence.causal_check_rank_key(m)
+        m_hid = _opt_float(m.get("hidden"))
+        mm = 0
+        if t_pres is not None and math.isfinite(score):
+            sc_ok = abs(score - t_pres) <= 1e-6
+            if t_hid is not None:
+                if sc_ok and m_hid is not None and abs(m_hid - t_hid) <= 1e-6:
+                    mm = 2
+            elif t_drop is not None:
+                if sc_ok and math.isfinite(drop) and abs(drop - t_drop) <= 1e-4:
+                    mm = 2
+                elif sc_ok:
+                    mm = 1
+            elif sc_ok:
+                mm = 1
+        return (explicit_win, mm, drop, score, -idx)
 
-    return max(matching, key=_key)
+    return max(same_box, key=_key)[1]
 
 
 def _live_narrative(
@@ -815,7 +877,13 @@ def _live_narrative(
             show_v = _opt_float(result.get("score"))
         hide_v = _opt_float(result.get("hidden"))
         if show_v is None or hide_v is None:
-            acc = _best_winner_causal_check(result.get("checks") or [], sel)
+            acc = _best_winner_causal_check(
+                result.get("checks") or [],
+                sel,
+                presence=result.get("presence") if result.get("presence") is not None else result.get("score"),
+                hidden=result.get("hidden"),
+                causal_drop=result.get("causal_drop"),
+            )
             if acc is not None:
                 show_v = _opt_float(acc.get("score")) if show_v is None else show_v
                 hide_v = _opt_float(acc.get("hidden")) if hide_v is None else hide_v
@@ -892,17 +960,48 @@ def payload_from_live_result(
             or res_verif == "logo_rank"
         )
     )
+    top_pres = result.get("presence") if result.get("presence") is not None else result.get("score")
+    primary_match = _primary_match_item(
+        raw_matches,
+        sel,
+        presence=top_pres,
+        hidden=result.get("hidden"),
+        causal_drop=result.get("causal_drop"),
+    )
     if is_rank_res:
         if primary_match_kind not in ("rank", "logo_rank"):
             primary_match_kind = "rank"
         has_causal_proof = False
+        winner_check: dict[str, Any] | None = None
+        winner_causal_check: dict[str, Any] | None = None
     else:
-        winner_matches = [
-            m
-            for m in raw_matches
-            if isinstance(m, dict)
-            and (sel is None or _box_matches_tuple(m.get("box_xywh") or m.get("estimate"), sel))
-        ]
+        winner_check = _winning_check(
+            checks_list,
+            sel,
+            presence=top_pres,
+            hidden=result.get("hidden"),
+            causal_drop=result.get("causal_drop"),
+        )
+        winner_causal_check = (
+            winner_check
+            if (
+                winner_check is not None
+                and _opt_float(winner_check.get("hidden")) is not None
+                and (
+                    _opt_float(winner_check.get("causal_drop")) is not None
+                    or _opt_float(winner_check.get("score")) is not None
+                )
+            )
+            else None
+        )
+        primary_match_has_proof = bool(
+            primary_match is not None
+            and _opt_float(primary_match.get("hidden")) is not None
+            and (
+                _opt_float(primary_match.get("causal_drop")) is not None
+                or _opt_float(primary_match.get("score")) is not None
+            )
+        )
         has_causal_proof = bool(
             (
                 _opt_float(result.get("hidden")) is not None
@@ -912,15 +1011,8 @@ def payload_from_live_result(
                     or _opt_float(result.get("score")) is not None
                 )
             )
-            or any(
-                _opt_float(m.get("hidden")) is not None
-                and (
-                    _opt_float(m.get("causal_drop")) is not None
-                    or _opt_float(m.get("score")) is not None
-                )
-                for m in winner_matches
-            )
-            or (_best_winner_causal_check(checks_list, sel) is not None)
+            or primary_match_has_proof
+            or (winner_causal_check is not None)
         )
     bw, bh = board.size
 
@@ -979,13 +1071,51 @@ def payload_from_live_result(
             and (box in verified_match_boxes or (sel is not None and box == sel))
         )
 
-    # Sort so primary winner, then verified matches, then highest context/visual scores appear first
-    def _sort_key(item: dict[str, Any]) -> tuple[bool, bool, bool, float, bool, float]:
+    primary_item: dict[str, Any] | None = None
+    if epistemic in ("verified", "partial"):
+        if source_group == "checks" and not is_rank_res:
+            primary_item = winner_check
+        elif source_group == "matches":
+            primary_item = primary_match
+        elif source_group == "screen" and sel is not None:
+            sel_rank = result.get("selected_rank")
+            screen_dicts = [item for item in raw_items if isinstance(item, dict)]
+            primary_item = next(
+                (
+                    item
+                    for item in screen_dicts
+                    if _item_box(item) == sel
+                    and (sel_rank is None or item.get("rank") == sel_rank)
+                ),
+                None,
+            )
+
+    # Sort so primary winner, then verified matches, then highest causal drop / context/visual scores appear first
+    def _sort_key(
+        item: dict[str, Any],
+    ) -> tuple[bool, bool, bool, float, bool, float, bool, float]:
         box = _item_box(item)
-        is_primary = sel is not None and box is not None and box == sel
+        if primary_item is not None:
+            is_primary = item is primary_item
+        else:
+            is_primary = sel is not None and box is not None and box == sel
         is_ver = _item_verified(item, box)
         vis_v = _item_visual_score(item)
         ctx_v = _opt_float(item.get("visual_context_score")) if "visual_context_score" in item else vis_v
+        if source_group in ("checks", "matches") and not is_rank_res:
+            drop_v, rank_score = evidence.causal_check_rank_key(item)
+            has_drop = math.isfinite(drop_v)
+            has_rank_score = math.isfinite(rank_score)
+            return (
+                not is_primary,
+                not is_ver,
+                not has_drop,
+                -(drop_v if has_drop else 0.0),
+                not has_rank_score,
+                -(rank_score if has_rank_score else 0.0),
+                vis_v is None,
+                -(vis_v if vis_v is not None else 0.0),
+            )
         return (
             not is_primary,
             not is_ver,
@@ -993,19 +1123,22 @@ def payload_from_live_result(
             -(ctx_v if ctx_v is not None else 0.0),
             vis_v is None,
             -(vis_v if vis_v is not None else 0.0),
+            True,
+            0.0,
         )
 
     cands: list[CandidateTelemetry] = []
     primary_assigned = False
-    for idx, s in enumerate(sorted(raw_items, key=_sort_key)[:6]):
-        if not isinstance(s, dict):
-            continue
+    dict_items = [item for item in raw_items if isinstance(item, dict)]
+    for idx, s in enumerate(sorted(dict_items, key=_sort_key)[:6]):
         box = _item_box(s)
         if box is None:
             continue
         is_ver = _item_verified(s, box)
         if epistemic in ("verified", "partial"):
-            if sel is not None:
+            if primary_item is not None:
+                is_primary = (not primary_assigned) and (s is primary_item)
+            elif sel is not None:
                 is_primary = (not primary_assigned) and (box == sel)
             else:
                 is_primary = (not primary_assigned) and is_ver

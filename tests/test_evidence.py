@@ -20,9 +20,10 @@ import cv2 as cv
 import numpy as np
 from PIL import Image
 
-from jev_finder import benchmark, evidence, finder, jev, launch, replay
+from jev_finder import benchmark, evidence, finder, jev, launch, pyramid, replay
 from jev_finder.tui import compositor as tui_compositor
 from jev_finder.tui import engine as tui_engine
+from jev_finder.tui import hunt_codec
 from jev_finder.tui.app import AppConfig, LauncherApp
 from jev_finder.tui.compositor import HDCompositor
 
@@ -2238,3 +2239,300 @@ class EvidenceTests(unittest.TestCase):
         )
         ansi_title = app._build_console_screen(title_unknown)
         self.assertNotIn("1 Jev call ($0.00004)", ansi_title)
+
+    def test_canonical_winner_identity_across_solver_evidence_codec_and_tui(self):
+        """Astra v5 P1 #1: solver, evidence, codec, and TUI agree on canonical winning check."""
+        board_arr = np.full((320, 320, 3), 24, dtype=np.uint8)
+        ref_arr = np.full((64, 64, 3), 200, dtype=np.uint8)
+        board_pil = Image.new("RGB", (320, 320), (24, 24, 24))
+        app = LauncherApp(AppConfig(headless=True, max_frames=1, open_browser=False, muted=True))
+        ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+
+        def _make_check(
+            score: float,
+            hidden: float,
+            *,
+            coarse: list[int],
+            identity_choice: str,
+        ) -> dict[str, object]:
+            return {
+                "box_xywh": [92, 92, 128, 128],
+                "coarse": list(coarse),
+                "proposal": [124, 124, 64, 64],
+                "estimate": [124, 124, 64, 64],
+                "score": score,
+                "hidden": hidden,
+                "causal_drop": round(score - hidden, 4),
+                "overlap": 0.85,
+                "support": 2,
+                "accepted": True,
+                "identity_choice": identity_choice,
+            }
+
+        def _run_search(checks_factory):
+            with (
+                mock.patch.object(pyramid, "frontier", return_value=([(0, 0, 320, 320)], [])),
+                mock.patch.object(
+                    pyramid,
+                    "locate",
+                    return_value={
+                        "box_xywh": [0, 0, 320, 320],
+                        "score": 0.9,
+                        "proposal": [124, 124, 64, 64],
+                    },
+                ),
+                mock.patch.object(pyramid, "cluster", return_value=[((124, 124, 64, 64), 2)]),
+                mock.patch.object(pyramid, "verify", side_effect=lambda *_a, **_kw: checks_factory()),
+            ):
+                return pyramid.search(object(), board_arr, ref_arr)
+
+        # (a) 86/31/55 first vs 97/20/77 second -> solver returns 97/20/77 with winner=True.
+        res_a = _run_search(
+            lambda: [
+                _make_check(0.86, 0.31, coarse=[110, 110, 60, 60], identity_choice="loser_86"),
+                _make_check(0.97, 0.20, coarse=[120, 120, 64, 64], identity_choice="winner_97"),
+            ]
+        )
+        self.assertEqual(res_a["box_xywh"], [124, 124, 64, 64])
+        self.assertAlmostEqual(res_a["presence"], 0.97, places=6)
+        self.assertAlmostEqual(res_a["hidden"], 0.20, places=6)
+        self.assertAlmostEqual(res_a["causal_drop"], 0.77, places=4)
+        self.assertIsNot(res_a["checks"][0].get("winner"), True)
+        self.assertIs(res_a["checks"][1].get("winner"), True)
+        norm_a = evidence.normalize_evidence(res_a)
+        self.assertEqual(norm_a["identity_choice"], "winner_97")
+        self.assertIs(norm_a["checks"][1].get("winner"), True)
+        self.assertNotIn("winner", norm_a["checks"][0])
+
+        # (b) Higher visible-score loser 98/31/67 vs higher-drop winner 97/20/77.
+        res_b = _run_search(
+            lambda: [
+                _make_check(0.98, 0.31, coarse=[110, 110, 60, 60], identity_choice="loser_98"),
+                _make_check(0.97, 0.20, coarse=[120, 120, 64, 64], identity_choice="winner_97"),
+            ]
+        )
+        self.assertAlmostEqual(res_b["presence"], 0.97, places=6)
+        self.assertAlmostEqual(res_b["hidden"], 0.20, places=6)
+        self.assertAlmostEqual(res_b["causal_drop"], 0.77, places=4)
+        self.assertIs(res_b["checks"][1].get("winner"), True)
+        self.assertIsNot(res_b["checks"][0].get("winner"), True)
+
+        legacy_b = {
+            **res_b,
+            "checks": [{k: v for k, v in c.items() if k != "winner"} for c in res_b["checks"]],
+        }
+        for label, payload_src in (("stamped", res_b), ("legacy", legacy_b)):
+            with self.subTest(case="loser_98_vs_winner_97", variant=label):
+                matches_b = hunt_codec.normalize_matches(payload_src)
+                self.assertEqual(len(matches_b), 1)
+                self.assertAlmostEqual(matches_b[0]["score"], 0.97, places=6)
+                self.assertAlmostEqual(matches_b[0]["hidden"], 0.20, places=6)
+                self.assertAlmostEqual(matches_b[0]["causal_drop"], 0.77, places=4)
+                self.assertEqual(matches_b[0]["identity_choice"], "winner_97")
+
+                tui_payload = tui_engine.payload_from_live_result(payload_src, board_pil, mode="pure")
+                self.assertIn("97% -> 20%", tui_payload.narrative_headline)
+                self.assertNotIn("98% -> 31%", tui_payload.narrative_headline)
+                self.assertEqual(tui_payload.candidates[0].short, "TARGET")
+                self.assertTrue(tui_payload.candidates[0].selected)
+                self.assertAlmostEqual(tui_payload.candidates[0].visual_score, 0.97, places=6)
+                self.assertFalse(tui_payload.candidates[1].selected)
+
+                plain_console = ansi_re.sub("", app._build_console_screen(tui_payload))
+                self.assertIn("97% -> 20%", plain_console)
+                target_lines = [
+                    ln
+                    for ln in plain_console.splitlines()
+                    if "TARGET" in ln and "TARGET BOX" not in ln
+                ]
+                lock_lines = [ln for ln in plain_console.splitlines() if "<< LOCK" in ln]
+                self.assertEqual(len(target_lines), 1, target_lines)
+                self.assertEqual(lock_lines, target_lines)
+                self.assertIn("97% (0.97)", target_lines[0])
+                self.assertIn("<< LOCK", target_lines[0])
+                self.assertNotIn("98%", target_lines[0])
+
+        # (c) Equal-drop ties: 0.875/0.125 vs 1.0/0.25 AND 0.8/0.1 vs 0.9/0.2.
+        for tie_name, loser_pair, winner_pair, exp_drop in (
+            ("exact_binary_075", (0.875, 0.125), (1.0, 0.25), 0.75),
+            ("float_rounding_070", (0.8, 0.1), (0.9, 0.2), 0.7),
+        ):
+            with self.subTest(tie=tie_name):
+                res_tie = _run_search(
+                    lambda lp=loser_pair, wp=winner_pair: [
+                        _make_check(lp[0], lp[1], coarse=[110, 110, 60, 60], identity_choice="tie_loser"),
+                        _make_check(wp[0], wp[1], coarse=[120, 120, 64, 64], identity_choice="tie_winner"),
+                    ]
+                )
+                self.assertAlmostEqual(res_tie["presence"], winner_pair[0], places=6)
+                self.assertAlmostEqual(res_tie["hidden"], winner_pair[1], places=6)
+                self.assertAlmostEqual(res_tie["causal_drop"], exp_drop, places=4)
+                self.assertIs(res_tie["checks"][1].get("winner"), True)
+                self.assertIsNot(res_tie["checks"][0].get("winner"), True)
+
+                legacy_tie = {
+                    **res_tie,
+                    "checks": [{k: v for k, v in c.items() if k != "winner"} for c in res_tie["checks"]],
+                }
+                for variant_name, variant_res in (("stamped", res_tie), ("legacy", legacy_tie)):
+                    with self.subTest(tie=tie_name, variant=variant_name):
+                        norm_tie = evidence.normalize_evidence(variant_res)
+                        self.assertEqual(norm_tie["identity_choice"], "tie_winner")
+
+                        # Also verify codec lookup when top-level hidden is absent.
+                        sparse_variant = {k: v for k, v in variant_res.items() if k != "hidden"}
+                        m_tie = hunt_codec.normalize_matches(sparse_variant)
+                        self.assertEqual(len(m_tie), 1)
+                        self.assertAlmostEqual(m_tie[0]["score"], winner_pair[0], places=6)
+                        self.assertAlmostEqual(m_tie[0]["hidden"], winner_pair[1], places=6)
+                        self.assertAlmostEqual(m_tie[0]["causal_drop"], exp_drop, places=4)
+                        self.assertEqual(m_tie[0]["identity_choice"], "tie_winner")
+
+                        p_tie = tui_engine.payload_from_live_result(sparse_variant, board_pil, mode="pure")
+                        exp_head = f"{round(winner_pair[0] * 100)}% -> {round(winner_pair[1] * 100)}%"
+                        self.assertIn(exp_head, p_tie.narrative_headline)
+                        self.assertEqual(p_tie.candidates[0].short, "TARGET")
+                        self.assertTrue(p_tie.candidates[0].selected)
+                        self.assertAlmostEqual(p_tie.candidates[0].visual_score, winner_pair[0], places=6)
+
+    def test_v6_sparse_winner_identity_and_multicategory_same_box_primary(self):
+        """Astra v6 P1 #1: resolve winner identity before proof recovery, and preserve primary batch-match identity."""
+        from jev_finder.tui import hunt_codec
+
+        board_pil = Image.new("RGB", (256, 256), (14, 16, 24))
+        app = LauncherApp(AppConfig(headless=True, max_frames=1, open_browser=False, muted=True))
+        ansi_re = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+        target_box = [124, 124, 64, 64]
+
+        # 1. Sparse winner (97 / None / 77) alongside same-box loser (98 / 31 / 67):
+        #    MUST NEVER steal loser's hidden=0.31 or give TARGET << LOCK to 98%!
+        for stamped_winner in (True, False):
+            for top_hidden in (None, 0.20):
+                with self.subTest(stamped_winner=stamped_winner, top_hidden=top_hidden):
+                    winner_ck: dict[str, object] = {
+                        "box_xywh": [88, 88, 128, 128],
+                        "coarse": [120, 120, 64, 64],
+                        "proposal": target_box,
+                        "estimate": target_box,
+                        "score": 0.97,
+                        "hidden": None,
+                        "causal_drop": 0.77,
+                        "overlap": 0.90,
+                        "accepted": True,
+                        "identity_choice": "winner_97_sparse",
+                    }
+                    if stamped_winner:
+                        winner_ck["winner"] = True
+                    res: dict[str, object] = {
+                        "mode": "pure",
+                        "status": "found",
+                        "decision": "causal_verified",
+                        "box_xywh": target_box,
+                        "presence": 0.97,
+                        "hidden": top_hidden,
+                        "causal_drop": 0.77,
+                        "checks": [
+                            {
+                                "box_xywh": [80, 80, 120, 120],
+                                "coarse": [110, 110, 60, 60],
+                                "proposal": target_box,
+                                "estimate": target_box,
+                                "score": 0.98,
+                                "hidden": 0.31,
+                                "causal_drop": 0.67,
+                                "overlap": 0.72,
+                                "accepted": True,
+                                "identity_choice": "loser_98",
+                            },
+                            winner_ck,
+                        ],
+                    }
+
+                    norm = evidence.normalize_evidence(res)
+                    self.assertEqual(norm["identity_choice"], "winner_97_sparse")
+
+                    codec_matches = hunt_codec.normalize_matches(res)
+                    self.assertEqual(len(codec_matches), 1)
+                    self.assertAlmostEqual(codec_matches[0]["score"], 0.97, places=6)
+                    self.assertAlmostEqual(codec_matches[0]["hidden"], 0.20, places=4)
+                    self.assertAlmostEqual(codec_matches[0]["causal_drop"], 0.77, places=4)
+                    self.assertEqual(codec_matches[0]["identity_choice"], "winner_97_sparse")
+
+                    payload = tui_engine.payload_from_live_result(res, board_pil, mode="pure")
+                    self.assertNotIn("97% -> 31%", payload.narrative_headline)
+                    self.assertEqual(payload.candidates[0].short, "TARGET")
+                    self.assertTrue(payload.candidates[0].selected)
+                    self.assertAlmostEqual(payload.candidates[0].visual_score, 0.97, places=6)
+                    self.assertFalse(payload.candidates[1].selected)
+
+                    plain = ansi_re.sub("", app._build_console_screen(payload))
+                    self.assertNotIn("97% -> 31%", plain)
+                    target_lines = [
+                        ln for ln in plain.splitlines() if "TARGET" in ln and "TARGET BOX" not in ln
+                    ]
+                    self.assertEqual(len(target_lines), 1, target_lines)
+                    self.assertIn("97% (0.97)", target_lines[0])
+                    self.assertNotIn("98%", target_lines[0])
+                    if top_hidden is None:
+                        self.assertFalse(payload.has_causal_proof)
+                        self.assertIn("<< VERIFIED", target_lines[0])
+                        self.assertNotIn("<< LOCK", plain)
+                    else:
+                        self.assertTrue(payload.has_causal_proof)
+                        self.assertIn("97% -> 20%", plain)
+                        self.assertIn("<< LOCK", target_lines[0])
+
+        # 2. Multi-category batch with two categories matching the SAME box [124,124,64,64]:
+        #    primary cat 0 (97/20/77) vs secondary cat 1 (98/31/67) MUST lock 97%, NEVER 98%!
+        batch_res = {
+            "mode": "find",
+            "find_query": "alpha, beta",
+            "find_all": True,
+            "status": "found",
+            "decision": "causal_verified_batch",
+            "box_xywh": target_box,
+            "presence": 0.97,
+            "hidden": 0.20,
+            "causal_drop": 0.77,
+            "match_count": 2,
+            "total_count": 2,
+            "matches": [
+                {
+                    "box_xywh": target_box,
+                    "score": 0.97,
+                    "hidden": 0.20,
+                    "causal_drop": 0.77,
+                    "category": "alpha",
+                    "category_index": 0,
+                    "category_rank": 1,
+                    "identity_choice": "exact_alpha",
+                },
+                {
+                    "box_xywh": target_box,
+                    "score": 0.98,
+                    "hidden": 0.31,
+                    "causal_drop": 0.67,
+                    "category": "beta",
+                    "category_index": 1,
+                    "category_rank": 1,
+                    "identity_choice": "exact_beta",
+                },
+            ],
+        }
+        norm_batch = evidence.normalize_evidence(batch_res)
+        self.assertEqual(norm_batch["identity_choice"], "exact_alpha")
+
+        batch_payload = tui_engine.payload_from_live_result(batch_res, board_pil, mode="find")
+        self.assertTrue(batch_payload.has_causal_proof)
+        self.assertEqual(batch_payload.candidates[0].short, "TARGET")
+        self.assertTrue(batch_payload.candidates[0].selected)
+        self.assertAlmostEqual(batch_payload.candidates[0].visual_score, 0.97, places=6)
+        self.assertFalse(batch_payload.candidates[1].selected)
+        plain_batch = ansi_re.sub("", app._build_console_screen(batch_payload))
+        target_batch = [
+            ln for ln in plain_batch.splitlines() if "TARGET" in ln and "TARGET BOX" not in ln
+        ]
+        self.assertEqual(len(target_batch), 1, target_batch)
+        self.assertIn("97% (0.97)", target_batch[0])
+        self.assertIn("<< LOCK", target_batch[0])
+        self.assertNotIn("98%", target_batch[0])

@@ -838,10 +838,15 @@ def search(client, board, reference, *, cancel_event=None):
             checks.extend(again)
             hits = [c for c in again if c["accepted"]]
             waves += 1
-    hits.sort(key=lambda c: c["score"] - c["hidden"], reverse=True)
+    hits.sort(
+        key=lambda c: (round(c["score"] - c["hidden"], 6), c["score"]),
+        reverse=True,
+    )
     unique = hits and all(
         iou(c["proposal"], hits[0]["proposal"]) > 0.3 for c in hits[1:]
     )
+    if unique:
+        hits[0]["winner"] = True
     box = hits[0]["estimate"] if unique else None
     return {
         "mode": "pure",
@@ -4094,7 +4099,10 @@ def _search_single_query(
                 else:
                     global_pass_capped = True
 
-    hits.sort(key=lambda c: (c["score"] - c["hidden"], c["score"]), reverse=True)
+    hits.sort(
+        key=lambda c: (round(c["score"] - c["hidden"], 6), c["score"]),
+        reverse=True,
+    )
     peak_visible = max(
         (
             view["score"]
@@ -4109,6 +4117,8 @@ def _search_single_query(
         if len(_dedupe_hits(hits, max_matches + 1)) > max_matches:
             max_matches_hit = True
         unique_hits = _dedupe_hits(hits, max_matches)
+        for hit in unique_hits:
+            hit["winner"] = True
         matches = [
             _format_match(
                 hit,
@@ -4161,6 +4171,8 @@ def _search_single_query(
         )
 
     winner = _select_dominant_hit(hits)
+    if winner is not None:
+        winner["winner"] = True
     box = winner["estimate"] if winner is not None else None
     if box is not None:
         decision = "causal_verified"
