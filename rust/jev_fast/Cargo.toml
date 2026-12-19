@@ -2,6 +2,7 @@
 name = "jev_fast"
 version = "0.1.0"
 edition = "2021"
+license-file = "../../LICENSE"
 description = "Optional zero-dependency native Rust accelerator for jev_logo_finder"
 
 [lib]
