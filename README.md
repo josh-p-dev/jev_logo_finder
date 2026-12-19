@@ -8,6 +8,7 @@
   <a href="https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/rust.yml"><img src="https://github.com/josh-p-dev/jev_logo_finder/actions/workflows/rust.yml/badge.svg" alt="Rust native accelerator"></a>
   <a href="docs/jev/README.md"><img src="https://img.shields.io/badge/model-jev--1.16.0%20LTSafe-00F0FF?style=flat-square&labelColor=06060A" alt="Model jev-1.16.0 LTSafe"></a>
   <a href="https://github.com/josh-p-dev/jev_logo_finder/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/release-v1.3.0-CCFF00?style=flat-square&labelColor=06060A" alt="Release v1.3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-FF1E8A?style=flat-square&labelColor=06060A" alt="MIT + NO CLAUDE License (MITNC-1.0)"></a>
 </p>
 
 **Judgments from Jev, decisions in code.** TypeSafe Logo Finder locates small logos, spatial `--where` targets, and open-vocabulary objects across dense 1080p–16K boards by pairing deterministic local computer vision and an optional zero-dependency Rust `cdylib` (`rust/jev_fast/`) with narrow, atomic perceptual calls to **[TypeSafe AI's Jev 1.16 LTSafe (`jev-1.16.0`)](https://docs.typesafe.ai/models)**. Every forced-choice or bounding-box call is guarded by companion `noul` abstention, cyclic order-balanced comparative odds, causal mask deletion, or bimodal MAD filtering so absent boards fail closed (`no_match` or `ambiguous`, `exit 2`) rather than guessing.
